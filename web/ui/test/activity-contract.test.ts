@@ -29,7 +29,9 @@ const NOT_WORDED: Record<string, Record<string, string>> = {
   'container-image-cleanup.removed ok': { days: 'the Setting of the VM, not shown in the timeline' },
   'container-image-cleanup.failed failed': { days: 'the Setting of the VM, not shown in the timeline' },
   'github.error failed': { repository: 'the same as request, which the sentence names' },
-  'github.token ok': { expires: 'when the token ends, not shown in the timeline' },
+  'github.refused failed': { repository: 'the same as request, which the sentence names' },
+  'github.token ok': { expires: 'when the token ends, not shown in the timeline',
+    app_id: 'the GitHub App that issued it, not shown in the timeline' },
   'reset.failed failed': { reason: 'always error: the sentence says the Reset failed' },
 }
 
@@ -49,22 +51,52 @@ const STORED: Record<string, string> = {
   'recipe.restore image_exists': 'the sentence needs the digest of the restored version, which a refusal has none of',
 }
 
-function translator(locale: 'en' | 'de'): Translator {
+type Locale = 'en' | 'de'
+const MESSAGES = { en, de } as Record<Locale, Record<string, unknown>>
+
+function translator(locale: Locale): Translator {
   const i18n = createI18n({ legacy: false, locale, fallbackLocale: false, messages: { en, de }, missingWarn: false,
     fallbackWarn: false })
   return { t: (key, values) => i18n.global.t(key, values ?? {}), te: key => i18n.global.te(key, locale) }
 }
 
-/** The entry's text, and the names of the parameters that wording it read. */
-function worded(e: ActivityEntry, tr: Translator): { text: string, read: Set<string> } {
+/** The named placeholders of a message (`{name}`), none for a key it does not have. */
+function placeholders(key: string, locale: Locale): string[] {
+  const message = key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part],
+    MESSAGES[locale])
+  return typeof message === 'string' ? [...message.matchAll(/\{\s*(\w+)\s*\}/g)].map(m => m[1]!) : []
+}
+
+/** The entry's text; the names of the parameters wording it read (passing all of them to a message
+ * reads those it names); and the placeholders of a message it used that got no value (shown blank). */
+function worded(e: ActivityEntry, tr: Translator, locale: Locale): { text: string, read: Set<string>, blank: string[] } {
   const read = new Set<string>()
-  const params = new Proxy({ ...(e.params ?? {}) }, {
+  const blank: string[] = []
+  const raw = { ...(e.params ?? {}) }
+  let inside = false
+  const params = new Proxy(raw, {
     get(target, name, receiver) {
-      if (typeof name === 'string') read.add(name)
+      if (typeof name === 'string' && !inside) read.add(name)
       return Reflect.get(target, name, receiver)
     },
   })
-  return { text: activityText({ ...e, params }, tr), read }
+  const tracked: Translator = {
+    te: tr.te,
+    t: (key, values) => {
+      inside = true
+      try {
+        return tr.t(key, values)
+      } finally {
+        inside = false
+        const given = (values === params ? raw : values ?? {}) as Record<string, unknown>
+        for (const name of placeholders(key, locale)) {
+          if (values === params && name in raw) read.add(name)
+          if (given[name] === undefined) blank.push(`${key} {${name}}`)
+        }
+      }
+    },
+  }
+  return { text: activityText({ ...e, params }, tracked), read, blank }
 }
 
 const label = (e: ActivityEntry) => `${e.code} ${e.outcome}${e.error ? ` ${e.error}` : ''} {${Object.keys(e.params ?? {}).join(', ')}}`
@@ -85,7 +117,7 @@ describe('Activity entries the package records', () => {
     const stored = new Set(ENTRIES.filter(e => !SENTENCES[e.code!]?.(e.params ?? {}, tr, e)).map(e => `${e.code} ${e.error}`))
     expect(Object.keys(STORED).filter(k => !stored.has(k))).toEqual([])
     const unread = new Set(ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
-      const { read } = worded(e, tr)
+      const { read } = worded(e, tr, 'en')
       return Object.keys(e.params ?? {}).filter(n => !read.has(n)).map(n => `${e.code} ${e.outcome} ${n}`)
     }))
     expect(Object.entries(NOT_WORDED).flatMap(([form, names]) => Object.keys(names).map(n => `${form} ${n}`))
@@ -111,16 +143,25 @@ describe('Activity entries the package records', () => {
 
     it(`read every parameter they carry (${locale})`, () => {
       const unread = ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
-        const { read } = worded(e, tr)
+        const { read } = worded(e, tr, locale)
         const left = Object.keys(e.params ?? {}).filter(n => !read.has(n) && !NOT_WORDED[`${e.code} ${e.outcome}`]?.[n])
         return left.length ? [`${label(e)}: ${left.join(', ')}`] : []
       })
       expect(unread).toEqual([])
     })
 
+    it(`give every placeholder of their messages a value, an error's parameters too (${locale})`, () => {
+      // vue-i18n shows a placeholder without a value as nothing: a parameter renamed on either side
+      const blank = ENTRIES.flatMap((e) => {
+        const { blank } = worded(e, tr, locale)
+        return blank.length ? [`${label(e)}: ${blank.join(', ')}`] : []
+      })
+      expect(blank).toEqual([])
+    })
+
     it(`leave no key or placeholder untranslated (${locale})`, () => {
-      const broken = ENTRIES.filter(e => /\{|\}|(^|\s)(activity|errors|allowlist)\.[a-zA-Z]/.test(worded(e, tr).text))
-        .map(e => `${label(e)}: ${worded(e, tr).text}`)
+      const broken = ENTRIES.filter(e => /\{|\}|(^|\s)(activity|errors|allowlist)\.[a-zA-Z]/.test(worded(e, tr, locale).text))
+        .map(e => `${label(e)}: ${worded(e, tr, locale).text}`)
       expect(broken).toEqual([])
     })
   }

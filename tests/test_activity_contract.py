@@ -2,8 +2,8 @@
 for them (#246, ADR 0012): entries the package really records, read back through `agentbox
 activity --json` as the Control Room gets them, are what the UI's sentences are tested with
 (web/ui/test/activity-contract.test.ts). Each kind of entry is there once per form: its action,
-outcome, error code, its parameters with the values the words choose from (form()), and the names
-of its error's parameters.
+outcome, error code, its parameters with the values the words choose from and the kind of every
+other value (form()), and the names of its error's parameters.
 
 Where the entries come from, never written by hand:
 - commands: RUNS, each through the real CLI in one temporary root (outcome ok or failed, the
@@ -231,11 +231,22 @@ HARVESTED = {
 # activity.py turn them into entries).
 LOG_LINES = [
     ("agentbox-proxy-work", "[work] ALERT evil.example [exfil,young]", proxy("work")),
-    ("agentbox-gh-priv", "[priv] token for likt0r/askos until 2026-11-03T12:00:00Z", token_service("priv")),
+    # github-app/agentbox-gh-tokend main(): a token by its App, a refusal with its reason and params
+    ("agentbox-gh-priv", "[priv] token for likt0r/askos until 2026-11-03T12:00:00Z by App 12345", token_service("priv")),
     ("agentbox-gh-priv", "[priv] refused: 'evil/repo': owner-not-allowed: evil is not a GitHub owner of the VM priv",
      token_service("priv")),
-    ("agentbox-gh-priv", "[priv] refused: 'a/b': github-status status=404: GitHub answered 404", token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'a/b': github-status status=404 app_id=12345: GitHub answered 404 "
+                         "(GitHub App 12345)", token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'a/b': app-key app_id=12345: the key of GitHub App 12345 cannot sign "
+                         "(missing or broken: agentbox set-github-app 12345)", token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'a/b': not-installed app_id=12345: GitHub App 12345 is no longer installed "
+                         "on a/b", token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'a/b': not-installed: no GitHub App is installed on a/b",
+     token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'not a repo': invalid-request: the request must be <owner>/<repo>",
+     token_service("priv")),
     ("agentbox-gh-priv", "[priv] error: 'likt0r/x': TimeoutError('timed out')", token_service("priv")),
+    # github-app/agentbox-claude-route: a request, a refusal with its reason and params, an error
     ("agentbox-claude-priv", "[priv] claude POST /v1/messages 200 model=claude-opus-5-5 12.34s 45678B "
                              "request-id=req_011", claude_route("priv")),
     ("agentbox-claude-priv", "[priv] claude POST /v1/messages 529 model=- 0.50s 120B request-id=- interrupted",
@@ -287,17 +298,25 @@ def recorded_actions():
 
 
 # A value the words choose from (a flag, a reason, a scope, a duration, a name) is part of an
-# entry's form; any other (a time, a Build id, a digest, a count, a path, free text) is not, so
-# the form stays the same from run to run.
+# entry's form as it is; any other only by its kind (a whole number, a decimal, a time, anything
+# else: a Build id, a digest, a path, free text), so the form stays the same from run to run but
+# a number that turns into text with a unit changes it.
 WORDED_VALUE = re.compile(r"true|false|[a-z][a-z0-9_-]{0,40}|[0-9]+(?:min|h|d)")
+KINDS = (("<int>", re.compile(r"-?[0-9]+")), ("<decimal>", re.compile(r"-?[0-9]+\.[0-9]+")),
+         ("<time>", re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z")))
+
+
+def kind(v):
+    if isinstance(v, str) and WORDED_VALUE.fullmatch(v):
+        return v
+    return next((name for name, pattern in KINDS if isinstance(v, str) and pattern.fullmatch(v)), "*")
 
 
 def form(e):
     """What the UI's words depend on: the entry's action, outcome, error code, its parameters with
-    the values words choose from, and the names of its error's parameters."""
+    their values (kind()), and the names of its error's parameters."""
     params = e.get("params") or {}
-    return (e.get("code") or e["action"], e["outcome"], e.get("error"),
-            sorted((n, v if isinstance(v, str) and WORDED_VALUE.fullmatch(v) else "*") for n, v in params.items()),
+    return (e.get("code") or e["action"], e["outcome"], e.get("error"), sorted((n, kind(v)) for n, v in params.items()),
             sorted(e.get("error_params") or {}))
 
 
