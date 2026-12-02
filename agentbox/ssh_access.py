@@ -45,7 +45,7 @@ already, is named and left out while the others go in. A copy across VMs is alwa
 explicit owner action, never a default (ADR 0001).
 
 Each command that changes something holds the registry lock, the record's lock and the VM's
-lifecycle lock, as set-env does, and records its own Activity entry (ssh.enabled,
+lifecycle lock, as set-env does (vm_change: the order of the locks), and records its own Activity entry (ssh.enabled,
 ssh.disabled, ssh.key-added and ssh.key-removed with the key's fingerprint and name; one
 ssh.key-added per key of several, none for a key left out), failures included: also a wrong
 argument, an unknown VM or a broken record (set-ssh with a word other than "off" counts as
@@ -61,7 +61,7 @@ import sys
 import time
 
 from . import activity, callers, footprint, generate, guest, hostsetup, options, paths, programs, registry
-from . import sshkeys, state_files, states, times
+from . import sshkeys, state_files, states, times, vm_change
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import clean
@@ -229,60 +229,57 @@ def _change(name, change, ends_sessions=False, again=None, pending_only=False):
     that does not take the change is ssh_pending (_live). Returns (before, after, state, applies,
     defined), applies: now (the VM runs and has it), on_resume (any other VM that is not off), next_start (off),
     None when nothing changed."""
-    with state_files.locked(paths.REGISTRY):
-        with state_files.locked(footprint.record_file(name)):
-            with state_files.vm_lock(name):
-                before = registry.load(name)
-                after = change(before)
-                if registry.ssh_access(after) and not registry.ssh_access(before) and \
-                        generate.listens_on(registry.ssh_port(after)):
-                    where = "" if hostsetup.load()["mode"] == hostsetup.NETWORK else f" on {hostsetup.LOOPBACK}"
-                    die(f"{name}: port {registry.ssh_port(after)}{where} is taken: another service listens there, "
-                        "so the VM's SSH port could not open; stop that service first", error="action_failed", vm=name)
-                state = states.status(name)
-                if after != before:
-                    marked = False
-                    if _in_vm(after) != _in_vm(before):
-                        marked = not pending(name)
-                        try:
-                            _mark(name)
-                        except OSError as e:
-                            die(f"{name}: nothing changed: the VM's pending marker could not be written "
-                                f"({e.filename}: {e.strerror})", error="action_failed", vm=name)
-                    try:
-                        registry.save(after)
-                    except BaseException:
-                        if marked:
-                            drop_pending(name)     # nothing changed: nothing is pending
-                        raise
-                on = registry.ssh_access(after)
-                closed = []
+    with vm_change.changing(name, registry_lock=True, lifecycle=True) as record:     # the locks, in their order
+        before = record.before
+        after = change(before)
+        if registry.ssh_access(after) and not registry.ssh_access(before) and \
+                generate.listens_on(registry.ssh_port(after)):
+            where = "" if hostsetup.load()["mode"] == hostsetup.NETWORK else f" on {hostsetup.LOOPBACK}"
+            die(f"{name}: port {registry.ssh_port(after)}{where} is taken: another service listens there, "
+                "so the VM's SSH port could not open; stop that service first", error="action_failed", vm=name)
+        state = states.status(name)
+        if after != before:
+            marked = False
+            if _in_vm(after) != _in_vm(before):
+                marked = not pending(name)
                 try:
-                    _each(lambda: closed.append(not on and generate.ssh_port(after)),
-                          lambda: ends_sessions and _end_sessions(name))
-                    port = closed[0]
-                    made = (on or bool(registry.ssh_keys(after))) and generate.ssh_host_key(after)
-                    written = generate.vm_ssh(after)
-                    defined = generate.domain(after)
-                    port = generate.ssh_port(after) if on else port
-                except (Fail, OSError) as e:
-                    why = e.message.strip() if isinstance(e, Fail) else f"{e.filename}: {e.strerror}"
-                    finish = again if again and (not pending_only or pending(name)) else "agentbox regenerate"
-                    if after == before:
-                        die(f"{name}: nothing changed, but applying the VM's SSH access failed: {why}; {finish} "
-                            "finishes it", error="action_failed", vm=name)
-                    die(f"{name}: the change is saved, but not applied: {why}; {finish} finishes it",
-                        error="ssh_not_applied", vm=name, finish=finish)
-                changed = after != before or made or written or defined == "domain" or port
-                if states.starts_anew(state):
-                    drop_pending(name)
-                    applies = "next_start"
-                elif state == states.RUNNING:
-                    if pending(name):
-                        _live(name, after)
-                    applies = "now"
-                else:
-                    applies = "on_resume"
+                    _mark(name)
+                except OSError as e:
+                    die(f"{name}: nothing changed: the VM's pending marker could not be written "
+                        f"({e.filename}: {e.strerror})", error="action_failed", vm=name)
+            try:
+                record.save(after)
+            except BaseException:
+                if marked:
+                    drop_pending(name)     # nothing changed: nothing is pending
+                raise
+        on = registry.ssh_access(after)
+        closed = []
+        try:
+            _each(lambda: closed.append(not on and generate.ssh_port(after)),
+                  lambda: ends_sessions and _end_sessions(name))
+            port = closed[0]
+            made = (on or bool(registry.ssh_keys(after))) and generate.ssh_host_key(after)
+            written = generate.vm_ssh(after)
+            defined = generate.domain(after)
+            port = generate.ssh_port(after) if on else port
+        except (Fail, OSError) as e:
+            finish = again if again and (not pending_only or pending(name)) else "agentbox regenerate"
+            if after == before:
+                die(f"{name}: nothing changed, but applying the VM's SSH access failed: {vm_change.why(e)}; "
+                    f"{finish} finishes it", error="action_failed", vm=name)
+            vm_change.not_applied(name, "the change is saved", "not applied", e, "ssh_not_applied", finish,
+                                  {"finish": finish})
+        changed = after != before or made or written or defined == "domain" or port
+        if states.starts_anew(state):
+            drop_pending(name)
+            applies = "next_start"
+        elif state == states.RUNNING:
+            if pending(name):
+                _live(name, after)
+            applies = "now"
+        else:
+            applies = "on_resume"
     return before, after, state, applies if changed else None, defined
 
 

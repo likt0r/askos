@@ -227,7 +227,8 @@ flowchart LR
 - `agentbox set-memory` changes a VM's memory limit (1024 MiB up to the Host's memory, as
   in `create`): it writes the record and defines the domain again (the `regenerate` step for
   that VM), holding the registry lock, the record's lock and the VM's lifecycle lock, so no
-  Pause comes between its check and the new definition (in that order, as `delete` does; so
+  Pause comes between its check and the new definition (in that order, as `delete` does, the
+  one order every command that changes a VM's record keeps: `agentbox/vm_change.py`; so
   while it waits for a Reset or Pause of the VM to finish, create, delete and `regenerate`
   wait as well). libvirt keeps a new definition of a
   running VM for its next start, so the VM keeps running with its memory until a Restart or
@@ -245,7 +246,8 @@ flowchart LR
   inherit its environment) and login shells. A change applies at the VM's next start, so a
   running or paused VM keeps the variables it started with until a Restart or Reset, or a
   running one until a reboot inside it switches it off. The command holds the
-  registry lock, the record's lock and the VM's lifecycle lock, as `set-memory` does, checks
+  registry lock, the record's lock and the VM's lifecycle lock, as `set-memory` does (in the
+  order of `agentbox/vm_change.py`), checks
   everything first and changes nothing on any error; it saves the record, then writes the
   file the VM reads at boot, then defines the VM again when its definition changed (a run
   that dies in between is finished by `regenerate`). That is the case for a domain defined

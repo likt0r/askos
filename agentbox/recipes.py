@@ -569,8 +569,8 @@ def recipe_remove_cmd(args):
     try:
         _name(name)
         # create saves a new VM's record holding the registry lock, set-image a VM's Image holding
-        # the lock of the Images directory: holding both (in that order, as create takes them), no
-        # VM can take the Image between this check and the removal
+        # the lock of the Images directory: holding both (in that order, vm_change's), no VM can
+        # take the Image between this check and the removal
         with state_files.locked(_folder(name)), state_files.locked(paths.REGISTRY), \
                 state_files.locked(paths.IMAGES):
             _, summary = _load(name)

@@ -87,7 +87,7 @@ import time
 
 from . import activity, build_vm, build_vm_run, digests, footprint, guest, options, paths, programs, registry, safeguards
 from . import settings, state_files, times, version
-from . import states, versions
+from . import states, versions, vm_change
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import SECRET, clean, entry, redact
@@ -2165,21 +2165,20 @@ def set_image(args):
     vm = registry.check(positional[0])
     image = _image_name(positional[1])
     build = _build_id(opts["build"]) if "build" in opts else None
-    with state_files.locked(footprint.record_file(vm)):
-        with state_files.locked(paths.IMAGES):            # no prune between this check and the save
-            if build:
-                info = builds().get(image, {}).get(build)
-                if not info or not info["file"] or info["status"] not in USABLE:
-                    die(f"Build {build} of Image {image} does not exist (agentbox images)", error="build_not_found",
-                        image=image, build=build)
-            elif not os.path.isfile(current_link(image)):
-                die(f"Image {image} has no Build, run agentbox build {image} first", error="image_has_no_build",
-                    image=image)
-            rec = registry.load(vm)
-            if (rec["image"], rec["build"]) == (image, build):
-                activity.unchanged()
-            else:
-                registry.save({**rec, "image": image, "build": build})
+    with vm_change.changing(vm, images=True) as change:     # no prune between this check and the save
+        if build:
+            info = builds().get(image, {}).get(build)
+            if not info or not info["file"] or info["status"] not in USABLE:
+                die(f"Build {build} of Image {image} does not exist (agentbox images)", error="build_not_found",
+                    image=image, build=build)
+        elif not os.path.isfile(current_link(image)):
+            die(f"Image {image} has no Build, run agentbox build {image} first", error="image_has_no_build",
+                image=image)
+        rec = change.before
+        if (rec["image"], rec["build"]) == (image, build):
+            activity.unchanged()
+        else:
+            change.save({**rec, "image": image, "build": build})
     what = f"pinned to Build {build}" if build else "always its current Build"
     message = f"{vm}: Image {image}, {what} (applies from the next Reset: agentbox reset {vm})"
     if "json" in opts:

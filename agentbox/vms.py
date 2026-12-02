@@ -49,7 +49,7 @@ import termios
 import time
 
 from . import activity, allowlist, footprint, generate, images, lifecycle, paths, registry, settings, state_files
-from . import options, ssh_access, states, times, virsh, vmenv
+from . import options, ssh_access, states, times, virsh, vm_change, vmenv
 from .commands import declare
 from .credentials import OWNER
 from .errors import Fail, die
@@ -294,27 +294,19 @@ def set_memory(args):
         die("set-memory <vm> <mib> [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     memory = _whole(positional[1], "memory limit (MiB)", MIN_MEMORY_MIB, _host_memory_mib(), "invalid_memory")
-    with state_files.locked(paths.REGISTRY):                 # no regenerate defines the domain meanwhile
-        with state_files.locked(footprint.record_file(name)):     # no set-owners writes the record back
-            with state_files.vm_lock(name):              # no Pause, start or Reset between check and define
-                if states.has_pause(name):
-                    die(f"{name} is paused, its saved memory belongs to the previous memory limit: "
-                        f"first resume it (agentbox start {name}), then try again", error="vm_paused", vm=name)
-                rec = registry.load(name)
-                before = rec["memory_mib"]
-                if before != memory:
-                    rec = {**rec, "memory_mib": memory}
-                    registry.save(rec)
-                try:
-                    defined = generate.domain(rec)
-                except Fail as f:
-                    die(f"{name}: memory limit {memory} MiB saved, but the VM was not defined again: "
-                        f"{f.message.strip()}; agentbox regenerate finishes it", error="memory_not_applied",
-                        vm=name, memory_mib=memory)
-                state = virsh.state(name)
-    changed = before != memory or defined is not None
-    # libvirt has no domain (missing) or it is off: the next start uses the new definition
-    applies = None if not changed else "next_start" if states.starts_anew(state) else "next_restart"
+    # the registry lock: no regenerate defines the domain meanwhile; the lifecycle lock: no Pause,
+    # start or Reset between the check and the new definition (vm_change)
+    with vm_change.changing(name, registry_lock=True, lifecycle=True) as change:
+        if states.has_pause(name):
+            die(f"{name} is paused, its saved memory belongs to the previous memory limit: "
+                f"first resume it (agentbox start {name}), then try again", error="vm_paused", vm=name)
+        before = change.before["memory_mib"]
+        rec = change.save({**change.before, "memory_mib": memory})
+        with change.applying("memory_not_applied", f"memory limit {memory} MiB saved", "the VM was not defined again",
+                             params={"memory_mib": memory}):
+            defined = generate.domain(rec)
+        changed = before != memory or defined is not None
+        state, applies = change.applies(changed)
     what = f"{name}: memory limit " + (f"{before} -> {memory} MiB" if before != memory else f"{memory} MiB")
     if not changed:
         activity.unchanged()
@@ -347,20 +339,18 @@ def set_container_cleanup(args):
     name = registry.check(positional[0])
     on = positional[1] == "on" if len(positional) == 2 else None
     days = _cleanup_days(opts["days"]) if "days" in opts else None
-    with state_files.locked(paths.REGISTRY):             # no regenerate reads a half-changed registry
-        with state_files.locked(footprint.record_file(name)):    # no other call writes the record meanwhile
-            rec = registry.load(name)
-            before_on, before_days = registry.cleanup(rec)
-            now = (before_on if on is None else on, before_days if days is None else days)
-            changes = {}
-            if on is not None and on != before_on:
-                changes["container_image_cleanup"] = on
-            if days is not None and days != before_days:
-                changes["container_image_cleanup_days"] = days
-            if changes:
-                registry.save({**rec, **changes})
-            else:
-                activity.unchanged()
+    with vm_change.changing(name, registry_lock=True) as change:     # no regenerate reads a half-changed registry
+        before_on, before_days = registry.cleanup(change.before)
+        now = (before_on if on is None else on, before_days if days is None else days)
+        changes = {}
+        if on is not None and on != before_on:
+            changes["container_image_cleanup"] = on
+        if days is not None and days != before_days:
+            changes["container_image_cleanup_days"] = days
+        if changes:
+            change.save({**change.before, **changes})
+        else:
+            activity.unchanged()
     activity.result(enabled="true" if now[0] else "false", days=now[1])
     changed = bool(changes)
     was = f"after {before_days} days" if before_on else f"off, {before_days} days"
@@ -378,48 +368,31 @@ def set_container_cleanup(args):
 
 # --- VM variables ------------------------------------------------------------
 
-def _applies(name, changed):
-    """(state, applies) after a change of what the VM gets at its start: next_start when it is
-    off (or libvirt has no domain), next_restart when it runs or is paused, None unchanged."""
-    state = states.status(name)
-    return state, None if not changed else "next_start" if states.starts_anew(state) else "next_restart"
-
-
-def _change_env(name, change):
-    """Apply change(env) -> new env to the VM's VM variables: everything is checked first,
+def _change_env(name, edit):
+    """Apply edit(env) -> new env to the VM's VM variables: everything is checked first,
     then the record is saved, then the file QEMU passes in is written and the VM defined again
     if its definition changed (a domain from before VM variables lacks the fw_cfg entry, and
     an upgrade runs no regenerate). A variable the record has already may have a name refused
     since (vmenv.refused): it stays, never passed on. Holds the registry lock (no regenerate
     writes the file or defines the VM meanwhile), the record's lock and the lifecycle lock (no
     start or Pause between the change and the answer saying when it applies), as set-memory
-    does. Returns (before, after, state, applies, defined), defined as generate.domain."""
-    with state_files.locked(paths.REGISTRY):
-        with state_files.locked(footprint.record_file(name)):
-            with state_files.vm_lock(name):
-                rec = registry.load(name)
-                before = dict(rec.get("env", {}))
-                secrets = registry.secrets(rec)
-                after = vmenv.check(change(dict(before)), kept=before, besides=len(secrets))
-                for n in after:
-                    if n in secrets and n not in before:
-                        die(f"{n} is a secret of {name}, a name cannot be both (agentbox unset-secret {name} {n} "
-                            f"removes the secret)", error="env_name_is_secret", vm=name, name=n)
-                if after != before:
-                    rec = {**rec, "env": after}
-                    registry.save(rec)
-                try:
-                    written = generate.vm_env(rec)
-                except (Fail, OSError) as e:
-                    why = e.message.strip() if isinstance(e, Fail) else f"{e.filename}: {e.strerror}"
-                    die(f"{name}: VM variables saved, but the file the VM reads was not written: {why}; "
-                        f"agentbox regenerate finishes it", error="env_not_applied", vm=name)
-                try:
-                    defined = generate.domain(rec)
-                except Fail as f:
-                    die(f"{name}: VM variables saved, but the VM was not defined again: "
-                        f"{f.message.strip()}; agentbox regenerate finishes it", error="env_not_applied", vm=name)
-                state, applies = _applies(name, after != before or written or defined == "domain")
+    does (vm_change). Returns (before, after, state, applies, defined), defined as generate.domain."""
+    with vm_change.changing(name, registry_lock=True, lifecycle=True) as change:
+        rec = change.before
+        before = dict(rec.get("env", {}))
+        secrets = registry.secrets(rec)
+        after = vmenv.check(edit(dict(before)), kept=before, besides=len(secrets))
+        for n in after:
+            if n in secrets and n not in before:
+                die(f"{n} is a secret of {name}, a name cannot be both (agentbox unset-secret {name} {n} "
+                    f"removes the secret)", error="env_name_is_secret", vm=name, name=n)
+        if after != before:
+            rec = change.save({**rec, "env": after})
+        with change.applying("env_not_applied", "VM variables saved", "the file the VM reads was not written"):
+            written = generate.vm_env(rec)
+        with change.applying("env_not_applied", "VM variables saved", "the VM was not defined again"):
+            defined = generate.domain(rec)
+        state, applies = change.applies(after != before or written or defined == "domain")
     return before, after, state, applies, defined
 
 
@@ -549,58 +522,54 @@ def _read_secret(name, secret, opts):
         die(f"the value of {secret} is not valid UTF-8", error="invalid_secret_value", name=secret)
 
 
-def _change_secrets(name, change):
-    """Apply change(rec, names, values) -> (names, values) to the VM's secrets, under the locks
+def _change_secrets(name, edit):
+    """Apply edit(rec, names, values) -> (names, values) to the VM's secrets, under the locks
     of _change_env. A secret that is added goes into the file before its name goes into the
     record, one that is removed leaves the record first: whatever dies in between leaves at
     most a value no name in the record points to, which regenerate removes from the file
     (generate.vm_secrets). Then the VM is defined again if its definition changed (a domain
     from before secrets lacks their fw_cfg entry). Returns (names before, names after,
-    written, defined), defined as generate.domain."""
+    written, defined, state), defined as generate.domain, state the VM's (states.status) under
+    the locks."""
     path = footprint.vm_secrets_file(name)
-    with state_files.locked(paths.REGISTRY):
-        with state_files.locked(footprint.record_file(name)):
-            with state_files.vm_lock(name):
-                rec = registry.load(name)
-                before = registry.secrets(rec)
-                try:
-                    values = generate.read_secrets(name)
-                except OSError as e:
-                    die(f"{name}: {e.filename}: {e.strerror}", error="action_failed", vm=name)
-                after, values = change(rec, before, values)
-                new = {k: v for k, v in rec.items() if k != "secrets"}
-                if after:
-                    new["secrets"] = after
+    with vm_change.changing(name, registry_lock=True, lifecycle=True) as change:
+        rec = change.before
+        before = registry.secrets(rec)
+        try:
+            values = generate.read_secrets(name)
+        except OSError as e:
+            die(f"{name}: {e.filename}: {e.strerror}", error="action_failed", vm=name)
+        after, values = edit(rec, before, values)
+        new = {k: v for k, v in rec.items() if k != "secrets"}
+        if after:
+            new["secrets"] = after
 
-                def write(saved):
-                    try:
-                        return generate.fw_cfg_file(path, generate.secrets_file(new, values))
-                    except (Fail, OSError) as e:
-                        why = e.message.strip() if isinstance(e, Fail) else f"{e.filename}: {e.strerror}"
-                        if not saved:
-                            die(f"{name}: the file of the secrets was not written, nothing changed: {why}",
-                                error="action_failed", vm=name)
-                        die(f"{name}: secrets saved, but the file the VM reads was not written: {why}; "
-                            f"agentbox regenerate finishes it", error="secret_not_applied", vm=name)
+        def write(saved):
+            if saved:
+                with change.applying("secret_not_applied", "secrets saved", "the file the VM reads was not written"):
+                    return generate.fw_cfg_file(path, generate.secrets_file(new, values))
+            try:
+                return generate.fw_cfg_file(path, generate.secrets_file(new, values))
+            except (Fail, OSError) as e:
+                die(f"{name}: the file of the secrets was not written, nothing changed: {vm_change.why(e)}",
+                    error="action_failed", vm=name)
 
-                if set(after) - set(before):
-                    written = write(False)
-                    registry.save(new)
-                else:
-                    if after != before:
-                        registry.save(new)
-                    written = write(after != before)
-                try:
-                    defined = generate.domain(new)
-                except Fail as f:
-                    die(f"{name}: secrets saved, but the VM was not defined again: {f.message.strip()}; "
-                        f"agentbox regenerate finishes it", error="secret_not_applied", vm=name)
-    return before, after, written, defined
+        if set(after) - set(before):
+            written = write(False)
+            change.save(new)
+        else:
+            if after != before:
+                change.save(new)
+            written = write(after != before)
+        with change.applying("secret_not_applied", "secrets saved", "the VM was not defined again"):
+            defined = generate.domain(new)
+        state = states.status(name)
+    return before, after, written, defined, state
 
 
-def _secret_answer(name, opts, secrets, changed, defined, said):
+def _secret_answer(name, opts, secrets, changed, defined, state, said):
     """The answer of set-secret and unset-secret: names only, never a value."""
-    state, applies = _applies(name, changed or defined == "domain")
+    applies = vm_change.applies(state, changed or defined == "domain")
     if applies is None:
         activity.unchanged()
     message = _applies_message(name, f"{name}: {said}" if applies else f"{name}: secrets unchanged", applies,
@@ -631,8 +600,8 @@ def set_secret(args):
         vmenv.check_count(len(after), len(rec.get("env", {})), vmenv.SECRET)
         return after, {**values, secret: value}
 
-    _, after, _, defined = _change_secrets(name, change)
-    _secret_answer(name, opts, after, True, defined, f"secret {secret} set")
+    _, after, _, defined, state = _change_secrets(name, change)
+    _secret_answer(name, opts, after, True, defined, state, f"secret {secret} set")
 
 
 def unset_secret(args):
@@ -643,10 +612,10 @@ def unset_secret(args):
         die("unset-secret <vm> NAME [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     secret = vmenv.valid_name(positional[1], vmenv.SECRET)
-    before, after, written, defined = _change_secrets(
+    before, after, written, defined, state = _change_secrets(
         name, lambda rec, names, values: ([n for n in names if n != secret],
                                           {k: v for k, v in values.items() if k != secret}))
-    _secret_answer(name, opts, after, before != after or written, defined,
+    _secret_answer(name, opts, after, before != after or written, defined, state,
                    f"secret {secret} removed" if secret in before else "secrets written again")
 
 
