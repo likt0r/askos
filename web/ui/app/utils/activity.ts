@@ -2,7 +2,7 @@
 // Allowlist changes, Alerts, GitHub tokens, Claude requests, pairings, Builds, Resets, Settings
 // and credentials.
 import { refusalText, signalName } from './access'
-import { parseApiTime } from './clock'
+import { formatClock, parseApiTime } from './clock'
 import { formatHostBytes } from './host'
 
 export const ACTIVITY_KINDS = [
@@ -114,6 +114,8 @@ export function isEntry(data: unknown): data is ActivityEntry {
 export interface Translator {
   t: (key: string, values?: Record<string, unknown>) => string
   te: (key: string) => boolean
+  /** the UI's language, for times in a sentence (English without one) */
+  locale?: string
 }
 
 type Params = Record<string, string>
@@ -268,8 +270,9 @@ export const SENTENCES: Record<string, Sentence> = {
     : e.outcome === 'failed' ? say(tr, 'recipeSet', { name: p.name })
       : flag(p, 'created') && has(p, 'sha256') ? say(tr, 'recipeSetCreated', { name: p.name, sha256: p.sha256 })
         : has(p, 'sha256') ? say(tr, 'recipeSetChanged', { name: p.name, sha256: p.sha256 }) : null),
-  'recipe.restore': (p, tr) => (has(p, 'name', 'version', 'sha256')
-    ? say(tr, 'recipeRestored', { name: p.name, version: p.version, sha256: p.sha256 }) : null),
+  'recipe.restore': (p, tr, e) => (!has(p, 'name', 'version') ? null
+    : e.outcome === 'failed' ? say(tr, 'recipeRestore', { name: p.name, version: p.version })
+      : has(p, 'sha256') ? say(tr, 'recipeRestored', { name: p.name, version: p.version, sha256: p.sha256 }) : null),
   'recipe.remove': (p, tr, e) => (!has(p, 'name') ? null
     : e.outcome === 'failed' ? say(tr, 'recipeRemove', { name: p.name })
       : has(p, 'sha256') ? say(tr, 'recipeRemoved', { name: p.name, sha256: p.sha256 }) : null),
@@ -291,7 +294,11 @@ export const SENTENCES: Record<string, Sentence> = {
   'alert.paused': (p, tr, e) => (!has(p, 'domain') ? null
     : say(tr, e.outcome === 'failed' ? 'alertPauseFailed' : 'alertPaused', { domain: p.domain, signals: (p.signals ?? '').split(', ').filter(Boolean).map(s => signalName(s, tr)).join(', ') })),
   // the GitHub token service's lines (agentbox/activity.py github_entry); an error adds its message
-  'github.token': (p, tr) => (has(p, 'repository') ? say(tr, 'githubToken', { repository: p.repository }) : null),
+  // until when (a time in the UI's language) and by which GitHub App, where the entry says so
+  'github.token': (p, tr) => (has(p, 'repository') ? joined(
+    has(p, 'expires') ? say(tr, 'githubTokenUntil', { repository: p.repository, until: formatClock(p.expires, tr.locale ?? 'en') })
+      : say(tr, 'githubToken', { repository: p.repository }),
+    has(p, 'app_id') ? part(tr, 'githubApp', { app: p.app_id }) : null) : null),
   'github.refused': (p, tr) => {
     const reason = has(p, 'request') ? refusalText(p.reason, p, tr) : null
     return reason ? say(tr, 'githubRefused', { request: p.request, reason }) : null
@@ -314,8 +321,9 @@ export const SENTENCES: Record<string, Sentence> = {
   'allowlist.forbid-lifted': listed('forbidLifted'),
   'allowlist.entry-forbidden': listed('entryForbidden'),
   'container-image-cleanup.removed': (p, tr) => (has(p, 'removed', 'freed_bytes')
-    ? say(tr, Number(p.removed) === 1 ? 'cleanupRemovedOne' : 'cleanupRemoved',
-      { removed: p.removed, freed: formatHostBytes(Number(p.freed_bytes)) }) : null),
+    ? joined(say(tr, Number(p.removed) === 1 ? 'cleanupRemovedOne' : 'cleanupRemoved',
+      { removed: p.removed, freed: formatHostBytes(Number(p.freed_bytes)) }),
+    has(p, 'days') ? part(tr, 'unusedFor', { days: p.days }) : null) : null),
   'container-image-cleanup.failed': plain('cleanupFailed'),
   'wake.not-responding': (p, tr) => (NOT_RESPONDING[p.reason ?? ''] ? say(tr, NOT_RESPONDING[p.reason!]!) : null),
   'reset.automatic': (p, tr) => {

@@ -178,7 +178,7 @@ class SetOwnersTest(CredentialsTest):
     def test_rejects_invalid_names_and_keeps_the_record(self):
         vm_records.write(self.dir, vm_records.record("work", 1, github_owners=["old-owner"]))
         before = self.read("vms/work.json")
-        for bad in ("bad_name", "a" * 40, "org/repo", "", "alice\nmallory", "ä"):
+        for bad in ("bad_name", "a" * 40, "org/repo", "", "alice\nmallory", "ä", "-abc"):
             with self.subTest(bad=bad):
                 self.assertEqual(self.run_agentbox("set-owners", "work", "alice", bad),
                                  (1, "", f"agentbox: invalid GitHub name: {bad}\n"))

@@ -263,7 +263,7 @@ LOG_LINES = [
 # Sample values for the rules the UI copies; the verdicts come from the package.
 NAMES = ["work", "w", "wo", "a-b", "a_b", "Work", "1abc", "abcdefghijklmnop", "abcdefghijklmnopq", "off", "all",
          "new", "vms", "build", "v1", "v12", "v", "va", "events", "github-app", "login", "lab-2"]
-OWNERS = ["likt0r", "a", "A-b-9", "a_b", "a.b", "x" * 39, "x" * 40, "", "-", "o w"]
+OWNERS = ["likt0r", "a", "A-b-9", "a_b", "a.b", "x" * 39, "x" * 40, "", "-", "-abc", "abc-", "9x", "o w"]
 # (domain, scope) of an Allowlist entry against a Forbid (the UI leaves patterns out, ADR 0024)
 SPECIFIC = [((d, s), (fd, fs)) for d in ("example.org", "a.example.org", "b.a.example.org")
             for s in ("all", "work") for fd in ("example.org", "a.example.org") for fs in ("all", "work")]

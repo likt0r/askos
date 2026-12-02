@@ -1,11 +1,14 @@
 {
  "github_owners": {
   "": false,
-  "-": true,
+  "-": false,
+  "-abc": false,
+  "9x": true,
   "A-b-9": true,
   "a": true,
   "a.b": false,
   "a_b": false,
+  "abc-": true,
   "likt0r": true,
   "o w": false,
   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": true,

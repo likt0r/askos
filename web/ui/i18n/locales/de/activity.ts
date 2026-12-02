@@ -126,6 +126,7 @@ export default {
       recipeSetChanged: 'Rezept {name} geändert ({sha256})',
       recipeRestored: 'Rezept {name} auf {version} zurückgesetzt ({sha256})',
       recipeRemove: 'Rezept {name} entfernen',
+      recipeRestore: 'Rezept {name} auf {version} zurücksetzen',
       recipeRemoved: 'Rezept {name} entfernt ({sha256}); seine Builds bleiben',
       importFolder: '{folder} nach ~/code/{target} importieren',
       importDone: '{folder} nach ~/code/{target} importieren ({files} Dateien, {bytes} Bytes)',
@@ -141,6 +142,7 @@ export default {
       alertPaused: 'Wegen Verdacht pausiert: {domain} ({signals})',
       alertPauseFailed: 'Pause wegen Verdacht: {domain} ({signals})',
       githubToken: 'GitHub-Token für {repository}',
+      githubTokenUntil: 'GitHub-Token für {repository} bis {until}',
       githubRefused: 'GitHub-Token für {request} abgelehnt: {reason}',
       githubError: 'GitHub-Token für {request} gescheitert',
       claudeRequest: 'Claude {method} {path}: {status}, {model}, {seconds} s, {size}',
@@ -182,6 +184,8 @@ export default {
     },
     // Teile der Sätze oben
     parts: {
+      githubApp: '(GitHub-App {app})',
+      unusedFor: '(länger als {days} Tage ungenutzt)',
       pattern: 'Regex {pattern}',
       allVms: '{domain} für alle VMs',
       for: 'für {duration}',

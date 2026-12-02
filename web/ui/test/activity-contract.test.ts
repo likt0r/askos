@@ -26,12 +26,9 @@ const NOT_WORDED: Record<string, Record<string, string>> = {
   'claude.request ok': { request_id: "Anthropic's request id, for a support case, not shown in the timeline" },
   'claude.request failed': { request_id: "Anthropic's request id, for a support case, not shown in the timeline" },
   'claude.refused failed': { method: 'the reason says what the route forwards', path: 'the reason says what the route forwards' },
-  'container-image-cleanup.removed ok': { days: 'the Setting of the VM, not shown in the timeline' },
-  'container-image-cleanup.failed failed': { days: 'the Setting of the VM, not shown in the timeline' },
+  'container-image-cleanup.failed failed': { days: 'a failure: what it would have removed does not matter' },
   'github.error failed': { repository: 'the same as request, which the sentence names' },
   'github.refused failed': { repository: 'the same as request, which the sentence names' },
-  'github.token ok': { expires: 'when the token ends, not shown in the timeline',
-    app_id: 'the GitHub App that issued it, not shown in the timeline' },
   'reset.failed failed': { reason: 'always error: the sentence says the Reset failed' },
 }
 
@@ -48,7 +45,6 @@ const STORED: Record<string, string> = {
   'set-image invalid_image': 'no Image',
   'open-web invalid_minutes': 'no minutes',
   'recipe.set invalid_argument': 'no Recipe',
-  'recipe.restore image_exists': 'the sentence needs the digest of the restored version, which a refusal has none of',
 }
 
 type Locale = 'en' | 'de'
@@ -57,7 +53,7 @@ const MESSAGES = { en, de } as Record<Locale, Record<string, unknown>>
 function translator(locale: Locale): Translator {
   const i18n = createI18n({ legacy: false, locale, fallbackLocale: false, messages: { en, de }, missingWarn: false,
     fallbackWarn: false })
-  return { t: (key, values) => i18n.global.t(key, values ?? {}), te: key => i18n.global.te(key, locale) }
+  return { t: (key, values) => i18n.global.t(key, values ?? {}), te: key => i18n.global.te(key, locale), locale }
 }
 
 /** The named placeholders of a message (`{name}`), none for a key it does not have. */
@@ -82,6 +78,7 @@ function worded(e: ActivityEntry, tr: Translator, locale: Locale): { text: strin
   })
   const tracked: Translator = {
     te: tr.te,
+    locale: tr.locale,
     t: (key, values) => {
       inside = true
       try {

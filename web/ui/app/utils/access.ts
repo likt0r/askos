@@ -1,6 +1,7 @@
 // Types and helpers of the Allowlist, Watchlist and credential views (docs/control-room-api.md:
 // Allowlist, Watchlist, GitHub App; the VM's blocked list, Alerts and GitHub tokens).
 import type { Translator } from './activity'
+import { GITHUB_OWNER } from './vmRules'
 
 /** What an entry of a list stands for: a domain (with its subdomains), or the pattern of a
  * Regex entry (ADR 0013), matched against the whole host name; the other is null. */
@@ -399,9 +400,9 @@ export function looksLikeDomain(d: string): boolean {
   return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(d)
 }
 
-/** GitHub owner names (account or organisation). */
+/** GitHub owner names (account or organisation): the rule of vmRules.ts. */
 export function looksLikeGithubOwner(name: string): boolean {
-  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name)
+  return GITHUB_OWNER.test(name)
 }
 
 /** One VM's connection help, `GET /vms/<vm>/ssh-config` (`agentbox ssh-config <vm> --json`):
