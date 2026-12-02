@@ -1,0 +1,390 @@
+{
+ "github_owners": {
+  "": false,
+  "-": true,
+  "A-b-9": true,
+  "a": true,
+  "a.b": false,
+  "a_b": false,
+  "likt0r": true,
+  "o w": false,
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": true,
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": false
+ },
+ "reserved": [
+  "activity",
+  "all",
+  "allowlist",
+  "build",
+  "events",
+  "github-app",
+  "host",
+  "images",
+  "login",
+  "logout",
+  "new",
+  "off",
+  "settings",
+  "status",
+  "system",
+  "version",
+  "vms",
+  "watchlist"
+ ],
+ "specificity": [
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "work"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "work"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "example.org",
+    "scope": "work"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": false,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "all"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "example.org",
+    "scope": "work"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "all"
+   }
+  },
+  {
+   "entry": {
+    "domain": "b.a.example.org",
+    "scope": "work"
+   },
+   "entry_wins": true,
+   "forbid": {
+    "domain": "a.example.org",
+    "scope": "work"
+   }
+  }
+ ],
+ "vm_names": {
+  "1abc": {
+   "reserved": false,
+   "valid": false
+  },
+  "Work": {
+   "reserved": false,
+   "valid": false
+  },
+  "a-b": {
+   "reserved": false,
+   "valid": true
+  },
+  "a_b": {
+   "reserved": false,
+   "valid": false
+  },
+  "abcdefghijklmnop": {
+   "reserved": false,
+   "valid": true
+  },
+  "abcdefghijklmnopq": {
+   "reserved": false,
+   "valid": false
+  },
+  "all": {
+   "reserved": true,
+   "valid": true
+  },
+  "build": {
+   "reserved": true,
+   "valid": true
+  },
+  "events": {
+   "reserved": true,
+   "valid": true
+  },
+  "github-app": {
+   "reserved": true,
+   "valid": true
+  },
+  "lab-2": {
+   "reserved": false,
+   "valid": true
+  },
+  "login": {
+   "reserved": true,
+   "valid": true
+  },
+  "new": {
+   "reserved": true,
+   "valid": true
+  },
+  "off": {
+   "reserved": true,
+   "valid": true
+  },
+  "v": {
+   "reserved": false,
+   "valid": false
+  },
+  "v1": {
+   "reserved": true,
+   "valid": true
+  },
+  "v12": {
+   "reserved": true,
+   "valid": true
+  },
+  "va": {
+   "reserved": false,
+   "valid": true
+  },
+  "vms": {
+   "reserved": true,
+   "valid": true
+  },
+  "w": {
+   "reserved": false,
+   "valid": false
+  },
+  "wo": {
+   "reserved": false,
+   "valid": true
+  },
+  "work": {
+   "reserved": false,
+   "valid": true
+  }
+ }
+}

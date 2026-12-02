@@ -120,6 +120,7 @@ i18n/locales/{en,de}.ts    UI strings of the shell; every API error code has a t
 i18n/locales/{en,de}/<area>.ts   strings per area (access, activity, change, fault, notifications, read,
                            settings, system, vm), spread into en.ts and de.ts (vm.ts sits under `vm`)
 test/                      Vitest
+test/fixtures/             what the package records and decides, written by tests/test_activity_contract.py
 ```
 
 ### Server data: the resources module
@@ -289,6 +290,23 @@ call `off()` in `onScopeDispose`. A throwing listener does not stop the others. 
 on an event itself: its data comes from the resources module, whose tables (`ON_EVENT`,
 `ON_ACTIVITY`, `ON_ACTIVITY_KIND`) are the one way data is kept current; a new event or Activity
 code that changes a resource is a row there.
+
+### Activity entries and the package's rules
+
+`test/fixtures/activity-entries.json` holds Activity entries the package really records, one per
+form (action, outcome, error code, the names of the parameters), as `agentbox activity --json`
+hands them over. `tests/test_activity_contract.py` writes it from the real CLI, the tests that
+record events and the services' log lines, and fails when the package records other forms; it
+says how to write the file again (`AGENTBOX_WRITE_FIXTURES=1 python3 -m unittest
+tests.test_activity_contract`). `test/activity-contract.test.ts` words every entry in both
+languages: it fails for an entry that falls back to its stored English text and for a parameter
+its words do not read, unless `STORED` or `NOT_WORDED` there say why. So a parameter renamed on
+either side fails a test instead of showing the English text.
+
+`test/fixtures/package-rules.json` holds the package's verdicts on sample values for the rules
+`utils/vmRules.ts` and `utils/access.ts` copy (VM names, reserved names, GitHub owners, which of
+an Allowlist entry and a Forbid wins); `test/package-rules.test.ts` checks the copies against
+them. The same Python test writes it.
 
 ### Adding an i18n area
 
