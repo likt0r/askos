@@ -26,6 +26,8 @@ export interface ActivityEntry {
   error?: string
   error_params?: Record<string, string>
   reason?: string
+  /** the resources of the Control Room it makes stale (agentbox/stale.py, #219) */
+  stale?: string[]
 }
 
 export interface ActivityFilter {

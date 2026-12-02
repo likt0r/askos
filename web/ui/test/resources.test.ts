@@ -38,6 +38,10 @@ function fakeLive() {
       const sent = name === 'activity' ? asTheHostSends(data) : data
       for (const fn of listeners.get(name) ?? []) fn(sent)
     },
+    /** an event exactly as given (an entry without `stale` stays without) */
+    emitAsIs(name: string, data: unknown) {
+      for (const fn of listeners.get(name) ?? []) fn(data)
+    },
   }
 }
 
@@ -111,6 +115,21 @@ describe('the stale table for images (without a view)', () => {
     r.client.setQueryData(['images'], overview([{ build: '1', status: 'ok' }]))
     live.emit('activity', { ...entry('recipe.set'), outcome: 'failed' })      // it may have changed something before it failed
     expect(stale()).toBe(true)
+  })
+
+  it('marks what the entry names, not what its code would (the Host decides, #219)', () => {
+    live.emitAsIs('activity', { ...entry('start'), stale: ['images'] })
+    expect(stale()).toBe(true)
+    r.client.setQueryData(['images'], overview([{ build: '1', status: 'ok' }]))
+    live.emitAsIs('activity', { ...entry('update-now'), stale: [] })
+    expect(stale()).toBe(false)
+  })
+
+  it('an entry without names, or with names it does not know, marks nothing', () => {
+    live.emitAsIs('activity', entry('update-now'))
+    live.emitAsIs('activity', { ...entry('update-now'), stale: 'images' })
+    live.emitAsIs('activity', { ...entry('update-now'), stale: ['nothing-of-ours', 7, null] })
+    expect(stale()).toBe(false)
   })
 
   it('ignores other Activity codes', () => {

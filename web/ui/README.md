@@ -291,7 +291,7 @@ current; a new event that changes a resource is a row in `ON_EVENT`, a new Activ
 
 `test/fixtures/activity-entries.json` holds Activity entries the package really records, one per
 form (action, outcome, error code, the parameters with the values words choose from and the kind of
-any other value), as `agentbox activity --json`
+any other value, what it makes stale), as `agentbox activity --json`
 hands them over. `tests/test_activity_contract.py` writes it from the real CLI, the tests that
 record events and the services' log lines, and fails when the package records other forms; it
 says how to write the file again (`AGENTBOX_WRITE_FIXTURES=1 python3 -m unittest
@@ -305,8 +305,9 @@ either side fails a test instead of showing the English text.
 
 `test/fixtures/package-rules.json` holds the package's verdicts on sample values for the rules
 `utils/vmRules.ts` and `utils/access.ts` copy (VM names, reserved names, GitHub owners, which of
-an Allowlist entry and a Forbid wins); `test/package-rules.test.ts` checks the copies against
-them. The same Python test writes it.
+an Allowlist entry and a Forbid wins) and the table of `agentbox/stale.py` (#219);
+`test/package-rules.test.ts` checks the copies against them, and that every name the table may
+give is a resource of `utils/resources.ts`. The same Python test writes it.
 
 ### Adding an i18n area
 

@@ -173,8 +173,6 @@ const keyOf = (name: ResourceName, params?: unknown) => (params === undefined ? 
 
 // ---- what an event does ----------------------------------------------------------------------
 
-/** What an event or an Activity entry tells about whom it concerns: its VM, and an entry's
- * parameters (a Recipe's `name`). */
 /** A resource an event or an Activity entry makes stale: by its name, or for one with
  * parameters, only those of the event (its VM's, its Image's). */
 type Stale = ResourceName | { name: ResourceName, params: (entry: Concerns) => unknown }

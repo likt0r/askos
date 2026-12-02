@@ -3,7 +3,7 @@ for them (#246, ADR 0012): entries the package really records, read back through
 activity --json` as the Control Room gets them, are what the UI's sentences are tested with
 (web/ui/test/activity-contract.test.ts). Each kind of entry is there once per form: its action,
 outcome, error code, its parameters with the values the words choose from and the kind of every
-other value (form()), and the names of its error's parameters.
+other value (form()), the names of its error's parameters, and what it makes stale (stale.py).
 
 Where the entries come from, never written by hand:
 - commands: RUNS, each through the real CLI in one temporary root (outcome ok or failed, the
@@ -21,7 +21,8 @@ package produces now differ from it, the test fails and says how to write it aga
 
 The same goes for web/ui/test/fixtures/package-rules.json: the package's rules the UI copies
 (registry.NAME, registry.reserved, credentials.OWNER, list_records.specificity), as verdicts on
-sample values, and the table of stale.py, checked by vitest against web/ui/app/utils/vmRules.ts and access.ts.
+sample values, and the table of stale.py, checked by vitest against web/ui/app/utils/vmRules.ts, access.ts and
+resources.ts (whose test fakes send entries with the names of that table, as the Host does).
 
 CI builds the UI separately (ADR 0011): both files are committed, not written by the UI's job.
 

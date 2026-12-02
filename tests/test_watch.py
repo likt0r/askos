@@ -493,6 +493,8 @@ class JournalTest(WatchTest):
                          {"vm": "work", "actor": "Firefox/Linux (192.0.2.20)", "kind": "action", "action": "reset",
                           "outcome": "ok", "description": "Reset"})
         self.assertRegex(a["time"], r"^\d{4}-\d\d-\d\dT")
+        # what it makes stale in the Control Room (stale.py, #219): its views read only from these
+        self.assertEqual(a["stale"], ["images"])
 
     def test_a_pause_by_an_alert(self):
         # agentbox alert-watch's entry (#11): root in its unit, kind alert
@@ -514,7 +516,8 @@ class JournalTest(WatchTest):
         alert = self.event("alert")
         self.assertEqual({k: alert[k] for k in ("vm", "domain", "signals")},
                          {"vm": "work", "domain": "evil-paste.example:443", "signals": ["paste", "young"]})
-        self.assertEqual(self.event("activity")["kind"], "alert")
+        alert = self.event("activity")
+        self.assertEqual((alert["kind"], alert["stale"]), ("alert", []))
 
     def test_held(self):
         # #39: the proxy holds a connection for an entry; the Control Room notifies at once

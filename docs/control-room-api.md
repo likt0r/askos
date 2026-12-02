@@ -533,11 +533,11 @@ first:
 ```
 
 - `stale`: the names of the Control Room's resources the entry makes stale, which its views
-  read again after it (#219): only the name, never a VM or an Image; the UI takes those from
-  the entry (its `vm`, an Image's `name` parameter) where the resource needs one. The table is
-  `agentbox/stale.py`, by the entry's action and, for the Allowlist's kind, by its kind; every
-  entry has the list, often empty, entries from before it too.
-
+  read again after it (#219): only the name, never a VM or an Image. Where a resource says so,
+  the UI reads only the copy of the entry's `vm` or of the Image its `name` parameter names
+  (every copy when the entry names none); a VM's Allowlist entries and Forbids it reads for
+  every VM. The table is `agentbox/stale.py`, by the entry's action and, for the Allowlist's
+  kind, by its kind; every entry has the list, often empty, entries from before it too.
 - `code`: the entry's stable code, the same as `action` (ADR 0012). The UI words the entry
   from it and `params` in its language. Entries recorded before Release 0.3.0 have no code
   and German text; the UI shows their `description`, as for any code it does not know.
