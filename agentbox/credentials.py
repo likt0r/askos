@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 
-from . import activity, footprint, registry, state_files
+from . import activity, registry, state_files, vm_change
 from .commands import declare
 from .errors import die
 from .registry import check
@@ -64,8 +64,8 @@ def set_owners(args):
     for o in names:
         if not OWNER.fullmatch(o):
             die(f"invalid GitHub name: {o}", error="invalid_github_owner", owner=o)
-    with state_files.locked(footprint.record_file(ctx)):
-        registry.save({**registry.load(ctx), "github_owners": names})
+    with vm_change.changing(ctx) as change:
+        change.save({**change.before, "github_owners": names})
     if "--json" in args[1:]:
         print(json.dumps({"vm": ctx, "owners": names}, ensure_ascii=False))
     else:

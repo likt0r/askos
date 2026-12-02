@@ -144,7 +144,7 @@ def names():
 
 
 def save(rec):
-    """Write a record (callers changing one hold state_files.locked(record_file(name)))."""
+    """Write a record (callers changing one hold its lock: vm_change.changing)."""
     why = problem(rec, rec.get("name"))
     if why:
         die(f"record for {rec.get('name')} invalid ({why})", error="action_failed")

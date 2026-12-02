@@ -706,8 +706,8 @@ def ssh_port(rec):
     """The units of the VM's SSH port as its SSH access says (regenerate's step for this VM's
     units): written, loaded and listening while it has SSH access, else stopped and gone.
     In Network mode the firewall rules of the SSH ports are added first where missing
-    (firewall.ssh_ports). Callers hold state_files.locked(paths.REGISTRY). Whether something
-    changed."""
+    (firewall.ssh_ports). Callers hold state_files.locked(paths.REGISTRY) (vm_change: the order of
+    the locks). Whether something changed."""
     if registry.ssh_access(rec):
         firewall.ssh_ports(hostsetup.load())
     changed = _units(rec)
@@ -726,7 +726,8 @@ def domain(rec):
     """Defined again whenever virt-install's output changed; a running VM picks
     it up at its next start (libvirt keeps the new definition for then). Not while
     paused: its saved memory belongs to the old definition. "domain",
-    "domain-postponed" or None (unchanged). Callers hold state_files.locked(paths.REGISTRY)."""
+    "domain-postponed" or None (unchanged). Callers hold state_files.locked(paths.REGISTRY) (vm_change:
+    the order of the locks)."""
     vm = rec["name"]
     try:
         uuid = virsh.domain_uuid(vm)

@@ -310,7 +310,7 @@ def _begin(name, say):
             die(f"No such VM: {name}", error="vm_not_found", vm=name)
         say(f"{name}: resuming the delete")
         return marker, True
-    with state_files.locked(record):         # no set-owners writes it back meanwhile
+    with state_files.locked(record):         # no set-owners writes it back meanwhile (vm_change)
         rec = registry.load(name)
         # a record that came back (migrate, by hand) means its network may be back as well
         marker = {"archive": archive_path(name), **(marker or {}), "record": rec, "network_removed": False}
