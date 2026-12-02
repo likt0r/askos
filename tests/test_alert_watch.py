@@ -277,9 +277,12 @@ class PauseTest(AlertWatchTest):
                       entry["AGENTBOX_DESCRIPTION"])
         self.assertIsNone(self.describe("work")["paused_by_alert"])
         self.assertIn("work: the Pause for an Alert (exfil.example [exfil]) failed", self.stderr())
-        # the watcher goes on
+        # the watcher goes on, and records that Pause too
         self.alert("priv", "exfil.example", "exfil")
         self.paused("priv")
+        self.until(lambda: len(self.entries()) == 2, "the second Pause not recorded")
+        self.assertEqual([(e["AGENTBOX_VM"], e["AGENTBOX_OUTCOME"]) for e in self.entries()],
+                         [("work", "failed"), ("priv", "ok")])
 
 
 class WeakSignalTest(AlertWatchTest):

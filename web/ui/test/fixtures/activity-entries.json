@@ -31,6 +31,19 @@
   "action": "alert.paused",
   "actor": "test",
   "code": "alert.paused",
+  "description": "Paused for an Alert: upload.exfil.example [exfil,young]",
+  "kind": "alert",
+  "outcome": "ok",
+  "params": {
+   "domain": "upload.exfil.example",
+   "signals": "exfil, young"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "alert.paused",
+  "actor": "test",
+  "code": "alert.paused",
   "description": "Paused for an Alert: exfil.example [exfil]",
   "kind": "alert",
   "outcome": "ok",
@@ -563,7 +576,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 12:43)",
+  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 13:08)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -576,7 +589,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry a.example expired (2026-12-02 12:42)",
+  "description": "Temporary Allowlist entry a.example expired (2026-12-02 13:07)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -589,7 +602,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 12:43)",
+  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 13:08)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -602,7 +615,7 @@
   "action": "allowlist.forbid-expired",
   "actor": "test",
   "code": "allowlist.forbid-expired",
-  "description": "Temporary Forbid a.example for work expired (2026-12-02 12:43)",
+  "description": "Temporary Forbid a.example for work expired (2026-12-02 13:08)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -911,13 +924,13 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-124438 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
+  "description": "Build base-20261202-130913 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
   "error": "build_vm_no_image",
   "error_params": {},
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-124438",
+   "build": "20261202-130913",
    "image": "base"
   },
   "vm": null
@@ -926,11 +939,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Update: Build base-20261202-124500 failed: podman build failed (exit 1)",
+  "description": "Update: Build base-20261202-130936 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-124500",
+   "build": "20261202-130936",
    "image": "base",
    "message": "podman build failed (exit 1)",
    "reason": "update"
@@ -942,11 +955,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-124435 failed: podman build failed (exit 1)",
+  "description": "Build base-20261202-130910 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-124435",
+   "build": "20261202-130910",
    "image": "base",
    "message": "podman build failed (exit 1)"
   },
@@ -956,11 +969,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build base-20261202-124450 done (Release 0.11.0), 1 old Build removed",
+  "description": "Build base-20261202-130926 done (Release 0.11.0), 1 old Build removed",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124450",
+   "build": "20261202-130926",
    "image": "base",
    "release": "0.11.0",
    "removed": "1"
@@ -971,11 +984,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build base-20261202-124432 done (Release 0.11.0)",
+  "description": "Build base-20261202-130907 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124432",
+   "build": "20261202-130907",
    "image": "base",
    "release": "0.11.0"
   },
@@ -985,11 +998,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build dms-20261202-124435 done (Release 0.11.0)",
+  "description": "Build dms-20261202-130910 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124435",
+   "build": "20261202-130910",
    "image": "dms",
    "recipe_sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a",
    "release": "0.11.0"
@@ -1000,11 +1013,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Update: Build rust-20261202-124452 done (Release 0.11.0)",
+  "description": "Update: Build rust-20261202-130928 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124452",
+   "build": "20261202-130928",
    "image": "rust",
    "reason": "update",
    "release": "0.11.0"
@@ -1016,11 +1029,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build rust-20261202-124434 done (Release 0.11.0)",
+  "description": "Build rust-20261202-130909 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124434",
+   "build": "20261202-130909",
    "image": "rust",
    "release": "0.11.0"
   },
@@ -1030,11 +1043,11 @@
   "action": "build.rejected",
   "actor": "test",
   "code": "build.rejected",
-  "description": "Build base-20261202-124439 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
+  "description": "Build base-20261202-130914 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-124439",
+   "build": "20261202-130914",
    "image": "base",
    "message": "Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master"
   },
@@ -1044,11 +1057,11 @@
   "action": "build.rejected",
   "actor": "test",
   "code": "build.rejected",
-  "description": "Build dms-20261202-124436 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+  "description": "Build dms-20261202-130911 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-124436",
+   "build": "20261202-130911",
    "image": "dms",
    "message": "npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
    "recipe_sha256": "8ebd7964d2d9396588c277ec25ad50a64ed6fcfb5e627f52707629e7fe4dbb93"
@@ -2339,12 +2352,12 @@
   "action": "maintenance.skipped",
   "actor": "test",
   "code": "maintenance.skipped",
-  "description": "Maintenance window not started: the window of 09:44 ran already (sudo agentbox maintenance runs one by hand)",
+  "description": "Maintenance window not started: the window of 10:09 ran already (sudo agentbox maintenance runs one by hand)",
   "kind": "action",
   "outcome": "ok",
   "params": {
    "reason": "already-ran",
-   "time": "09:44"
+   "time": "10:09"
   },
   "reason": "already-ran",
   "vm": null
@@ -2713,7 +2726,7 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Restore Recipe dms version 20261202-124439: dms: an Image of the installed Release has this name",
+  "description": "Restore Recipe dms version 20261202-130914: dms: an Image of the installed Release has this name",
   "error": "image_exists",
   "error_params": {
    "image": "dms"
@@ -2722,7 +2735,7 @@
   "outcome": "failed",
   "params": {
    "name": "dms",
-   "version": "20261202-124439"
+   "version": "20261202-130914"
   },
   "vm": null
  },
@@ -2730,13 +2743,13 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Recipe dms restored to 20261202-124438",
+  "description": "Recipe dms restored to 20261202-130913",
   "kind": "build",
   "outcome": "ok",
   "params": {
    "name": "dms",
    "sha256": "35984a9f42aa0a604a40eb688757f87168f0e3594c15e2412e27a2ba04a7f1ca",
-   "version": "20261202-124438"
+   "version": "20261202-130913"
   },
   "vm": null
  },
@@ -3172,11 +3185,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-124445, started again",
+  "description": "Reset after the Update onto Build base-20261202-130920, started again",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124445",
+   "build": "20261202-130920",
    "image": "base",
    "started": "true"
   },
@@ -3186,11 +3199,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-124453",
+  "description": "Reset after the Update onto Build base-20261202-130928",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-124453",
+   "build": "20261202-130928",
    "image": "base"
   },
   "vm": "priv"

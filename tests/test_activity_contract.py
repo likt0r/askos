@@ -111,6 +111,7 @@ HARVESTED = {
     ),
     "test_alert_watch": (
         "PauseTest.test_a_failed_pause_is_recorded",
+        "PauseTest.test_a_strong_alert_pauses_only_its_vm_and_is_recorded",
     ),
     "test_allowlist": (
         "AllowTest.test_invalid_arguments",
