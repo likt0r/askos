@@ -1,0 +1,4980 @@
+[
+ {
+  "action": "alert",
+  "actor": "test",
+  "code": "alert",
+  "description": "Alert: evil.example (exfil,young)",
+  "kind": "alert",
+  "outcome": "ok",
+  "params": {
+   "domain": "evil.example",
+   "signals": "exfil, young"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "alert.paused",
+  "actor": "test",
+  "code": "alert.paused",
+  "description": "Pause for an Alert failed: exfil.example [exfil]: error: Failed to save domain 'agentbox-work' state error: operation failed: domain save job: unexpectedly failed",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "alert",
+  "outcome": "failed",
+  "params": {
+   "domain": "exfil.example",
+   "signals": "exfil"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "alert.paused",
+  "actor": "test",
+  "code": "alert.paused",
+  "description": "Paused for an Alert: exfil.example [exfil]",
+  "kind": "alert",
+  "outcome": "ok",
+  "params": {
+   "domain": "exfil.example",
+   "signals": "exfil"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "alert.paused",
+  "actor": "test",
+  "code": "alert.paused",
+  "description": "Paused for an Alert: upload.exfil.example [exfil,young]",
+  "kind": "alert",
+  "outcome": "ok",
+  "params": {
+   "domain": "upload.exfil.example",
+   "signals": "exfil, young"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow evil.example for all VMs for 15 minutes: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example shows",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "duration": "15min",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow evil.example temporarily with --force: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example shows wh",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "force": "true",
+   "scope": "work",
+   "temporary": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow evil.example with --force: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example shows where each Sig",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow evil.example temporarily: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example shows where each Sign",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "scope": "work",
+   "temporary": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow evil.example: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example shows where each Signal comes fro",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: --for needs a value",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--for"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: too many arguments: other.org",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern ^mirror[0-9]+\\.vendor\\.example$ with --force: --force does not apply to a regex entry: the Signals of its hosts are not checked when it is added",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--force"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "force": "true",
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern ^mirror[0-9]+\\.vendor\\.example$: --regex takes the place of the domain; too many arguments: mirror1.vendor.example",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow Example.org: invalid domain: Example.org",
+  "error": "invalid_domain",
+  "error_params": {
+   "domain": "Example.org"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "Example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow localhost: invalid domain: localhost",
+  "error": "invalid_domain",
+  "error_params": {
+   "domain": "localhost"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "localhost",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow : invalid domain:",
+  "error": "invalid_domain",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org for 1 hour: --for and --temporary not together",
+  "error": "invalid_duration",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: --for must be 15min, 1h, 8h or 7d",
+  "error": "invalid_duration",
+  "error_params": {
+   "value": "2h"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: --note: at most 200 printable characters on one line",
+  "error": "invalid_note",
+  "error_params": {
+   "option": "--note"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx: --regex xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx: longer than 200 characters",
+  "error": "invalid_pattern",
+  "error_params": {
+   "reason": "too-long"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "regex": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern .*: --regex .*: too broad: it matches google.com, one of the unrelated hosts it must not match",
+  "error": "pattern_too_broad",
+  "error_params": {
+   "host": "google.com"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "regex": ".*",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: No such VM: dev",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "dev"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "dev"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow example.org: No such VM: status",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "status"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "status"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow : no VM given",
+  "error": "vm_not_found",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow webhook.site for all VMs for 1 hour: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json: not valid JSON; whether webhook.site has strong Signals cannot be checked. Allowing it unchecked only with --force",
+  "error": "watchlist_unreadable",
+  "error_params": {
+   "domain": "webhook.site"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "webhook.site",
+   "duration": "1h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow webhook.site: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json: not valid JSON; whether webhook.site has strong Signals cannot be checked. Allowing it unchecked only with --force",
+  "error": "watchlist_unreadable",
+  "error_params": {
+   "domain": "webhook.site"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "webhook.site",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pypi.org for all VMs for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "pypi.org",
+   "duration": "1h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pypi.org for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "pypi.org",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow a.example for all VMs temporarily with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "force": "true",
+   "scope": "all",
+   "temporary": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow plain.example with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "plain.example",
+   "force": "true",
+   "scope": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow docs.example with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "docs.example",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow c.example temporarily",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "scope": "work",
+   "temporary": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow b.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "b.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern ^mirror[0-9]+\\.(vendor|exfil)\\.example$ for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "duration": "1h",
+   "regex": "^mirror[0-9]+\\.(vendor|exfil)\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow pattern ^x\\.example$",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": "^x\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.entry-forbidden",
+  "actor": "test",
+  "code": "allowlist.entry-forbidden",
+  "description": "Allowlist entry telemetry.example removed: a Forbid for work takes its place",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "telemetry.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.expired",
+  "actor": "test",
+  "code": "allowlist.expired",
+  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 13:39)",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "b.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allowlist.expired",
+  "actor": "test",
+  "code": "allowlist.expired",
+  "description": "Temporary Allowlist entry a.example expired (2026-12-02 13:38)",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.expired",
+  "actor": "test",
+  "code": "allowlist.expired",
+  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 13:39)",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.forbid-expired",
+  "actor": "test",
+  "code": "allowlist.forbid-expired",
+  "description": "Temporary Forbid a.example for work expired (2026-12-02 13:39)",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.forbid-lifted",
+  "actor": "test",
+  "code": "allowlist.forbid-lifted",
+  "description": "Forbid a.example for work lifted: an Allowlist entry for work takes its place",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base: systemctl start --no-block agentbox-build@base.service does not answer within 60 s",
+  "error": "action_failed",
+  "error_params": {
+   "program": "systemctl"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of all Images, then a Reset of work: --reset only with one Image, not with --all",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--reset"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "all": "true",
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of all Images: build <image>|--all [--reset <vm>]... [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "all": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base: --reset needs a value",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--reset"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base: build <image>|--all [--reset <vm>]... [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of : build <image>|--all [--reset <vm>]... [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of all: invalid Image: all",
+  "error": "invalid_image",
+  "error_params": {
+   "image": "all"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of Base: invalid Image: Base",
+  "error": "invalid_image",
+  "error_params": {
+   "image": "Base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of all Images: agentbox-build@.service is missing, run agentbox regenerate first",
+  "error": "not_set_up",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "all": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base, then a Reset of work: agentbox-build@.service is missing, run agentbox regenerate first",
+  "error": "not_set_up",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base",
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base, then a Reset of nope: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base",
+   "reset": "nope"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base, then a Reset of priv: priv is pinned to Build 20261101, a Reset would not bring the new Build (agentbox set-image priv base)",
+  "error": "vm_pinned",
+  "error_params": {
+   "build": "20261101",
+   "image": "base",
+   "vm": "priv"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base",
+   "reset": "priv"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of rust, then a Reset of work: work uses Image base, not rust",
+  "error": "vm_uses_other_image",
+  "error_params": {
+   "image": "base",
+   "vm": "work",
+   "wanted": "rust"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "rust",
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of all Images",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "all": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base, then a Reset of work",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "image": "base",
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base, then a Reset of work, priv",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "image": "base",
+   "reset": "work, priv"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
+  "description": "Start a Build of base",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.automatic",
+  "actor": "test",
+  "code": "build.automatic",
+  "description": "Automatic update of base not started: agentbox-build@.service is missing, run agentbox regenerate first",
+  "error": "not_set_up",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "images": "base",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "build.automatic",
+  "actor": "test",
+  "code": "build.automatic",
+  "description": "Automatic update started: Build of base (base: Orca 1.4.241 -> 1.4.251, Claude Code 2.1.5 -> 2.1.7)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "images": "base",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "build.failed",
+  "actor": "test",
+  "code": "build.failed",
+  "description": "Build base-20261202-134056 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
+  "error": "build_vm_no_image",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-134056",
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.failed",
+  "actor": "test",
+  "code": "build.failed",
+  "description": "Update: Build base-20261202-134119 failed: podman build failed (exit 1)",
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-134119",
+   "image": "base",
+   "message": "podman build failed (exit 1)",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "build.failed",
+  "actor": "test",
+  "code": "build.failed",
+  "description": "Build base-20261202-134053 failed: podman build failed (exit 1)",
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-134053",
+   "image": "base",
+   "message": "podman build failed (exit 1)"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build base-20261202-134109 done (Release 0.11.0), 1 old Build removed",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134109",
+   "image": "base",
+   "release": "0.11.0",
+   "removed": "1"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build base-20261202-134050 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134050",
+   "image": "base",
+   "release": "0.11.0"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build dms-20261202-134053 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134053",
+   "image": "dms",
+   "recipe_sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a",
+   "release": "0.11.0"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Update: Build rust-20261202-134111 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134111",
+   "image": "rust",
+   "reason": "update",
+   "release": "0.11.0"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build rust-20261202-134052 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134052",
+   "image": "rust",
+   "release": "0.11.0"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.rejected",
+  "actor": "test",
+  "code": "build.rejected",
+  "description": "Build base-20261202-134057 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-134057",
+   "image": "base",
+   "message": "Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.rejected",
+  "actor": "test",
+  "code": "build.rejected",
+  "description": "Build dms-20261202-134054 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-134054",
+   "image": "dms",
+   "message": "npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+   "recipe_sha256": "8ebd7964d2d9396588c277ec25ad50a64ed6fcfb5e627f52707629e7fe4dbb93"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.skipped",
+  "actor": "test",
+  "code": "build.skipped",
+  "description": "Automatic update of base not started: a Build is running; the next check tries again",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "images": "base",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "build.unneeded",
+  "actor": "test",
+  "code": "build.unneeded",
+  "description": "Update: no Image needs a new Build",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": null
+ },
+ {
+  "action": "claude.error",
+  "actor": "test",
+  "code": "claude.error",
+  "description": "Claude request failed: ValueError",
+  "kind": "claude",
+  "outcome": "failed",
+  "params": {
+   "message": "ValueError"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "claude.refused",
+  "actor": "test",
+  "code": "claude.refused",
+  "description": "Claude request refused: the route forwards only POST /v1/messages and /v1/messages/count_tokens",
+  "kind": "claude",
+  "outcome": "failed",
+  "params": {
+   "message": "the route forwards only POST /v1/messages and /v1/messages/count_tokens",
+   "method": "GET",
+   "path": "/v1/models",
+   "reason": "path-not-allowed"
+  },
+  "reason": "path-not-allowed",
+  "vm": "priv"
+ },
+ {
+  "action": "claude.refused",
+  "actor": "test",
+  "code": "claude.refused",
+  "description": "Claude request refused: no Claude token is stored for the VM priv; on the Host: agentbox set-claude-token priv",
+  "kind": "claude",
+  "outcome": "failed",
+  "params": {
+   "message": "no Claude token is stored for the VM priv; on the Host: agentbox set-claude-token priv",
+   "reason": "no-token"
+  },
+  "reason": "no-token",
+  "vm": "priv"
+ },
+ {
+  "action": "claude.request",
+  "actor": "test",
+  "code": "claude.request",
+  "description": "Claude POST /v1/messages 529, model -, 0.50 s, 120 bytes, interrupted",
+  "kind": "claude",
+  "outcome": "failed",
+  "params": {
+   "bytes": "120",
+   "interrupted": "yes",
+   "method": "POST",
+   "model": "-",
+   "path": "/v1/messages",
+   "request_id": "-",
+   "seconds": "0.50",
+   "status": "529"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "claude.request",
+  "actor": "test",
+  "code": "claude.request",
+  "description": "Claude POST /v1/messages 200, model claude-opus-5-5, 12.34 s, 45678 bytes",
+  "kind": "claude",
+  "outcome": "ok",
+  "params": {
+   "bytes": "45678",
+   "method": "POST",
+   "model": "claude-opus-5-5",
+   "path": "/v1/messages",
+   "request_id": "req_011",
+   "seconds": "12.34",
+   "status": "200"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "close-web",
+  "actor": "test",
+  "code": "close-web",
+  "description": "Close Open web",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "container-image-cleanup.failed",
+  "actor": "test",
+  "code": "container-image-cleanup.failed",
+  "description": "Container image cleanup failed: work: the Container image cleanup in the VM failed (exit 1)",
+  "error": "container_image_cleanup_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "days": "7"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "container-image-cleanup.removed",
+  "actor": "test",
+  "code": "container-image-cleanup.removed",
+  "description": "Container image cleanup removed 1 Container image (1000 bytes) not used for more than 7 days",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "days": "7",
+   "freed_bytes": "1000",
+   "removed": "1"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "create",
+  "actor": "test",
+  "code": "create",
+  "description": "Create the VM with Image base: no Image yet, first agentbox build base",
+  "error": "image_has_no_build",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "create",
+  "actor": "test",
+  "code": "create",
+  "description": "Create the VM: no Image yet, first agentbox build base",
+  "error": "image_has_no_build",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "create",
+  "actor": "test",
+  "code": "create",
+  "description": "Create the VM: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "create",
+  "actor": "test",
+  "code": "create",
+  "description": "Create the VM with Image base",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "image": "base"
+  },
+  "vm": "lab"
+ },
+ {
+  "action": "create",
+  "actor": "test",
+  "code": "create",
+  "description": "Create the VM",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "lab"
+ },
+ {
+  "action": "delete",
+  "actor": "test",
+  "code": "delete",
+  "description": "Delete the VM and its Data disk: No such VM: new1",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "new1"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "delete_data_disk": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "delete",
+  "actor": "test",
+  "code": "delete",
+  "description": "Delete the VM: No such VM: new2",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "new2"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "delete",
+  "actor": "test",
+  "code": "delete",
+  "description": "Delete the VM and its Data disk",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "delete_data_disk": "true"
+  },
+  "vm": "lab"
+ },
+ {
+  "action": "delete",
+  "actor": "test",
+  "code": "delete",
+  "description": "Delete the VM",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "lab"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry Example.org: invalid domain: Example.org",
+  "error": "invalid_domain",
+  "error_params": {
+   "domain": "Example.org"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "Example.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry plain.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "plain.example",
+   "scope": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry pypi.org",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "pypi.org",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry pattern .* for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": ".*",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry pattern ^x\\.example$",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": "^x\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example for all VMs by 1 hour: all VMs: a.example is not on the Allowlist",
+  "error": "allowlist_entry_not_found",
+  "error_params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "duration": "1h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example for all VMs by 8 hours with --force: all VMs: a.example is not on the Allowlist",
+  "error": "allowlist_entry_not_found",
+  "error_params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "duration": "8h",
+   "force": "true",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example by 1 hour: work: a.example is allowed permanently",
+  "error": "allowlist_entry_permanent",
+  "error_params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry evil.example by 1 hour with --force: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain ev",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "duration": "1h",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry evil.example by 1 hour: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example sh",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ by 1 hour with --force: --force does not apply to a regex entry: the Signals of its hosts are not checked when it is added",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--force"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "duration": "1h",
+   "force": "true",
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example: --for must be 15min, 1h, 8h or 7d",
+  "error": "invalid_duration",
+  "error_params": {
+   "value": "2d"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example: extend needs --for 15min, 1h, 8h or 7d",
+  "error": "invalid_duration",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry unknown.example by 1 hour: Watchlist unreadable, the proxy lets nothing through: /etc/agentbox/watchlist.json: not valid JSON; whether unknown.example has strong Signals cannot be checked. Allowing it unchecked only with --force",
+  "error": "watchlist_unreadable",
+  "error_params": {
+   "domain": "unknown.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "unknown.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry unknown.example by 1 hour with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "unknown.example",
+   "duration": "1h",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example for all VMs by 8 hours with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "duration": "8h",
+   "force": "true",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry a.example for all VMs by 8 hours",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "duration": "8h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
+  "description": "Extend the Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ by 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "duration": "1h",
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "focus",
+  "actor": "test",
+  "code": "focus",
+  "description": "Focus off",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "off": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "focus",
+  "actor": "test",
+  "code": "focus",
+  "description": "Focus on priv",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "target": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "focus",
+  "actor": "test",
+  "code": "focus",
+  "description": "Focus on work",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "target": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid a.example for all VMs: a forbid is for one VM, not all",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid a.example: too many arguments: b.example",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid : unknown option: --regex",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--regex"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid not a domain: invalid domain: not a domain",
+  "error": "invalid_domain",
+  "error_params": {
+   "domain": "not a domain"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "not a domain",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid a.example: --for must be 15min, 1h, 8h or 7d",
+  "error": "invalid_duration",
+  "error_params": {
+   "value": "2h"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid a.example: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "nope"
+  },
+  "vm": null
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid ads.example for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "allowlist_unreadable": "true",
+   "domain": "ads.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid telemetry.example for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "telemetry.example",
+   "duration": "1h",
+   "scope": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid c.example for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid d.example temporarily",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "d.example",
+   "scope": "work",
+   "temporary": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid telemetry.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "telemetry.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid nope.example by 1 hour: work: nope.example is not forbidden",
+  "error": "forbid_not_found",
+  "error_params": {
+   "domain": "nope.example",
+   "vm": "work"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "nope.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid p.example by 1 hour: work: p.example is forbidden permanently",
+  "error": "forbid_permanent",
+  "error_params": {
+   "domain": "p.example",
+   "vm": "work"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "p.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid a.example: forbid-extend needs --for 15min, 1h, 8h or 7d",
+  "error": "invalid_duration",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid a.example by 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "duration": "1h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid c.example by 8 hours",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "duration": "8h",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-make-permanent",
+  "actor": "test",
+  "code": "forbid-make-permanent",
+  "description": "Make the Forbid c.example permanent",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-set-note",
+  "actor": "test",
+  "code": "forbid-set-note",
+  "description": "Note on the Forbid c.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "github.error",
+  "actor": "test",
+  "code": "github.error",
+  "description": "GitHub token for likt0r/x failed: TimeoutError('timed out')",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "message": "TimeoutError('timed out')",
+   "repository": "likt0r/x",
+   "request": "likt0r/x"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: the key of GitHub App 12345 cannot sign (missing or broken: agentbox set-github-app 12345)",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "app_id": "12345",
+   "reason": "app-key",
+   "repository": "a/b",
+   "request": "a/b"
+  },
+  "reason": "app-key",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: GitHub answered 404 (GitHub App 12345)",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "app_id": "12345",
+   "reason": "github-status",
+   "repository": "a/b",
+   "request": "a/b",
+   "status": "404"
+  },
+  "reason": "github-status",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: GitHub App 12345 is no longer installed on a/b",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "app_id": "12345",
+   "reason": "not-installed",
+   "repository": "a/b",
+   "request": "a/b"
+  },
+  "reason": "not-installed",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for not a repo refused: the request must be <owner>/<repo>",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "reason": "invalid-request",
+   "request": "not a repo"
+  },
+  "reason": "invalid-request",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: no GitHub App is installed on a/b",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "reason": "not-installed",
+   "repository": "a/b",
+   "request": "a/b"
+  },
+  "reason": "not-installed",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for evil/repo refused: evil is not a GitHub owner of the VM priv",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "reason": "owner-not-allowed",
+   "repository": "evil/repo",
+   "request": "evil/repo"
+  },
+  "reason": "owner-not-allowed",
+  "vm": "priv"
+ },
+ {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: the VM is not in the VM registry",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "reason": "vm-not-registered",
+   "repository": "a/b",
+   "request": "a/b"
+  },
+  "reason": "vm-not-registered",
+  "vm": "priv"
+ },
+ {
+  "action": "github.token",
+  "actor": "test",
+  "code": "github.token",
+  "description": "GitHub token for likt0r/askos until 2026-11-03T12:00:00Z by App 12345",
+  "kind": "github",
+  "outcome": "ok",
+  "params": {
+   "app_id": "12345",
+   "expires": "2026-11-03T12:00:00Z",
+   "repository": "likt0r/askos"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "import",
+  "actor": "test",
+  "code": "import",
+  "description": "Import /tmp/test/folder into ~/code/folder: work: the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "folder": "/tmp/test/folder",
+   "target": "folder"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "import",
+  "actor": "test",
+  "code": "import",
+  "description": "Import /tmp/test/projects/foo into ~/code/foo: work: ~/code/foo exists already in the VM; nothing was changed (~/code/foo exists already; nothing was changed)",
+  "error": "target_exists",
+  "error_params": {
+   "target": "foo",
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "folder": "/tmp/test/projects/foo",
+   "target": "foo"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "import",
+  "actor": "test",
+  "code": "import",
+  "description": "Import /tmp/test/projects/foo into ~/code/x/foo",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "bytes": "4",
+   "files": "1",
+   "folder": "/tmp/test/projects/foo",
+   "target": "x/foo"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain e.example with --force: agentbox-suspicious: invalid answer",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "e.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain c2.registry.example: c2.registry.example has strong Signals (threat; threat-intelligence list: c2.registry.example). Legitimate only with --force",
+  "error": "force_required",
+  "error_params": {
+   "domain": "c2.registry.example"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "c2.registry.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain pattern ^x\\.example$ with --force: --force does not apply to a regex Legitimate domain: it lifts no strong Signals",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--force"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "force": "true",
+   "regex": "^x\\.example$"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain pattern .*\\.example\\.(com|org): --regex .*\\.example\\.(com|org): too broad: it matches ab.cd.ef.gh.ij.example.org, one of the unrelated hosts it must not match",
+  "error": "pattern_too_broad",
+  "error_params": {
+   "host": "ab.cd.ef.gh.ij.example.org"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "regex": ".*\\.example\\.(com|org)"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain cdn.vendor.example with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "cdn.vendor.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain cdn.registry.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "cdn.registry.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-add",
+  "actor": "test",
+  "code": "legitimate-add",
+  "description": "Add the Legitimate domain pattern ^e\\.example$",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "regex": "^e\\.example$"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-remove",
+  "actor": "test",
+  "code": "legitimate-remove",
+  "description": "Remove the Legitimate domain e.example: agentbox-suspicious: invalid answer",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "e.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-remove",
+  "actor": "test",
+  "code": "legitimate-remove",
+  "description": "Remove the Legitimate domain github.com: github.com is built in and stays legitimate",
+  "error": "builtin_entry",
+  "error_params": {
+   "domain": "github.com"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "github.com"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-remove",
+  "actor": "test",
+  "code": "legitimate-remove",
+  "description": "Remove the Legitimate domain registry.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "registry.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-remove",
+  "actor": "test",
+  "code": "legitimate-remove",
+  "description": "Remove the Legitimate domain pattern ^mirror[0-9]+\\.vendor\\.example$",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-set-note",
+  "actor": "test",
+  "code": "legitimate-set-note",
+  "description": "Note on the Legitimate domain e.example: agentbox-suspicious: invalid answer",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "e.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-set-note",
+  "actor": "test",
+  "code": "legitimate-set-note",
+  "description": "Note on the Legitimate domain github.com: github.com is built in and stays legitimate",
+  "error": "builtin_entry",
+  "error_params": {
+   "domain": "github.com"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "github.com"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-set-note",
+  "actor": "test",
+  "code": "legitimate-set-note",
+  "description": "Note on the Legitimate domain other.example: other.example is not an added Legitimate domain",
+  "error": "legitimate_domain_not_found",
+  "error_params": {
+   "domain": "other.example"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "other.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-set-note",
+  "actor": "test",
+  "code": "legitimate-set-note",
+  "description": "Note on the Legitimate domain pattern ^mirror[0-9]+\\.vendor\\.example$: pattern ^mirror[0-9]+\\.vendor\\.example$ is not an added Legitimate domain",
+  "error": "legitimate_domain_not_found",
+  "error_params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$"
+  },
+  "vm": null
+ },
+ {
+  "action": "legitimate-set-note",
+  "actor": "test",
+  "code": "legitimate-set-note",
+  "description": "Note on the Legitimate domain registry.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "registry.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "maintenance.feeds",
+  "actor": "test",
+  "code": "maintenance.feeds",
+  "description": "Maintenance window: fetching the Feeds failed: systemctl start agentbox-feeds.service failed: Job for agentbox-feeds.service failed because the control process exited with error code.",
+  "error": "action_failed",
+  "error_params": {
+   "program": "systemctl",
+   "unit": "agentbox-feeds.service"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.feeds",
+  "actor": "test",
+  "code": "maintenance.feeds",
+  "description": "Maintenance window: Feeds fetched",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.rebuild",
+  "actor": "test",
+  "code": "maintenance.rebuild",
+  "description": "Maintenance window: weekly rebuild of every Image failed: /tmp/test/root/etc/agentbox/settings.json: unreadable or not JSON",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.rebuild",
+  "actor": "test",
+  "code": "maintenance.rebuild",
+  "description": "Maintenance window: weekly rebuild of every Image done",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.reset-check",
+  "actor": "test",
+  "code": "maintenance.reset-check",
+  "description": "Maintenance window: Reset check failed: failed for work, priv",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.reset-check",
+  "actor": "test",
+  "code": "maintenance.reset-check",
+  "description": "Maintenance window: Reset check done",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.skipped",
+  "actor": "test",
+  "code": "maintenance.skipped",
+  "description": "Maintenance window not started: the window of 10:40 ran already (sudo agentbox maintenance runs one by hand)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "reason": "already-ran",
+   "time": "10:40"
+  },
+  "reason": "already-ran",
+  "vm": null
+ },
+ {
+  "action": "maintenance.versions",
+  "actor": "test",
+  "code": "maintenance.versions",
+  "description": "Maintenance window: version check failed: systemctl start agentbox-versions.service failed: Job for agentbox-versions.service failed because the control process exited with error code.",
+  "error": "action_failed",
+  "error_params": {
+   "program": "systemctl",
+   "unit": "agentbox-versions.service"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "maintenance.versions",
+  "actor": "test",
+  "code": "maintenance.versions",
+  "description": "Maintenance window: version check done",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry evil.example permanent with --force: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry evil.example permanent: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. Lift the Signal on the Host instead: remove or lower its Watchlist entry (agentbox watch-remove --force, agentbox watch-add --force), or make it a Legitimate domain (agentbox legitimate-add --force); nothing lifts the blockchain pattern, a raw IP, a metadata address or a Feed hit below a user-content host. agentbox check-domain evil.example show",
+  "error": "domain_suspicious",
+  "error_params": {
+   "domain": "evil.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "evil.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry temp.example permanent: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json: not valid JSON; whether temp.example has strong Signals cannot be checked. Allowing it unchecked only with --force",
+  "error": "watchlist_unreadable",
+  "error_params": {
+   "domain": "temp.example"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "temp.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry unknown.example permanent with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "unknown.example",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry a.example for all VMs permanent",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "make-permanent",
+  "actor": "test",
+  "code": "make-permanent",
+  "description": "Make the Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ permanent",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "mark-harmless",
+  "actor": "test",
+  "code": "mark-harmless",
+  "description": "Harmless mark for g.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "g.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "mark-seen",
+  "actor": "test",
+  "code": "mark-seen",
+  "description": "Mark the Alerts for g.example as seen",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "g.example"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "mark-seen",
+  "actor": "test",
+  "code": "mark-seen",
+  "description": "Mark Alerts as seen",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "migrate",
+  "actor": "test",
+  "code": "migrate",
+  "description": "Take over work and priv into the VM registry",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "migrate-allowlist",
+  "actor": "test",
+  "code": "migrate-allowlist",
+  "description": "Take over the old Allowlist files",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "migrate-lists",
+  "actor": "test",
+  "code": "migrate-lists",
+  "description": "Take over the Watchlist and the Legitimate domains from the text files: Legitimate domains unreadable: /tmp/test/root/etc/agentbox/legitimate.json: a.example listed twice",
+  "error": "legitimate_unreadable",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "migrate-lists",
+  "actor": "test",
+  "code": "migrate-lists",
+  "description": "Legitimate domains: legitimate.json created empty, no legitimate-domains",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "created": "true",
+   "legacy": "legitimate-domains",
+   "list": "legitimate"
+  },
+  "vm": null
+ },
+ {
+  "action": "migrate-lists",
+  "actor": "test",
+  "code": "migrate-lists",
+  "description": "Legitimate domains: 111 entries taken over from legitimate-domains, no line skipped",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "legacy": "legitimate-domains",
+   "list": "legitimate",
+   "migrated": "111",
+   "skipped": "0"
+  },
+  "vm": null
+ },
+ {
+  "action": "migrate-lists",
+  "actor": "test",
+  "code": "migrate-lists",
+  "description": "Watchlist: 57 entries taken over from suspicious-domains, no line skipped",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "legacy": "suspicious-domains",
+   "list": "watchlist",
+   "migrated": "57",
+   "skipped": "0"
+  },
+  "vm": null
+ },
+ {
+  "action": "observe",
+  "actor": "test",
+  "code": "observe",
+  "description": "Pair the Host as Observer: work: no Pairing code found (Orca may still be starting)",
+  "error": "pairing_code_unavailable",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "pairing",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "open-web",
+  "actor": "test",
+  "code": "open-web",
+  "description": "Open web for x30 minutes: minutes must be from 1 to 240",
+  "error": "invalid_minutes",
+  "error_params": {
+   "longest": "240",
+   "value": "x30"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "open-web",
+  "actor": "test",
+  "code": "open-web",
+  "description": "Open web for 30 minutes: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json missing",
+  "error": "watchlist_unreadable",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "minutes": "30"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "open-web",
+  "actor": "test",
+  "code": "open-web",
+  "description": "Open web for 30 minutes",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "minutes": "30"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "pair",
+  "actor": "test",
+  "code": "pair",
+  "description": "Show the Pairing code: work: the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "pairing",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "pair",
+  "actor": "test",
+  "code": "pair",
+  "description": "Show the Pairing code: work: no Pairing code found (Orca may still be starting)",
+  "error": "pairing_code_unavailable",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "pairing",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "pair",
+  "actor": "test",
+  "code": "pair",
+  "description": "Show the Pairing code",
+  "kind": "pairing",
+  "outcome": "ok",
+  "params": {},
+  "vm": "priv"
+ },
+ {
+  "action": "pause",
+  "actor": "test",
+  "code": "pause",
+  "description": "Pause",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "recipe.remove",
+  "actor": "test",
+  "code": "recipe.remove",
+  "description": "Remove Recipe dms: Recipe dms: a Build is running, which may build this Recipe; remove it once the Build has ended",
+  "error": "build_running",
+  "error_params": {
+   "image": "dms"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "dms",
+   "sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.remove",
+  "actor": "test",
+  "code": "recipe.remove",
+  "description": "Recipe dms removed; its Builds stay",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "name": "dms",
+   "sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.restore",
+  "actor": "test",
+  "code": "recipe.restore",
+  "description": "Restore Recipe dms version 20261202-134057: dms: an Image of the installed Release has this name",
+  "error": "image_exists",
+  "error_params": {
+   "image": "dms"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "dms",
+   "version": "20261202-134057"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.restore",
+  "actor": "test",
+  "code": "recipe.restore",
+  "description": "Recipe dms restored to 20261202-134056",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "name": "dms",
+   "sha256": "35984a9f42aa0a604a40eb688757f87168f0e3594c15e2412e27a2ba04a7f1ca",
+   "version": "20261202-134056"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe dms: dms: an Image of the installed Release has this name",
+  "error": "image_exists",
+  "error_params": {
+   "image": "dms"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "dms"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe all: invalid Recipe name (an Image name other than base, all or update): all",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "all"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe base: invalid Recipe name (an Image name other than base, all or update): base",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe update: invalid Recipe name (an Image name other than base, all or update): update",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "update"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "update"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe Base: invalid Recipe name (an Image name other than base, all or update): Base",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "Base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe dms: invalid Recipe: member '/absolute': absolute name",
+  "error": "invalid_recipe",
+  "error_params": {
+   "member": "/absolute"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "dms",
+   "sha256": "a46286da8375a0eb7ea247065e6e0e6ed50769301d65f9650ef46245b77a569d"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Recipe dms created",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "created": "true",
+   "name": "dms",
+   "sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Recipe dms changed",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "name": "dms",
+   "sha256": "8ebd7964d2d9396588c277ec25ad50a64ed6fcfb5e627f52707629e7fe4dbb93"
+  },
+  "vm": null
+ },
+ {
+  "action": "regenerate",
+  "actor": "test",
+  "code": "regenerate",
+  "description": "Generate the configuration from the VM registry: /tmp/test/root/etc/agentbox/settings.json: activity_retention_days: invalid value -1 (allowed: whole number from 1 to 3650)",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "regenerate",
+  "actor": "test",
+  "code": "regenerate",
+  "description": "Generate the configuration from the VM registry",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "remove-claude-token",
+  "actor": "test",
+  "code": "remove-claude-token",
+  "description": "Remove the Claude token: /tmp/test/root/etc/agentbox/claude/token-work is missing, run agentbox setup first",
+  "error": "not_set_up",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "remove-github-app",
+  "actor": "test",
+  "code": "remove-github-app",
+  "description": "Remove the GitHub App (App ID 123): GitHub App 123 is not set up",
+  "error": "github_app_not_found",
+  "error_params": {
+   "app_id": "123"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {
+   "app_id": "123"
+  },
+  "vm": null
+ },
+ {
+  "action": "remove-github-app",
+  "actor": "test",
+  "code": "remove-github-app",
+  "description": "Remove a GitHub App: invalid App ID: a number, as GitHub shows it under App ID in the App's settings",
+  "error": "invalid_app_id",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "remove-github-app",
+  "actor": "test",
+  "code": "remove-github-app",
+  "description": "Remove the GitHub App (App ID 777): usage: agentbox remove-github-app <app-id> [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {
+   "app_id": "777"
+  },
+  "vm": null
+ },
+ {
+  "action": "remove-github-app",
+  "actor": "test",
+  "code": "remove-github-app",
+  "description": "Remove a GitHub App: usage: agentbox remove-github-app <app-id> [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "remove-github-app",
+  "actor": "test",
+  "code": "remove-github-app",
+  "description": "Remove the GitHub App (App ID 12345)",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {
+   "app_id": "12345"
+  },
+  "vm": null
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset without start: priv: Build 20250101-0000 of Image base does not exist (agentbox images)",
+  "error": "build_not_found",
+  "error_params": {
+   "build": "20250101-0000",
+   "image": "base",
+   "vm": "priv"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "no_start": "true"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset without start: no Build of Image base, run agentbox build base first",
+  "error": "image_has_no_build",
+  "error_params": {
+   "image": "base"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "no_start": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset: no Build of Image base, run agentbox build base first",
+  "error": "image_has_no_build",
+  "error_params": {
+   "image": "base"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset: work: fresh System disk, but the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "reset_start_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset without start",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "no_start": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "reset",
+  "actor": "test",
+  "code": "reset",
+  "description": "Reset",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "reset.automatic",
+  "actor": "test",
+  "code": "reset.automatic",
+  "description": "Automatic Reset onto Build base-20261112-000000 (the VM was off)",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "build": "20261112-000000",
+   "image": "base",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": "work"
+ },
+ {
+  "action": "reset.automatic",
+  "actor": "test",
+  "code": "reset.automatic",
+  "description": "Automatic Reset onto Build base-20261101 (the VM was off)",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "build": "20261101",
+   "image": "base",
+   "reason": "update"
+  },
+  "reason": "update",
+  "vm": "work"
+ },
+ {
+  "action": "reset.automatic",
+  "actor": "test",
+  "code": "reset.automatic",
+  "description": "Automatic Reset (the VM was off)",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "reason": "stopped"
+  },
+  "reason": "stopped",
+  "vm": "work"
+ },
+ {
+  "action": "reset.failed",
+  "actor": "test",
+  "code": "reset.failed",
+  "description": "Automatic Reset failed: /tmp/test/root/etc/agentbox/settings.json: unreadable or not JSON",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "reset",
+  "outcome": "failed",
+  "params": {
+   "reason": "error"
+  },
+  "reason": "error",
+  "vm": "work"
+ },
+ {
+  "action": "reset.postponed",
+  "actor": "test",
+  "code": "reset.postponed",
+  "description": "Automatic Reset onto Build base-20261101 postponed (a device is connected)",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "build": "20261101",
+   "image": "base",
+   "reason": "gui-connected"
+  },
+  "reason": "gui-connected",
+  "vm": "priv"
+ },
+ {
+  "action": "reset.postponed",
+  "actor": "test",
+  "code": "reset.postponed",
+  "description": "Automatic Reset postponed (a device is connected)",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "reason": "gui-connected"
+  },
+  "reason": "gui-connected",
+  "vm": "priv"
+ },
+ {
+  "action": "reset.update",
+  "actor": "test",
+  "code": "reset.update",
+  "description": "Reset after the Update of base failed: work: fresh System disk, but the start fails: error: Failed to start domain 'agentbox-work' error: Cannot access storage file '/var/lib/agentbox/vms/x.qcow2': No such file or directory; the VM stays off",
+  "error": "reset_start_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "reset",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "reset.update",
+  "actor": "test",
+  "code": "reset.update",
+  "description": "Reset after the Update of base failed: priv now uses Build 20261101 of base, no Reset; the VM is running",
+  "error": "vm_pinned",
+  "error_params": {
+   "build": "20261101",
+   "image": "base",
+   "vm": "priv"
+  },
+  "kind": "reset",
+  "outcome": "failed",
+  "params": {
+   "image": "base",
+   "running": "true"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "reset.update",
+  "actor": "test",
+  "code": "reset.update",
+  "description": "No Reset after the Update: the Build of base failed",
+  "kind": "reset",
+  "outcome": "failed",
+  "params": {
+   "failed_builds": "base",
+   "image": "base",
+   "skipped": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "reset.update",
+  "actor": "test",
+  "code": "reset.update",
+  "description": "Reset after the Update onto Build base-20261202-134103, started again",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134103",
+   "image": "base",
+   "started": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "reset.update",
+  "actor": "test",
+  "code": "reset.update",
+  "description": "Reset after the Update onto Build base-20261202-134111",
+  "kind": "reset",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-134111",
+   "image": "base"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "restart",
+  "actor": "test",
+  "code": "restart",
+  "description": "Restart: work: the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "restart",
+  "actor": "test",
+  "code": "restart",
+  "description": "Restart",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "revoke-pairings",
+  "actor": "test",
+  "code": "revoke-pairings",
+  "description": "Revoke all pairings: work: unexpected answer to revoking in the VM",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "pairing",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "set-claude-token",
+  "actor": "test",
+  "code": "set-claude-token",
+  "description": "Set the Claude token: Anthropic rejects the token: {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"bad key [hidden]\"}}",
+  "error": "claude_token_rejected",
+  "error_params": {
+   "vm": "priv"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": "priv"
+ },
+ {
+  "action": "set-claude-token",
+  "actor": "test",
+  "code": "set-claude-token",
+  "description": "Set the Claude token: /tmp/test/root/etc/agentbox/claude/token-work is missing, run agentbox setup first",
+  "error": "not_set_up",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "set-claude-token",
+  "actor": "test",
+  "code": "set-claude-token",
+  "description": "Set the Claude token",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {},
+  "vm": "priv"
+ },
+ {
+  "action": "set-container-image-cleanup",
+  "actor": "test",
+  "code": "set-container-image-cleanup",
+  "description": "Set the Container image cleanup: Days for the Container image cleanup out of range (1 to 365)",
+  "error": "invalid_cleanup_days",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "set-container-image-cleanup",
+  "actor": "test",
+  "code": "set-container-image-cleanup",
+  "description": "Set the Container image cleanup",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "days": "9",
+   "enabled": "false"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-container-image-cleanup",
+  "actor": "test",
+  "code": "set-container-image-cleanup",
+  "description": "Set the Container image cleanup",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "days": "9",
+   "enabled": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-env",
+  "actor": "test",
+  "code": "set-env",
+  "description": "Set VM variables: NODE_OPTIONS=: NODE_OPTIONS cannot be a VM variable: a Safeguard or Agent Box itself sets or reads it",
+  "error": "env_name_reserved",
+  "error_params": {
+   "name": "NODE_OPTIONS"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "env": "NODE_OPTIONS="
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-env",
+  "actor": "test",
+  "code": "set-env",
+  "description": "Replace the VM variables: A=1",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "env": "A=1",
+   "replace": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-env",
+  "actor": "test",
+  "code": "set-env",
+  "description": "Set VM variables: A=1, B=2",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "env": "A=1, B=2"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-env",
+  "actor": "test",
+  "code": "set-env",
+  "description": "Replace the VM variables with none",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "replace": "true"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-github-app",
+  "actor": "test",
+  "code": "set-github-app",
+  "description": "Add or replace the GitHub App (App ID 12345): GitHub rejects the App ID or key (HTTP 401: A JSON web token could not be decoded); nothing changed",
+  "error": "github_app_rejected",
+  "error_params": {
+   "status": "401"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {
+   "app_id": "12345"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-github-app",
+  "actor": "test",
+  "code": "set-github-app",
+  "description": "Add or replace the GitHub App (App ID 12345): GitHub is not reachable; nothing changed",
+  "error": "github_unavailable",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {
+   "app_id": "12345"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-github-app",
+  "actor": "test",
+  "code": "set-github-app",
+  "description": "Add or replace the GitHub App: invalid App ID: a number, as GitHub shows it under App ID in the App's settings",
+  "error": "invalid_app_id",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "set-github-app",
+  "actor": "test",
+  "code": "set-github-app",
+  "description": "Add or replace the GitHub App (App ID 123): this is not a private key in PEM format (the GitHub App's .pem file)",
+  "error": "invalid_private_key",
+  "error_params": {},
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {
+   "app_id": "123"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-github-app",
+  "actor": "test",
+  "code": "set-github-app",
+  "description": "Add or replace the GitHub App (App ID 12345)",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {
+   "app_id": "12345"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image base, pinned to Build 20261101-120000, from the next Reset: Build 20261101-120000 of Image base does not exist (agentbox images)",
+  "error": "build_not_found",
+  "error_params": {
+   "build": "20261101-120000",
+   "image": "base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261101-120000",
+   "image": "base"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image base, always its current Build, from the next Reset: Image base has no Build, run agentbox build base first",
+  "error": "image_has_no_build",
+  "error_params": {
+   "image": "base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image rust, always its current Build, from the next Reset: Image rust has no Build, run agentbox build rust first",
+  "error": "image_has_no_build",
+  "error_params": {
+   "image": "rust"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "rust"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image , always its current Build, from the next Reset: set-image <vm> <image> [--build B] [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": "priv"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image base, pinned to Build x, from the next Reset: invalid Build: x",
+  "error": "invalid_build",
+  "error_params": {
+   "build": "x"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image Base, always its current Build, from the next Reset: invalid Image: Base",
+  "error": "invalid_image",
+  "error_params": {
+   "image": "Base"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": "priv"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image base, always its current Build, from the next Reset: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image base, pinned to Build 20261101, from the next Reset",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261101",
+   "image": "base"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image rust, always its current Build, from the next Reset",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "image": "rust"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-memory",
+  "actor": "test",
+  "code": "set-memory",
+  "description": "Memory limit 512 MiB: memory limit (MiB) must be a whole number from 1024 to 1048576",
+  "error": "invalid_memory",
+  "error_params": {
+   "high": "1048576",
+   "low": "1024"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "mib": "512"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-memory",
+  "actor": "test",
+  "code": "set-memory",
+  "description": "Change the memory limit: memory limit (MiB) must be a whole number from 1024 to 1048576",
+  "error": "invalid_memory",
+  "error_params": {
+   "high": "1048576",
+   "low": "1024"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "set-memory",
+  "actor": "test",
+  "code": "set-memory",
+  "description": "Memory limit 8192 MiB",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "mib": "8192"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry a.example: work: a.example is not on the Allowlist",
+  "error": "allowlist_entry_not_found",
+  "error_params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$: priv: pattern ^mirror[0-9]+\\.vendor\\.example$ is not on the Allowlist",
+  "error": "allowlist_entry_not_found",
+  "error_params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "priv"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry a.example for all VMs: set-note needs --note TEXT",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--note"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry b.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "b.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
+  "description": "Note on the Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": "^mirror[0-9]+\\.vendor\\.example$",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-owners",
+  "actor": "test",
+  "code": "set-owners",
+  "description": "Set GitHub owners: alice, my-org",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {
+   "owners": "alice, my-org"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "set-owners",
+  "actor": "test",
+  "code": "set-owners",
+  "description": "Set GitHub owners: likt0r",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {
+   "owners": "likt0r"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set the secret API_KEY: unknown option: ?",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--?"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "name": "API_KEY"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set the secret API_KEY: set-secret <vm> NAME [--no-prompt] [--json] (the value on stdin)",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "name": "API_KEY"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set a secret: unknown option: ?",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--?"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set a secret: invalid name of a secret: ? (up to 64 characters from A-Z, a-z, 0-9 and _, not starting with a digit)",
+  "error": "invalid_secret_name",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set the secret BAD: the value of BAD contains a control character (a line break, NUL, ...); only tabs are allowed",
+  "error": "invalid_secret_value",
+  "error_params": {
+   "name": "BAD"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "name": "BAD"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set the secret NODE_OPTIONS: NODE_OPTIONS cannot be a secret: a Safeguard or Agent Box itself sets or reads it",
+  "error": "secret_name_reserved",
+  "error_params": {
+   "name": "NODE_OPTIONS"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "name": "NODE_OPTIONS"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-secret",
+  "actor": "test",
+  "code": "set-secret",
+  "description": "Set the secret S",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "name": "S"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: maintenance_time: set-settings KEY=VALUE... [--json] (VALUE default: the default value); each key only once",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "settings",
+  "outcome": "failed",
+  "params": {
+   "settings": "maintenance_time"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: maintenance_time: maintenance_time: invalid value 99:99 (allowed: time HH:MM)",
+  "error": "invalid_setting",
+  "error_params": {
+   "setting": "maintenance_time"
+  },
+  "kind": "settings",
+  "outcome": "failed",
+  "params": {
+   "settings": "maintenance_time"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: unknown setting: my-pasted-secret (known: reset_age_days, maintenance_time, rebuild_day, builds_kept, default_memory_mib, default_data_disk_gib, default_image, default_container_image_cleanup, default_container_image_cleanup_days, open_web_max_minutes, hold_seconds, alert_action, temporary_entry_default, young_domain_days, feed_interval_hours, package_min_age_days, build_vm, auto_update, orca_version, playwright_version, activity_retention_days, session_hours, default_language)",
+  "error": "unknown_setting",
+  "error_params": {},
+  "kind": "settings",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: auto_update",
+  "kind": "settings",
+  "outcome": "ok",
+  "params": {
+   "settings": "auto_update"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: builds_kept",
+  "kind": "settings",
+  "outcome": "ok",
+  "params": {
+   "settings": "builds_kept"
+  },
+  "vm": null
+ },
+ {
+  "action": "setup",
+  "actor": "test",
+  "code": "setup",
+  "description": "Set up the Host: --mode: local or network",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--mode"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "setup",
+  "actor": "test",
+  "code": "setup",
+  "description": "Set up the Host",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "sign-in-link",
+  "actor": "test",
+  "code": "sign-in-link",
+  "description": "Create a sign-in link for the Control Room: unknown option: now",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "now"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "sign-in-link",
+  "actor": "test",
+  "code": "sign-in-link",
+  "description": "Create a sign-in link for the Control Room: sign-in-link is for root and the members of libvirt, who control every VM anyway: sudo agentbox sign-in-link",
+  "error": "sudo_failed",
+  "error_params": {
+   "command": "sign-in-link"
+  },
+  "kind": "credentials",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "sign-in-link",
+  "actor": "test",
+  "code": "sign-in-link",
+  "description": "Create a sign-in link for the Control Room",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signin",
+  "actor": "test",
+  "code": "signin",
+  "description": "Signed in",
+  "kind": "signin",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signin.failed",
+  "actor": "test",
+  "code": "signin.failed",
+  "description": "Sign-in with a wrong password",
+  "kind": "signin",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signin.link",
+  "actor": "test",
+  "code": "signin.link",
+  "description": "Signed in with a sign-in link",
+  "kind": "signin",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signin.link-refused",
+  "actor": "test",
+  "code": "signin.link-refused",
+  "description": "Sign-in with a used, expired or unknown sign-in link",
+  "kind": "signin",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signin.locked",
+  "actor": "test",
+  "code": "signin.locked",
+  "description": "Sign-in refused: too many failed attempts",
+  "kind": "signin",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "signout",
+  "actor": "test",
+  "code": "signout",
+  "description": "Signed out",
+  "kind": "signin",
+  "outcome": "ok",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "ssh.disabled",
+  "actor": "test",
+  "code": "ssh.disabled",
+  "description": "Turn SSH access off: work: the change is saved, but not applied: /tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory; agentbox set-ssh work off finishes it",
+  "error": "ssh_not_applied",
+  "error_params": {
+   "finish": "agentbox set-ssh work off",
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.disabled",
+  "actor": "test",
+  "code": "ssh.disabled",
+  "description": "Turn SSH access off",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.enabled",
+  "actor": "test",
+  "code": "ssh.enabled",
+  "description": "Turn SSH access on: work: the change is saved, but the VM's Build cannot apply SSH access while it runs (it has no agentbox-ssh), so the VM keeps the SSH keys it started with until a Reset onto a newer Build (agentbox build <image> --reset work)",
+  "error": "ssh_missing",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.enabled",
+  "actor": "test",
+  "code": "ssh.enabled",
+  "description": "Turn SSH access on",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (another comment): this SSH key (SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA) is entered for this VM already",
+  "error": "ssh_key_duplicate",
+  "error_params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "another comment"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop): this SSH key (SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA) is entered for this VM already",
+  "error": "ssh_key_duplicate",
+  "error_params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add an SSH key: RSA keys need at least 3072 bits, this one has 2048",
+  "error": "ssh_key_too_weak",
+  "error_params": {
+   "bits": "2048",
+   "min_bits": "3072"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:JPevjrkqcnKHOYGKlOVon7nnDHHQ3i2OCWBJGexmm00: at most 16 SSH keys per VM",
+  "error": "ssh_keys_too_many",
+  "error_params": {
+   "max_keys": "16"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:JPevjrkqcnKHOYGKlOVon7nnDHHQ3i2OCWBJGexmm00"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw (phone): work: the change is saved, but the VM's Build cannot apply SSH access while it runs (it has no agentbox-ssh), so the VM keeps the SSH keys it started with until a Reset onto a newer Build (agentbox build <image> --reset work)",
+  "error": "ssh_missing",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw",
+   "name": "phone"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw (phone)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw",
+   "name": "phone"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:/JQRc1x/mB/EaF4lyE6KrKebUE2xdQmfxJ/wmab36/c",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:/JQRc1x/mB/EaF4lyE6KrKebUE2xdQmfxJ/wmab36/c"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop): work: nothing changed: the VM's pending marker could not be written (/tmp/test/root/var/lib/agentbox/pending: File exists)",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove an SSH key: remove-ssh-key <vm> <fingerprint> [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA: work: no SSH key SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA (agentbox ssh work lists them)",
+  "error": "ssh_key_not_found",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove an SSH key: work: no SSH key laptop (agentbox ssh work lists them)",
+  "error": "ssh_key_not_found",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop): work: the change is saved, but not applied: /tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory; agentbox remove-ssh-key work SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA finishes it",
+  "error": "ssh_not_applied",
+  "error_params": {
+   "finish": "agentbox remove-ssh-key work SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  },
+  "vm": null
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw (phone)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw",
+   "name": "phone"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA: hand the pending change over",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "start",
+  "actor": "test",
+  "code": "start",
+  "description": "Start: work: the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "start",
+  "actor": "test",
+  "code": "start",
+  "description": "Start: error: Failed to start domain 'agentbox-work' error: Cannot access storage file '/var/lib/agentbox/vms/x.qcow2': No such file or directory",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "start",
+  "actor": "test",
+  "code": "start",
+  "description": "Start",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "unforbid",
+  "actor": "test",
+  "code": "unforbid",
+  "description": "Remove the Forbid c.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "c.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "unmark-harmless",
+  "actor": "test",
+  "code": "unmark-harmless",
+  "description": "Remove the Harmless mark for g.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "g.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "unpair",
+  "actor": "test",
+  "code": "unpair",
+  "description": "Remove a single device: work: unexpected answer from the device list in the VM",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "pairing",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "unset-env",
+  "actor": "test",
+  "code": "unset-env",
+  "description": "Remove VM variables: C",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "names": "C"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "unset-secret",
+  "actor": "test",
+  "code": "unset-secret",
+  "description": "Remove a secret: invalid name of a secret: ? (up to 64 characters from A-Z, a-z, 0-9 and _, not starting with a digit)",
+  "error": "invalid_secret_name",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "unset-secret",
+  "actor": "test",
+  "code": "unset-secret",
+  "description": "Remove the secret S",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "name": "S"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update: unknown option: --all",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--all"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update: update-now [--reset <vm>]... [--json]",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update, then a Reset of work: agentbox-build@.service is missing, run agentbox regenerate first",
+  "error": "not_set_up",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update: agentbox-build@.service is missing, run agentbox regenerate first",
+  "error": "not_set_up",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update: an update is running already (journalctl -fu agentbox-build@update.service)",
+  "error": "update_running",
+  "error_params": {},
+  "kind": "build",
+  "outcome": "failed",
+  "params": {},
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update, then a Reset of nope: No such VM: nope",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "nope"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "reset": "nope"
+  },
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update, then a Reset of priv: priv is pinned to Build 20261101, a Reset would not bring the new Build (agentbox set-image priv base)",
+  "error": "vm_pinned",
+  "error_params": {
+   "build": "20261101",
+   "image": "base",
+   "vm": "priv"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "reset": "priv"
+  },
+  "vm": null
+ },
+ {
+  "action": "update-now",
+  "actor": "test",
+  "code": "update-now",
+  "description": "Update now: check the versions, build every Image with an update, then a Reset of work, priv",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "reset": "work, priv"
+  },
+  "vm": null
+ },
+ {
+  "action": "wake",
+  "actor": "test",
+  "code": "wake",
+  "description": "Wake: work: the VM does not start: the file it reads its SSH access from at a start could not be written (/tmp/test/root/var/lib/agentbox/vm-ssh/work.ssh: Is a directory); agentbox regenerate writes it",
+  "error": "action_failed",
+  "error_params": {
+   "vm": "work"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "wake",
+  "actor": "test",
+  "code": "wake",
+  "description": "Wake",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
+  "vm": "work"
+ },
+ {
+  "action": "wake.not-responding",
+  "actor": "test",
+  "code": "wake.not-responding",
+  "description": "The VM is not responding: Orca does not answer (the guest agent answers)",
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "reason": "orca-not-answering"
+  },
+  "reason": "orca-not-answering",
+  "vm": "work"
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add f.example (exfil) with --force: agentbox-suspicious: invalid answer",
+  "error": "action_failed",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "category": "exfil",
+   "domain": "f.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add exfil.example (payload): exfil.example is on the Watchlist as exfil, a strong Signal. Downgrading to payload only with --force",
+  "error": "force_required",
+  "error_params": {
+   "category": "exfil",
+   "domain": "exfil.example"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "category": "payload",
+   "domain": "exfil.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add pattern ^f\\.example$: watch-add needs --category",
+  "error": "invalid_argument",
+  "error_params": {
+   "option": "--category"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "regex": "^f\\.example$"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add x.example: --category must be one of exfil, c2, tunnel, paste, phishing, blockchain, payload",
+  "error": "invalid_category",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "x.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add pattern (a+)+ (c2): --regex (a+)+: a quantifier or an alternative inside a repeated group, such as (a+)+ or (a|ab)+, which may backtrack for very long (a domain entry covers subdomains, or write it without the repeated group, such as ^[a-z0-9.-]+\\.example\\.org$)",
+  "error": "invalid_pattern",
+  "error_params": {
+   "reason": "nested-quantifier"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "category": "c2",
+   "regex": "(a+)+"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add drop.example (c2): Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json is missing; agentbox watch-add with --force on the Host creates it again and so lets the proxy pass connections again. Creating it again only with --force",
+  "error": "watchlist_recreate_force_required",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "category": "c2",
+   "domain": "drop.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add drop.example (c2) with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "c2",
+   "domain": "drop.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add drop.example (paste)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "paste",
+   "domain": "drop.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add pattern ^drop[0-9]+\\.(xyz|top)$ (paste)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "paste",
+   "regex": "^drop[0-9]+\\.(xyz|top)$"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add exfil.example (payload) with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "payload",
+   "domain": "exfil.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add pattern .*\\.zip (payload)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "payload",
+   "regex": ".*\\.zip"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove exfil.example: exfil.example is on the Watchlist as exfil, a strong Signal. Removing it only with --force",
+  "error": "force_required",
+  "error_params": {
+   "category": "exfil",
+   "domain": "exfil.example"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "exfil.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove pattern ^drop[0-9]+\\.(xyz|top)$: pattern ^drop[0-9]+\\.(xyz|top)$ is on the Watchlist as paste, a strong Signal. Removing it only with --force",
+  "error": "force_required",
+  "error_params": {
+   "category": "paste",
+   "regex": "^drop[0-9]+\\.(xyz|top)$"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "regex": "^drop[0-9]+\\.(xyz|top)$"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove a.example with --force: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json: broken entry (unknown category exfill)",
+  "error": "watchlist_unreadable",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove f.example: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json missing",
+  "error": "watchlist_unreadable",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "f.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove drop.example with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "drop.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove exfil.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "exfil.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-remove",
+  "actor": "test",
+  "code": "watch-remove",
+  "description": "Watchlist: remove pattern ^drop[0-9]+\\.(xyz|top)$ with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "force": "true",
+   "regex": "^drop[0-9]+\\.(xyz|top)$"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-set-note",
+  "actor": "test",
+  "code": "watch-set-note",
+  "description": "Watchlist: note on f.example: Watchlist unreadable, the proxy lets nothing through: /tmp/test/root/etc/agentbox/watchlist.json missing",
+  "error": "watchlist_unreadable",
+  "error_params": {},
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "domain": "f.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-set-note",
+  "actor": "test",
+  "code": "watch-set-note",
+  "description": "Watchlist: note on drop.example",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "domain": "drop.example"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-set-note",
+  "actor": "test",
+  "code": "watch-set-note",
+  "description": "Watchlist: note on pattern .*\\.zip",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "regex": ".*\\.zip"
+  },
+  "vm": null
+ }
+]

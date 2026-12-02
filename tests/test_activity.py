@@ -1285,49 +1285,13 @@ class RetentionTest(JournalTest):
 
 
 class ControlRoomWordsTest(unittest.TestCase):
-    """#69: the Control Room words every action that is recorded (web/ui/app/utils/activity.ts
-    SENTENCES); only older entries and actions added later show their stored text."""
+    """The Control Room translates the reasons agentbox and its services give (the GitHub token
+    service, the Anthropic route, the Reset check). That it words every action the package
+    records, from the parameters it records, is test_activity_contract.py's."""
 
     def ui(self, *parts):
         with open(os.path.join(REPO, "web", "ui", *parts)) as f:
             return f.read()
-
-    def recorded_actions(self):
-        """The command declarations word, the sign-ins, Alerts, and the action of every
-        activity.record() call in agentbox/."""
-        sys.path.insert(0, REPO)
-        from agentbox import activity, cli, maintenance
-        actions = {name for name, declaration in cli.DECLARATIONS.items() if declaration.describe}
-        actions |= activity.SIGN_INS | {"alert"} | {a for a, _ in activity.GITHUB.values()}
-        folder = os.path.join(REPO, "agentbox")
-        for name in sorted(os.listdir(folder)):
-            if not name.endswith(".py"):
-                continue
-            with open(os.path.join(folder, name)) as f:
-                tree = ast.parse(f.read())
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                        and node.func.attr == "record" and getattr(node.func.value, "id", None) == "activity"):
-                    continue
-                action = node.args[1]
-                if isinstance(action, ast.Constant):
-                    actions.add(action.value)
-                elif isinstance(action, ast.Attribute) and getattr(action.value, "id", None) == "activity":
-                    actions.add(getattr(activity, action.attr))     # a constant of activity.py (alert.paused)
-                elif ast.unparse(action) == "f'maintenance.{step}'":     # a step of the Maintenance window
-                    actions |= {f"maintenance.{step}" for step, _, _ in maintenance.STEPS}
-                else:       # build.<status> of a Build that failed or was rejected (images._Failed)
-                    self.assertEqual(ast.unparse(action), "f'build.{f.status}'")
-                    actions |= {"build.failed", "build.rejected"}
-        return actions
-
-    def test_every_recorded_action_has_a_sentence(self):
-        code = self.ui("app", "utils", "activity.ts")
-        block = code[code.index("export const SENTENCES"):]
-        sentences = set(re.findall(r"^  '([a-z.-]+)': ", block[:block.index("\n}\n")], re.M))
-        actions = self.recorded_actions()
-        self.assertIn("reset.update", actions)
-        self.assertEqual(actions - sentences, set())
 
     def test_every_reason_of_the_token_service_is_translated(self):
         with open(os.path.join(REPO, "github-app", "agentbox-gh-tokend")) as f:
