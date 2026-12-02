@@ -33,7 +33,7 @@ from .sanitize import clean
 from .footprint import claude_token_file
 
 ROUTE_USER = activity.CLAUDE_USER
-OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
+OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")     # GitHub's: no leading hyphen
 ANTHROPIC = "https://api.anthropic.com/v1/messages"
 CHECK_BODY = '{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}'
 # what `tr -d '[:space:]'` removes; NUL because a shell variable cannot hold it

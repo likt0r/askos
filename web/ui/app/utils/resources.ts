@@ -714,7 +714,10 @@ function useResources(): Resources {
  * the app's i18n, whose language may change. */
 function activityWords(): Context['words'] {
   const i18n = useNuxtApp().$i18n
-  const tr: Translator = { t: (key, values) => i18n.t(key, values ?? {}), te: key => i18n.te(key) }
+  const tr: Translator = {
+    t: (key, values) => i18n.t(key, values ?? {}), te: key => i18n.te(key),
+    get locale() { return i18n.locale.value },
+  }
   return entry => activityText(entry, tr)
 }
 

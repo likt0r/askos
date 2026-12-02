@@ -2,7 +2,7 @@
 // values: test/fixtures/package-rules.json, written by tests/test_activity_contract.py from
 // registry.NAME, registry.reserved, credentials.OWNER and list_records.specificity.
 import { describe, expect, it } from 'vitest'
-import { forbidWins } from '~/utils/access'
+import { forbidWins, looksLikeGithubOwner } from '~/utils/access'
 import type { AllowlistEntry, ForbidEntry } from '~/utils/access'
 import { GITHUB_OWNER, nameProblem, RESERVED_NAMES, VM_NAME } from '~/utils/vmRules'
 import rules from './fixtures/package-rules.json'
@@ -16,8 +16,11 @@ describe("the package's rules in the UI", () => {
     expect([...RESERVED_NAMES].sort()).toEqual(rules.reserved)
   })
 
-  it('GitHub owners: the same form', () => {
-    for (const [owner, valid] of Object.entries(rules.github_owners)) expect(GITHUB_OWNER.test(owner), owner).toBe(valid)
+  it('GitHub owners: the same form, in the VM views and the owners dialog', () => {
+    for (const [owner, valid] of Object.entries(rules.github_owners)) {
+      expect(GITHUB_OWNER.test(owner), owner).toBe(valid)
+      expect(looksLikeGithubOwner(owner), `the owners dialog: ${owner}`).toBe(valid)
+    }
   })
 
   it('an Allowlist entry beats a Forbid only when it is more specific (ADR 0024)', () => {

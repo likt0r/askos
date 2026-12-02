@@ -3,7 +3,10 @@
 import type { ActivityEntry, Translator } from '~/utils/activity'
 
 export function useActivityText() {
-  const { t, te } = useI18n()
-  const tr: Translator = { t: (key, values) => t(key, values ?? {}), te: key => te(key) }
+  const { t, te, locale } = useI18n()
+  const tr: Translator = {
+    t: (key, values) => t(key, values ?? {}), te: key => te(key),
+    get locale() { return locale.value },
+  }
   return (e: ActivityEntry): string => activityText(e, tr)
 }
