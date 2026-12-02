@@ -2,7 +2,8 @@
 for them (#246, ADR 0012): entries the package really records, read back through `agentbox
 activity --json` as the Control Room gets them, are what the UI's sentences are tested with
 (web/ui/test/activity-contract.test.ts). Each kind of entry is there once per form: its action,
-outcome, error code, and the names of its parameters and of its error's parameters.
+outcome, error code, its parameters with the values the words choose from (form()), and the names
+of its error's parameters.
 
 Where the entries come from, never written by hand:
 - commands: RUNS, each through the real CLI in one temporary root (outcome ok or failed, the
@@ -80,7 +81,7 @@ RUNS = [
     ("set-image", "work", "base", "--build", "20261101-120000"), ("set-image", "work", "base"),
     ("set-owners", "work", "likt0r"),
     ("build", "base", "--reset", "work"), ("build", "--all"), ("update-now", "--reset", "work"), ("update-now",),
-    ("import", "work", "/tmp", "code"), ("observe", "work"), ("pair", "work"), ("unpair", "work", "dev1"),
+    ("observe", "work"), ("pair", "work"), ("unpair", "work", "dev1"),
     ("revoke-pairings", "work", "--confirm", "work"),
     ("set-claude-token", "work", "--no-prompt"), ("remove-claude-token", "work"),
     ("set-github-app", "123", "--no-prompt"), ("remove-github-app", "123"), ("sign-in-link",),
@@ -146,6 +147,9 @@ HARVESTED = {
         "RemoveGitHubAppTest.test_a_key_app_conf_does_not_name_is_removed_too",
         "RemoveGitHubAppTest.test_invalid_arguments_change_nothing",
         "SetGitHubAppTest.test_neither_key_nor_jwt_ever_shows",
+    ),
+    "test_import": (
+        "ActivityEntryTest.test_every_import_is_recorded_with_folder_target_files_and_bytes",
     ),
     "test_images": (
         "PinTest.test_a_pinned_build_that_is_gone_stops_the_reset",
@@ -246,7 +250,7 @@ LOG_LINES = [
 NAMES = ["work", "w", "wo", "a-b", "a_b", "Work", "1abc", "abcdefghijklmnop", "abcdefghijklmnopq", "off", "all",
          "new", "vms", "build", "v1", "v12", "v", "va", "events", "github-app", "login", "lab-2"]
 OWNERS = ["likt0r", "a", "A-b-9", "a_b", "a.b", "x" * 39, "x" * 40, "", "-", "o w"]
-# (domain or None for a pattern, scope) of an Allowlist entry against a Forbid
+# (domain, scope) of an Allowlist entry against a Forbid (the UI leaves patterns out, ADR 0024)
 SPECIFIC = [((d, s), (fd, fs)) for d in ("example.org", "a.example.org", "b.a.example.org")
             for s in ("all", "work") for fd in ("example.org", "a.example.org") for fs in ("all", "work")]
 
@@ -281,10 +285,18 @@ def recorded_actions():
     return actions
 
 
+# A value the words choose from (a flag, a reason, a scope, a duration, a name) is part of an
+# entry's form; any other (a time, a Build id, a digest, a count, a path, free text) is not, so
+# the form stays the same from run to run.
+WORDED_VALUE = re.compile(r"true|false|[a-z][a-z0-9_-]{0,40}|[0-9]+(?:min|h|d)")
+
+
 def form(e):
-    """What the UI's words depend on: the entry's action, outcome, error code and the names of
-    its parameters and of its error's."""
-    return (e.get("code") or e["action"], e["outcome"], e.get("error"), sorted(e.get("params") or {}),
+    """What the UI's words depend on: the entry's action, outcome, error code, its parameters with
+    the values words choose from, and the names of its error's parameters."""
+    params = e.get("params") or {}
+    return (e.get("code") or e["action"], e["outcome"], e.get("error"),
+            sorted((n, v if isinstance(v, str) and WORDED_VALUE.fullmatch(v) else "*") for n, v in params.items()),
             sorted(e.get("error_params") or {}))
 
 
@@ -295,7 +307,7 @@ def harvest(directory):
         path = os.path.join(directory, f"{module}.jsonl")
         names = [f"{module}.{t}" for t in HARVESTED[module]]
         r = subprocess.run([sys.executable, "-m", "unittest", *names], cwd=TESTS, capture_output=True, text=True,
-                           env={**os.environ, "AGENTBOX_TEST_HARVEST": path}, timeout=900)
+                           env={**os.environ, "AGENTBOX_TEST_HARVEST": path}, timeout=240)
         if r.returncode:
             raise AssertionError(f"{module}: the tests that record its entries failed:\n{r.stderr[-3000:]}")
         try:

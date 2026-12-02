@@ -1,6 +1,6 @@
 // The contract between the Activity entries the package records and the words the Control Room
 // gives them (#246, ADR 0012). test/fixtures/activity-entries.json holds real entries, one per form
-// (action, outcome, error code, the names of the parameters), as `agentbox activity --json` hands
+// (action, outcome, error code, the parameters with the values words choose from), as `agentbox activity --json` hands
 // them over; tests/test_activity_contract.py writes it and fails when the package records other
 // forms. Here every one of them is worded from its parameters, in English and German.
 import { describe, expect, it } from 'vitest'
@@ -13,22 +13,24 @@ import entries from './fixtures/activity-entries.json'
 
 const ENTRIES = entries as unknown as ActivityEntry[]
 
-/** Parameters an entry carries that its words leave out, by action, and why. */
+/** Parameters an entry carries that its words leave out, by action and outcome, and why. */
 const NOT_WORDED: Record<string, Record<string, string>> = {
-  'build.automatic': { reason: 'always update: the sentence says automatic update' },
-  'build.skipped': { reason: 'always update: the sentence says automatic update' },
-  'build.unneeded': { reason: 'always update: the sentence says update' },
-  'build.ok': { recipe_sha256: 'the digest of the Recipe the Build ran, not shown in the timeline' },
-  'build.rejected': { recipe_sha256: 'the digest of the Recipe the Build ran, not shown in the timeline' },
-  'recipe.set': { sha256: 'a failure names the Recipe without its digest' },
-  'recipe.remove': { sha256: 'a failure names the Recipe without its digest' },
-  'claude.request': { request_id: "Anthropic's request id, for a support case, not shown in the timeline" },
-  'claude.refused': { method: 'the reason says what the route forwards', path: 'the reason says what the route forwards' },
-  'container-image-cleanup.removed': { days: 'the Setting of the VM, not shown in the timeline' },
-  'container-image-cleanup.failed': { days: 'the Setting of the VM, not shown in the timeline' },
-  'github.error': { repository: 'the same as request, which the sentence names' },
-  'github.token': { expires: 'when the token ends, not shown in the timeline' },
-  'reset.failed': { reason: 'always error: the sentence says the Reset failed' },
+  'build.automatic ok': { reason: 'always update: the sentence says automatic update' },
+  'build.automatic failed': { reason: 'always update: the sentence says automatic update' },
+  'build.skipped ok': { reason: 'always update: the sentence says automatic update' },
+  'build.unneeded ok': { reason: 'always update: the sentence says update' },
+  'build.ok ok': { recipe_sha256: 'the digest of the Recipe the Build ran, not shown in the timeline' },
+  'build.rejected failed': { recipe_sha256: 'the digest of the Recipe the Build ran, not shown in the timeline' },
+  'recipe.set failed': { sha256: 'a failure names the Recipe without its digest' },
+  'recipe.remove failed': { sha256: 'a failure names the Recipe without its digest' },
+  'claude.request ok': { request_id: "Anthropic's request id, for a support case, not shown in the timeline" },
+  'claude.request failed': { request_id: "Anthropic's request id, for a support case, not shown in the timeline" },
+  'claude.refused failed': { method: 'the reason says what the route forwards', path: 'the reason says what the route forwards' },
+  'container-image-cleanup.removed ok': { days: 'the Setting of the VM, not shown in the timeline' },
+  'container-image-cleanup.failed failed': { days: 'the Setting of the VM, not shown in the timeline' },
+  'github.error failed': { repository: 'the same as request, which the sentence names' },
+  'github.token ok': { expires: 'when the token ends, not shown in the timeline' },
+  'reset.failed failed': { reason: 'always error: the sentence says the Reset failed' },
 }
 
 /** Forms worded with agentbox's stored text on purpose, by action and error code: the arguments
@@ -77,13 +79,17 @@ describe('Activity entries the package records', () => {
     expect(ENTRIES.filter(e => !SENTENCES[e.code!]).map(label)).toEqual([])
   })
 
-  it('leave out only parameters and forms that are there', () => {
-    // an exception that no entry needs any more goes
-    const forms = new Set(ENTRIES.map(e => `${e.code} ${e.error}`))
-    expect(Object.keys(STORED).filter(k => !forms.has(k))).toEqual([])
-    const carried = new Set(ENTRIES.flatMap(e => Object.keys(e.params ?? {}).map(n => `${e.code} ${n}`)))
-    expect(Object.entries(NOT_WORDED).flatMap(([code, names]) => Object.keys(names).map(n => `${code} ${n}`))
-      .filter(k => !carried.has(k))).toEqual([])
+  it('leave out only what is still left out', () => {
+    // an exception no entry needs any more goes
+    const tr = translator('en')
+    const stored = new Set(ENTRIES.filter(e => !SENTENCES[e.code!]?.(e.params ?? {}, tr, e)).map(e => `${e.code} ${e.error}`))
+    expect(Object.keys(STORED).filter(k => !stored.has(k))).toEqual([])
+    const unread = new Set(ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
+      const { read } = worded(e, tr)
+      return Object.keys(e.params ?? {}).filter(n => !read.has(n)).map(n => `${e.code} ${e.outcome} ${n}`)
+    }))
+    expect(Object.entries(NOT_WORDED).flatMap(([form, names]) => Object.keys(names).map(n => `${form} ${n}`))
+      .filter(k => !unread.has(k))).toEqual([])
   })
 
   for (const locale of ['en', 'de'] as const) {
@@ -96,10 +102,17 @@ describe('Activity entries the package records', () => {
       expect(missing).toEqual([])
     })
 
+    it(`translate the error code of a failure (${locale})`, () => {
+      // activityText shows the stored text for a failure whose code it cannot translate
+      const stored = ENTRIES.filter(e => e.outcome === 'failed' && e.error && e.error !== 'action_failed'
+        && !STORED[`${e.code} ${e.error}`] && activityText(e, tr) === e.description).map(label)
+      expect(stored).toEqual([])
+    })
+
     it(`read every parameter they carry (${locale})`, () => {
       const unread = ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
         const { read } = worded(e, tr)
-        const left = Object.keys(e.params ?? {}).filter(n => !read.has(n) && !NOT_WORDED[e.code!]?.[n])
+        const left = Object.keys(e.params ?? {}).filter(n => !read.has(n) && !NOT_WORDED[`${e.code} ${e.outcome}`]?.[n])
         return left.length ? [`${label(e)}: ${left.join(', ')}`] : []
       })
       expect(unread).toEqual([])

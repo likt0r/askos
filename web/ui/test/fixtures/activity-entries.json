@@ -216,6 +216,23 @@
   "action": "allow",
   "actor": "test",
   "code": "allow",
+  "description": "Allow localhost: invalid domain: localhost",
+  "error": "invalid_domain",
+  "error_params": {
+   "domain": "localhost"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "localhost",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
   "description": "Allow : invalid domain:",
   "error": "invalid_domain",
   "error_params": {},
@@ -331,6 +348,23 @@
   "action": "allow",
   "actor": "test",
   "code": "allow",
+  "description": "Allow example.org: No such VM: status",
+  "error": "vm_not_found",
+  "error_params": {
+   "vm": "status"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "example.org",
+   "scope": "status"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
   "description": "Allow : no VM given",
   "error": "vm_not_found",
   "error_params": {},
@@ -378,6 +412,20 @@
   "action": "allow",
   "actor": "test",
   "code": "allow",
+  "description": "Allow pypi.org for all VMs for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "pypi.org",
+   "duration": "1h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
   "description": "Allow pypi.org for 1 hour",
   "kind": "allowlist",
   "outcome": "ok",
@@ -416,6 +464,33 @@
    "scope": "priv"
   },
   "vm": "priv"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow docs.example with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "docs.example",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allow",
+  "actor": "test",
+  "code": "allow",
+  "description": "Allow a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
  },
  {
   "action": "allow",
@@ -488,7 +563,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 12:21)",
+  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 12:43)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -501,7 +576,20 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 12:20)",
+  "description": "Temporary Allowlist entry a.example expired (2026-12-02 12:42)",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "allowlist.expired",
+  "actor": "test",
+  "code": "allowlist.expired",
+  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 12:43)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -514,7 +602,7 @@
   "action": "allowlist.forbid-expired",
   "actor": "test",
   "code": "allowlist.forbid-expired",
-  "description": "Temporary Forbid a.example for work expired (2026-12-02 12:20)",
+  "description": "Temporary Forbid a.example for work expired (2026-12-02 12:43)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -768,6 +856,19 @@
   "action": "build",
   "actor": "test",
   "code": "build",
+  "description": "Start a Build of base, then a Reset of work",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "image": "base",
+   "reset": "work"
+  },
+  "vm": null
+ },
+ {
+  "action": "build",
+  "actor": "test",
+  "code": "build",
   "description": "Start a Build of base",
   "kind": "build",
   "outcome": "ok",
@@ -810,13 +911,13 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-122203 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
+  "description": "Build base-20261202-124438 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
   "error": "build_vm_no_image",
   "error_params": {},
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-122203",
+   "build": "20261202-124438",
    "image": "base"
   },
   "vm": null
@@ -825,11 +926,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Update: Build base-20261202-122224 failed: podman build failed (exit 1)",
+  "description": "Update: Build base-20261202-124500 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-122224",
+   "build": "20261202-124500",
    "image": "base",
    "message": "podman build failed (exit 1)",
    "reason": "update"
@@ -841,11 +942,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-122200 failed: podman build failed (exit 1)",
+  "description": "Build base-20261202-124435 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-122200",
+   "build": "20261202-124435",
    "image": "base",
    "message": "podman build failed (exit 1)"
   },
@@ -855,11 +956,55 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Update: Build rust-20261202-122216 done (Release 0.11.0)",
+  "description": "Build base-20261202-124450 done (Release 0.11.0), 1 old Build removed",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-122216",
+   "build": "20261202-124450",
+   "image": "base",
+   "release": "0.11.0",
+   "removed": "1"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build base-20261202-124432 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-124432",
+   "image": "base",
+   "release": "0.11.0"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Build dms-20261202-124435 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-124435",
+   "image": "dms",
+   "recipe_sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a",
+   "release": "0.11.0"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.ok",
+  "actor": "test",
+  "code": "build.ok",
+  "description": "Update: Build rust-20261202-124452 done (Release 0.11.0)",
+  "kind": "build",
+  "outcome": "ok",
+  "params": {
+   "build": "20261202-124452",
    "image": "rust",
    "reason": "update",
    "release": "0.11.0"
@@ -871,42 +1016,12 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build dms-20261202-122159 done (Release 0.11.0)",
+  "description": "Build rust-20261202-124434 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-122159",
-   "image": "dms",
-   "recipe_sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a",
-   "release": "0.11.0"
-  },
-  "vm": null
- },
- {
-  "action": "build.ok",
-  "actor": "test",
-  "code": "build.ok",
-  "description": "Build base-20261202-122213 done (Release 0.11.0), 1 old Build removed",
-  "kind": "build",
-  "outcome": "ok",
-  "params": {
-   "build": "20261202-122213",
-   "image": "base",
-   "release": "0.11.0",
-   "removed": "1"
-  },
-  "vm": null
- },
- {
-  "action": "build.ok",
-  "actor": "test",
-  "code": "build.ok",
-  "description": "Build base-20261202-122157 done (Release 0.11.0)",
-  "kind": "build",
-  "outcome": "ok",
-  "params": {
-   "build": "20261202-122157",
-   "image": "base",
+   "build": "20261202-124434",
+   "image": "rust",
    "release": "0.11.0"
   },
   "vm": null
@@ -915,28 +1030,28 @@
   "action": "build.rejected",
   "actor": "test",
   "code": "build.rejected",
-  "description": "Build dms-20261202-122200 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+  "description": "Build base-20261202-124439 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-122200",
+   "build": "20261202-124439",
+   "image": "base",
+   "message": "Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master"
+  },
+  "vm": null
+ },
+ {
+  "action": "build.rejected",
+  "actor": "test",
+  "code": "build.rejected",
+  "description": "Build dms-20261202-124436 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "build": "20261202-124436",
    "image": "dms",
    "message": "npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
    "recipe_sha256": "8ebd7964d2d9396588c277ec25ad50a64ed6fcfb5e627f52707629e7fe4dbb93"
-  },
-  "vm": null
- },
- {
-  "action": "build.rejected",
-  "actor": "test",
-  "code": "build.rejected",
-  "description": "Build base-20261202-122203 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
-  "kind": "build",
-  "outcome": "failed",
-  "params": {
-   "build": "20261202-122203",
-   "image": "base",
-   "message": "Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master"
   },
   "vm": null
  },
@@ -1221,6 +1336,32 @@
   "action": "disallow",
   "actor": "test",
   "code": "disallow",
+  "description": "Remove the Allowlist entry a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry plain.example",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "plain.example",
+   "scope": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
   "description": "Remove the Allowlist entry pypi.org",
   "kind": "allowlist",
   "outcome": "ok",
@@ -1229,6 +1370,19 @@
    "scope": "work"
   },
   "vm": "work"
+ },
+ {
+  "action": "disallow",
+  "actor": "test",
+  "code": "disallow",
+  "description": "Remove the Allowlist entry pattern .* for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "regex": ".*",
+   "scope": "all"
+  },
+  "vm": null
  },
  {
   "action": "disallow",
@@ -1247,6 +1401,25 @@
   "action": "extend",
   "actor": "test",
   "code": "extend",
+  "description": "Extend the Allowlist entry a.example for all VMs by 1 hour: all VMs: a.example is not on the Allowlist",
+  "error": "allowlist_entry_not_found",
+  "error_params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "duration": "1h",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
   "description": "Extend the Allowlist entry a.example for all VMs by 8 hours with --force: all VMs: a.example is not on the Allowlist",
   "error": "allowlist_entry_not_found",
   "error_params": {
@@ -1259,25 +1432,6 @@
    "domain": "a.example",
    "duration": "8h",
    "force": "true",
-   "scope": "all"
-  },
-  "vm": null
- },
- {
-  "action": "extend",
-  "actor": "test",
-  "code": "extend",
-  "description": "Extend the Allowlist entry a.example for all VMs by 1 hour: all VMs: a.example is not on the Allowlist",
-  "error": "allowlist_entry_not_found",
-  "error_params": {
-   "domain": "a.example",
-   "scope": "all"
-  },
-  "kind": "allowlist",
-  "outcome": "failed",
-  "params": {
-   "domain": "a.example",
-   "duration": "1h",
    "scope": "all"
   },
   "vm": null
@@ -1411,6 +1565,21 @@
   "action": "extend",
   "actor": "test",
   "code": "extend",
+  "description": "Extend the Allowlist entry unknown.example by 1 hour with --force",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "unknown.example",
+   "duration": "1h",
+   "force": "true",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "extend",
+  "actor": "test",
+  "code": "extend",
   "description": "Extend the Allowlist entry a.example for all VMs by 8 hours with --force",
   "kind": "allowlist",
   "outcome": "ok",
@@ -1466,6 +1635,18 @@
   "action": "focus",
   "actor": "test",
   "code": "focus",
+  "description": "Focus on priv",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "target": "priv"
+  },
+  "vm": "priv"
+ },
+ {
+  "action": "focus",
+  "actor": "test",
+  "code": "focus",
   "description": "Focus on work",
   "kind": "action",
   "outcome": "ok",
@@ -1488,6 +1669,21 @@
    "scope": "all"
   },
   "vm": null
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid a.example: too many arguments: b.example",
+  "error": "invalid_argument",
+  "error_params": {},
+  "kind": "allowlist",
+  "outcome": "failed",
+  "params": {
+   "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
  },
  {
   "action": "forbid",
@@ -1570,6 +1766,20 @@
    "scope": "work"
   },
   "vm": "work"
+ },
+ {
+  "action": "forbid",
+  "actor": "test",
+  "code": "forbid",
+  "description": "Forbid telemetry.example for 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "telemetry.example",
+   "duration": "1h",
+   "scope": "priv"
+  },
+  "vm": "priv"
  },
  {
   "action": "forbid",
@@ -1661,6 +1871,20 @@
   "outcome": "failed",
   "params": {
    "domain": "a.example",
+   "scope": "work"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "forbid-extend",
+  "actor": "test",
+  "code": "forbid-extend",
+  "description": "Extend the Forbid a.example by 1 hour",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "duration": "1h",
    "scope": "work"
   },
   "vm": "work"
@@ -1784,14 +2008,32 @@
   "action": "import",
   "actor": "test",
   "code": "import",
-  "description": "Import /tmp into ~/code/code: /tmp/test: Permission denied",
-  "error": "import_failed",
-  "error_params": {},
+  "description": "Import /tmp/test/projects/foo into ~/code/foo: work: ~/code/foo exists already in the VM; nothing was changed (~/code/foo exists already; nothing was changed)",
+  "error": "target_exists",
+  "error_params": {
+   "target": "foo",
+   "vm": "work"
+  },
   "kind": "action",
   "outcome": "failed",
   "params": {
-   "folder": "/tmp",
-   "target": "code"
+   "folder": "/tmp/test/projects/foo",
+   "target": "foo"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "import",
+  "actor": "test",
+  "code": "import",
+  "description": "Import /tmp/test/projects/foo into ~/code/x/foo",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "bytes": "4",
+   "files": "1",
+   "folder": "/tmp/test/projects/foo",
+   "target": "x/foo"
   },
   "vm": "work"
  },
@@ -2097,12 +2339,12 @@
   "action": "maintenance.skipped",
   "actor": "test",
   "code": "maintenance.skipped",
-  "description": "Maintenance window not started: the window of 09:21 ran already (sudo agentbox maintenance runs one by hand)",
+  "description": "Maintenance window not started: the window of 09:44 ran already (sudo agentbox maintenance runs one by hand)",
   "kind": "action",
   "outcome": "ok",
   "params": {
    "reason": "already-ran",
-   "time": "09:21"
+   "time": "09:44"
   },
   "reason": "already-ran",
   "vm": null
@@ -2308,6 +2550,21 @@
   "action": "migrate-lists",
   "actor": "test",
   "code": "migrate-lists",
+  "description": "Legitimate domains: 111 entries taken over from legitimate-domains, no line skipped",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "legacy": "legitimate-domains",
+   "list": "legitimate",
+   "migrated": "111",
+   "skipped": "0"
+  },
+  "vm": null
+ },
+ {
+  "action": "migrate-lists",
+  "actor": "test",
+  "code": "migrate-lists",
   "description": "Watchlist: 57 entries taken over from suspicious-domains, no line skipped",
   "kind": "action",
   "outcome": "ok",
@@ -2456,7 +2713,7 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Restore Recipe dms version 20261202-122203: dms: an Image of the installed Release has this name",
+  "description": "Restore Recipe dms version 20261202-124439: dms: an Image of the installed Release has this name",
   "error": "image_exists",
   "error_params": {
    "image": "dms"
@@ -2465,7 +2722,7 @@
   "outcome": "failed",
   "params": {
    "name": "dms",
-   "version": "20261202-122203"
+   "version": "20261202-124439"
   },
   "vm": null
  },
@@ -2473,13 +2730,13 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Recipe dms restored to 20261202-122202",
+  "description": "Recipe dms restored to 20261202-124438",
   "kind": "build",
   "outcome": "ok",
   "params": {
    "name": "dms",
    "sha256": "35984a9f42aa0a604a40eb688757f87168f0e3594c15e2412e27a2ba04a7f1ca",
-   "version": "20261202-122202"
+   "version": "20261202-124438"
   },
   "vm": null
  },
@@ -2503,6 +2760,22 @@
   "action": "recipe.set",
   "actor": "test",
   "code": "recipe.set",
+  "description": "Set Recipe all: invalid Recipe name (an Image name other than base, all or update): all",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "all"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
   "description": "Set Recipe base: invalid Recipe name (an Image name other than base, all or update): base",
   "error": "invalid_argument",
   "error_params": {
@@ -2512,6 +2785,22 @@
   "outcome": "failed",
   "params": {
    "name": "base"
+  },
+  "vm": null
+ },
+ {
+  "action": "recipe.set",
+  "actor": "test",
+  "code": "recipe.set",
+  "description": "Set Recipe update: invalid Recipe name (an Image name other than base, all or update): update",
+  "error": "invalid_argument",
+  "error_params": {
+   "name": "update"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "name": "update"
   },
   "vm": null
  },
@@ -2883,11 +3172,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-122210, started again",
+  "description": "Reset after the Update onto Build base-20261202-124445, started again",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-122210",
+   "build": "20261202-124445",
    "image": "base",
    "started": "true"
   },
@@ -2897,11 +3186,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-122218",
+  "description": "Reset after the Update onto Build base-20261202-124453",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-122218",
+   "build": "20261202-124453",
    "image": "base"
   },
   "vm": "priv"
@@ -3004,6 +3293,19 @@
   "params": {
    "days": "9",
    "enabled": "false"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "set-container-image-cleanup",
+  "actor": "test",
+  "code": "set-container-image-cleanup",
+  "description": "Set the Container image cleanup",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "days": "9",
+   "enabled": "true"
   },
   "vm": "work"
  },
@@ -3161,6 +3463,22 @@
    "image": "base"
   },
   "vm": "work"
+ },
+ {
+  "action": "set-image",
+  "actor": "test",
+  "code": "set-image",
+  "description": "Image rust, always its current Build, from the next Reset: Image rust has no Build, run agentbox build rust first",
+  "error": "image_has_no_build",
+  "error_params": {
+   "image": "rust"
+  },
+  "kind": "build",
+  "outcome": "failed",
+  "params": {
+   "image": "rust"
+  },
+  "vm": "priv"
  },
  {
   "action": "set-image",
@@ -3346,6 +3664,19 @@
   "action": "set-note",
   "actor": "test",
   "code": "set-note",
+  "description": "Note on the Allowlist entry a.example for all VMs",
+  "kind": "allowlist",
+  "outcome": "ok",
+  "params": {
+   "domain": "a.example",
+   "scope": "all"
+  },
+  "vm": null
+ },
+ {
+  "action": "set-note",
+  "actor": "test",
+  "code": "set-note",
   "description": "Note on the Allowlist entry b.example",
   "kind": "allowlist",
   "outcome": "ok",
@@ -3367,6 +3698,18 @@
    "scope": "work"
   },
   "vm": "work"
+ },
+ {
+  "action": "set-owners",
+  "actor": "test",
+  "code": "set-owners",
+  "description": "Set GitHub owners: alice, my-org",
+  "kind": "credentials",
+  "outcome": "ok",
+  "params": {
+   "owners": "alice, my-org"
+  },
+  "vm": "priv"
  },
  {
   "action": "set-owners",
@@ -3520,6 +3863,18 @@
   "kind": "settings",
   "outcome": "failed",
   "params": {},
+  "vm": null
+ },
+ {
+  "action": "set-settings",
+  "actor": "test",
+  "code": "set-settings",
+  "description": "Change Settings: auto_update",
+  "kind": "settings",
+  "outcome": "ok",
+  "params": {
+   "settings": "auto_update"
+  },
   "vm": null
  },
  {
@@ -3709,6 +4064,23 @@
   "action": "ssh.key-added",
   "actor": "test",
   "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (another comment): this SSH key (SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA) is entered for this VM already",
+  "error": "ssh_key_duplicate",
+  "error_params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+   "name": "another comment"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
   "description": "Add the SSH key SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA (laptop): this SSH key (SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA) is entered for this VM already",
   "error": "ssh_key_duplicate",
   "error_params": {
@@ -3780,6 +4152,19 @@
   "params": {
    "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
    "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-added",
+  "actor": "test",
+  "code": "ssh.key-added",
+  "description": "Add the SSH key SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw (phone)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw",
+   "name": "phone"
   },
   "vm": "work"
  },
@@ -3898,6 +4283,19 @@
   "params": {
    "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
    "name": "laptop"
+  },
+  "vm": "work"
+ },
+ {
+  "action": "ssh.key-removed",
+  "actor": "test",
+  "code": "ssh.key-removed",
+  "description": "Remove the SSH key SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw (phone)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "fingerprint": "SHA256:EtdQEchQz/1iipPnVrhT3uKnMp+mLcEx9BdwqVWv2dw",
+   "name": "phone"
   },
   "vm": "work"
  },
@@ -4304,6 +4702,33 @@
   "params": {
    "category": "paste",
    "regex": "^drop[0-9]+\\.(xyz|top)$"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add exfil.example (payload) with --force",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "payload",
+   "domain": "exfil.example",
+   "force": "true"
+  },
+  "vm": null
+ },
+ {
+  "action": "watch-add",
+  "actor": "test",
+  "code": "watch-add",
+  "description": "Watchlist: add pattern .*\\.zip (payload)",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "category": "payload",
+   "regex": ".*\\.zip"
   },
   "vm": null
  },

@@ -294,13 +294,14 @@ code that changes a resource is a row there.
 ### Activity entries and the package's rules
 
 `test/fixtures/activity-entries.json` holds Activity entries the package really records, one per
-form (action, outcome, error code, the names of the parameters), as `agentbox activity --json`
+form (action, outcome, error code, the parameters with the values words choose from), as `agentbox activity --json`
 hands them over. `tests/test_activity_contract.py` writes it from the real CLI, the tests that
 record events and the services' log lines, and fails when the package records other forms; it
 says how to write the file again (`AGENTBOX_WRITE_FIXTURES=1 python3 -m unittest
 tests.test_activity_contract`). `test/activity-contract.test.ts` words every entry in both
-languages: it fails for an entry that falls back to its stored English text and for a parameter
-its words do not read, unless `STORED` or `NOT_WORDED` there say why. So a parameter renamed on
+languages: it fails for an entry whose sentence falls back to its stored English text, for a
+failure whose error code it cannot translate, and for a parameter its words do not read, unless
+`STORED` or `NOT_WORDED` there say why; an exception no entry needs any more fails it too. So a parameter renamed on
 either side fails a test instead of showing the English text.
 
 `test/fixtures/package-rules.json` holds the package's verdicts on sample values for the rules

@@ -1285,8 +1285,9 @@ class RetentionTest(JournalTest):
 
 
 class ControlRoomWordsTest(unittest.TestCase):
-    """The Control Room translates every reason the GitHub token service gives. That it words every
-    action the package records, from the parameters it records, is test_activity_contract.py's."""
+    """The Control Room translates the reasons agentbox and its services give (the GitHub token
+    service, the Anthropic route, the Reset check). That it words every action the package
+    records, from the parameters it records, is test_activity_contract.py's."""
 
     def ui(self, *parts):
         with open(os.path.join(REPO, "web", "ui", *parts)) as f:
