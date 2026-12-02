@@ -520,7 +520,7 @@ the old names, which the UI shows as they are.
 
 `GET /activity?kind=<k,k>&vm&since&until&search&lines` runs `agentbox activity --json`:
 `{"entries": [{"time", "vm", "actor", "kind", "action", "outcome", "description", "code"?,
-"params"?, "error"?, "error_params"?, "reason"?}], "truncated", "retention_days"}`, newest
+"params"?, "error"?, "error_params"?, "reason"?, "stale"}], "truncated", "retention_days"}`, newest
 first:
 
 ```json
@@ -528,9 +528,16 @@ first:
  "kind": "allowlist", "action": "allow", "outcome": "failed",
  "description": "Allow evil.example temporarily: evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. ...",
  "code": "allow", "params": {"domain": "evil.example", "scope": "work", "temporary": "true"},
- "error": "domain_suspicious", "error_params": {"domain": "evil.example"}}
+ "error": "domain_suspicious", "error_params": {"domain": "evil.example"},
+ "stale": ["allowlist", "vmAllowlist", "forbids"]}
 ```
 
+- `stale`: the names of the Control Room's resources the entry makes stale, which its views
+  read again after it (#219): only the name, never a VM or an Image. Where a resource says so,
+  the UI reads only the copy of the entry's `vm` or of the Image its `name` parameter names
+  (every copy when the entry names none); a VM's Allowlist entries and Forbids it reads for
+  every VM. The table is `agentbox/stale.py`, by the entry's action and, for the Allowlist's
+  kind, by its kind; every entry has the list, often empty, entries from before it too.
 - `code`: the entry's stable code, the same as `action` (ADR 0012). The UI words the entry
   from it and `params` in its language. Entries recorded before Release 0.3.0 have no code
   and German text; the UI shows their `description`, as for any code it does not know.
@@ -799,7 +806,7 @@ and, after a drop, `Last-Event-ID`.
 | `watch` | `{"running": bool, "since": "<time>"\|null, "restarts": n, "last_exit": n\|null}` | the root helper `agentbox watch` started or ended; while `running` is false, VM state and the events below may be stale |
 | `state` | `{"vms": [<VM>...], "problems": [{"vm", "problem"}]}` | on connect, and when a VM appears or goes (render the VM list from it) |
 | `vm` | `<VM>` | one VM's object changed (state, agents, devices, System disk, Image, ...); replace that VM |
-| `activity` | an Activity entry as in `GET /activity`, with its `code` and `params` | a new entry (actions, sign-ins, Allowlist changes, Alerts, GitHub tokens, Builds, Resets, ...) |
+| `activity` | an Activity entry as in `GET /activity`, with its `code`, `params` and `stale` | a new entry (actions, sign-ins, Allowlist changes, Alerts, GitHub tokens, Builds, Resets, ...) |
 | `alert` | `{"time", "vm", "domain", "signals": [..]}` | a VM tried to reach a suspicious destination |
 | `held` | `{"time", "vm", "domain", "seconds"}` | the proxy holds a connection of the VM to a destination that is not allowed, for up to `seconds` (`hold_seconds`): an Allowlist entry added meanwhile lets it through. Once per destination while connections to it are held, and the proxy announces at most 10 new holds a minute per VM (more are held without an event); reload the VM's `blocked` list, at most once a second |
 | `github-token` | `{"time", "vm", "action": "issued"\|"refused"\|"error", "outcome", "repository", "request", "reason", "reason_code", "reason_params", "expires"}` | the token service issued or refused a GitHub token (the token itself never); `reason` English, `reason_code` and `reason_params` as in `github-tokens` |

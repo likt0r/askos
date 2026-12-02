@@ -50,7 +50,8 @@ import sys
 import threading
 import time
 
-from . import durations, footprint, guest, ids, journal, options, paths, proxy_log, registry, settings, times, vmenv
+from . import durations, footprint, guest, ids, journal, options, paths, proxy_log, registry, settings, stale, times
+from . import vmenv
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import clean, field, message_text, redact
@@ -708,6 +709,12 @@ def _text(e, key, limit=MAX_DESCRIPTION):
     return redact(v) if v is not None else None
 
 
+def _named(entry):
+    """The entry with the names of the resources it makes stale in the Control Room (stale.py)."""
+    entry["stale"] = stale.names(entry)
+    return entry
+
+
 def _base(e):
     when = times.journal_time(e)
     return {"time": when[1], "_usec": when[0]} if when else None
@@ -756,7 +763,7 @@ def recorded_entry(e):
     reason = entry.get("params", {}).get("reason") or _text(e, "AGENTBOX_REASON", 32)
     if reason and re.fullmatch(r"[a-z][a-z-]{0,31}", reason):
         entry["reason"] = reason
-    return entry
+    return _named(entry)
 
 
 def _per_vm(e, prefix):
@@ -780,10 +787,10 @@ def alert_entry(e):
     if not (event and event.kind == "ALERT" and base and name):
         return None
     signals = [s for s in " ".join(event.signals).split() if s]
-    return {**base, "vm": name, "actor": f"VM {name}", "kind": "alert", "action": "alert", "outcome": "ok",
-            "description": f"Alert: {event.host} ({','.join(event.signals)})", "code": "alert",
-            "params": {"domain": event.host, **({"signals": ", ".join(signals)} if signals else {})},
-            "_domain": event.host, "_signals": signals}
+    return _named({**base, "vm": name, "actor": f"VM {name}", "kind": "alert", "action": "alert", "outcome": "ok",
+                   "description": f"Alert: {event.host} ({','.join(event.signals)})", "code": "alert",
+                   "params": {"domain": event.host, **({"signals": ", ".join(signals)} if signals else {})},
+                   "_domain": event.host, "_signals": signals})
 
 
 def held_event(e):
@@ -876,7 +883,7 @@ def github_entry(e):
              "description": redact(text)[:MAX_DESCRIPTION], "code": action, "params": params, **fields}
     if params.get("reason"):
         entry["reason"] = params["reason"]
-    return entry
+    return _named(entry)
 
 
 # the Anthropic route's lines (github-app/agentbox-claude-route): a request it forwarded, one it
@@ -926,7 +933,7 @@ def claude_entry(e):
              "description": redact(text)[:MAX_DESCRIPTION], "code": action, "params": params}
     if action == "claude.refused":
         entry["reason"] = params["reason"]
-    return entry
+    return _named(entry)
 
 
 def _claude(window, kinds, vm, cap):

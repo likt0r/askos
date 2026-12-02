@@ -300,6 +300,197 @@
    }
   }
  ],
+ "stale": {
+  "actions": {
+   "alert": [],
+   "alert.paused": [],
+   "build": [],
+   "build.automatic": [],
+   "build.failed": [],
+   "build.ok": [],
+   "build.rejected": [],
+   "build.skipped": [],
+   "build.unneeded": [],
+   "claude.error": [],
+   "claude.refused": [],
+   "claude.request": [],
+   "container-image-cleanup.failed": [],
+   "container-image-cleanup.removed": [],
+   "create": [
+    "images",
+    "githubApp",
+    "allowlist",
+    "vmAllowlist",
+    "forbids",
+    "alerts"
+   ],
+   "delete": [
+    "images",
+    "githubApp",
+    "allowlist",
+    "vmAllowlist",
+    "forbids",
+    "alerts"
+   ],
+   "focus": [],
+   "github.error": [],
+   "github.refused": [],
+   "github.token": [],
+   "import": [],
+   "legitimate-add": [
+    "legitimate",
+    "domainCheck"
+   ],
+   "legitimate-remove": [
+    "legitimate",
+    "domainCheck"
+   ],
+   "legitimate-set-note": [
+    "legitimate",
+    "domainCheck"
+   ],
+   "maintenance.feeds": [
+    "watchlist",
+    "domainCheck"
+   ],
+   "maintenance.rebuild": [],
+   "maintenance.reset-check": [],
+   "maintenance.skipped": [],
+   "maintenance.versions": [
+    "images"
+   ],
+   "mark-harmless": [
+    "harmless",
+    "domainCheck",
+    "alerts"
+   ],
+   "mark-seen": [
+    "alerts"
+   ],
+   "migrate": [],
+   "migrate-lists": [
+    "watchlist",
+    "legitimate",
+    "domainCheck"
+   ],
+   "observe": [
+    "pairings"
+   ],
+   "pair": [],
+   "pause": [],
+   "recipe.remove": [
+    "images",
+    "containerfile"
+   ],
+   "recipe.restore": [
+    "images",
+    "containerfile"
+   ],
+   "recipe.set": [
+    "images",
+    "containerfile"
+   ],
+   "regenerate": [],
+   "remove-claude-token": [],
+   "remove-github-app": [
+    "githubApp"
+   ],
+   "reset": [
+    "images"
+   ],
+   "reset.automatic": [
+    "images"
+   ],
+   "reset.failed": [],
+   "reset.postponed": [],
+   "reset.update": [
+    "images"
+   ],
+   "restart": [],
+   "revoke-pairings": [
+    "pairings"
+   ],
+   "set-claude-token": [],
+   "set-container-image-cleanup": [],
+   "set-env": [],
+   "set-github-app": [
+    "githubApp"
+   ],
+   "set-image": [
+    "images"
+   ],
+   "set-memory": [],
+   "set-owners": [
+    "githubApp"
+   ],
+   "set-secret": [],
+   "set-settings": [
+    "settings"
+   ],
+   "setup": [],
+   "sign-in-link": [],
+   "signin": [],
+   "signin.failed": [],
+   "signin.link": [],
+   "signin.link-refused": [],
+   "signin.locked": [],
+   "signout": [],
+   "ssh.disabled": [],
+   "ssh.enabled": [],
+   "ssh.key-added": [],
+   "ssh.key-removed": [],
+   "start": [],
+   "unmark-harmless": [
+    "harmless",
+    "domainCheck",
+    "alerts"
+   ],
+   "unpair": [
+    "pairings"
+   ],
+   "unset-env": [],
+   "unset-secret": [],
+   "update-now": [
+    "images"
+   ],
+   "wake": [],
+   "wake.not-responding": [],
+   "watch-add": [
+    "watchlist",
+    "domainCheck"
+   ],
+   "watch-remove": [
+    "watchlist",
+    "domainCheck"
+   ],
+   "watch-set-note": [
+    "watchlist",
+    "domainCheck"
+   ]
+  },
+  "kinds": {
+   "allowlist": [
+    "allowlist",
+    "vmAllowlist",
+    "forbids"
+   ]
+  },
+  "resources": [
+   "alerts",
+   "allowlist",
+   "containerfile",
+   "domainCheck",
+   "forbids",
+   "githubApp",
+   "harmless",
+   "images",
+   "legitimate",
+   "pairings",
+   "settings",
+   "vmAllowlist",
+   "watchlist"
+  ]
+ },
  "vm_names": {
   "1abc": {
    "reserved": false,

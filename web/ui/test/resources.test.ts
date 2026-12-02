@@ -6,7 +6,7 @@ import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createResources, type Resources } from '~/utils/resources'
 import type { ImagesOverview } from '~/utils/images'
-import { fakeApi } from './fakes'
+import { asTheHostSends, fakeApi } from './fakes'
 
 const OK = (body: unknown) => ({ status: 200, body })
 
@@ -35,6 +35,11 @@ function fakeLive() {
       return () => { set.delete(fn) }
     },
     emit(name: string, data: unknown) {
+      const sent = name === 'activity' ? asTheHostSends(data) : data
+      for (const fn of listeners.get(name) ?? []) fn(sent)
+    },
+    /** an event exactly as given (an entry without `stale` stays without) */
+    emitAsIs(name: string, data: unknown) {
       for (const fn of listeners.get(name) ?? []) fn(data)
     },
   }
@@ -110,6 +115,21 @@ describe('the stale table for images (without a view)', () => {
     r.client.setQueryData(['images'], overview([{ build: '1', status: 'ok' }]))
     live.emit('activity', { ...entry('recipe.set'), outcome: 'failed' })      // it may have changed something before it failed
     expect(stale()).toBe(true)
+  })
+
+  it('marks what the entry names, not what its code would (the Host decides, #219)', () => {
+    live.emitAsIs('activity', { ...entry('start'), stale: ['images'] })
+    expect(stale()).toBe(true)
+    r.client.setQueryData(['images'], overview([{ build: '1', status: 'ok' }]))
+    live.emitAsIs('activity', { ...entry('update-now'), stale: [] })
+    expect(stale()).toBe(false)
+  })
+
+  it('an entry without names, or with names it does not know, marks nothing', () => {
+    live.emitAsIs('activity', entry('update-now'))
+    live.emitAsIs('activity', { ...entry('update-now'), stale: 'images' })
+    live.emitAsIs('activity', { ...entry('update-now'), stale: ['nothing-of-ours', 7, null] })
+    expect(stale()).toBe(false)
   })
 
   it('ignores other Activity codes', () => {
@@ -774,10 +794,11 @@ describe('the stale table for the Allowlist, the Forbids and the blocked lists',
       stale(['forbids', { vm: 'priv' }]), stale(['blocked', { vm: 'work' }])]).toEqual([true, true, true, true, false])
   })
 
-  it.each(['create', 'delete'])('%s marks the Allowlist and that VM\'s entries and Forbids stale', (code) => {
+  it.each(['create', 'delete'])('%s marks the Allowlist and every VM\'s entries and Forbids stale', (code) => {
+    // a VM's entries list those for all VMs with the Forbids of every VM they meet (forbidden_for)
     live.emit('activity', { ...entry(code), kind: 'action', vm: 'work' })
-    expect([stale(['allowlist', { filter: '*' }]), stale(['vmAllowlist', { vm: 'work' }]), stale(['forbids', { vm: 'priv' }])])
-      .toEqual([true, true, false])
+    expect([stale(['allowlist', { filter: '*' }]), stale(['vmAllowlist', { vm: 'work' }]), stale(['forbids', { vm: 'priv' }]),
+      stale(['blocked', { vm: 'work' }])]).toEqual([true, true, true, false])
   })
 
   it('a read before the waiting mark\'s time covers it: no read for it afterwards', async () => {

@@ -195,7 +195,7 @@ it, pushed data included; `utils/live.ts` holds none.
   `network`) before the stream is live, which the next `hello` reads again. Once the stream is
   live, such a read shows like any other. For an extra it shows nothing. It offers no "Details"
   yet: the Host's text is shown only once #215 has checked that it cannot carry a secret.
-- **What an event does** (`ON_EVENT`, `ON_ACTIVITY`): an event that carries the whole object is
+- **What an event does** (`ON_EVENT`): an event that carries the whole object is
   written into the cache (`state` as the VM list, sorted, and `vm` into it, replacing that VM;
   `watch`, `host-reboot` and `services` into `system`; `version` into `version` once it was read;
   `build`, through `applyBuild`; each `host` sample as the current one of `host`, appended to its
@@ -209,29 +209,24 @@ it, pushed data included; `utils/live.ts` holds none.
   a `build` event whose status is not `running` (and that Build's `buildLog`, for the end of it)
   or that `applyBuild` cannot place, after `updating` of the `services` event goes from true to
   false, when the version check (`agentbox-versions.service` in the `services` event) stops
-  running (started by hand, it records no Activity entry), and after the Activity codes
-  `maintenance.versions`, `update-now`, `recipe.set`, `recipe.restore`, `recipe.remove` (a
-  Recipe's Image comes or goes; these three also mark the `containerfile` of the Image the entry's
-  `name` parameter names, a row `ofEntryImage(name)`) and `create`, `delete`, `set-image`,
-  `reset`, `reset.automatic`, `reset.update` (which VMs use and pin each Build); `pairings` of the
-  entry's VM after `observe`, `unpair` and `revoke-pairings` (a row `ofEntryVm(name)` marks only
-  that VM's copy); `settings` after `set-settings`; `allowlist`, `vmAllowlist` and `forbids` after
-  any entry of kind `allowlist` (`ON_ACTIVITY_KIND`, a table by kind for a kind whose codes are
-  many: every change of an entry or a Forbid, from the UI, the CLI or the expiry timer), and after
-  `create` and `delete` (a new VM may copy another's entries, a deleted one's go) `allowlist` and
-  that VM's `vmAllowlist` and `forbids`; `blocked` of the VM after its `alert` and `held` events,
-  and its `alerts` after its `alert` events and `mark-seen`; `watchlist` after `watch-add`,
-  `watch-remove`, `watch-set-note`, `maintenance.feeds` and `migrate-lists`, `legitimate` after
-  `legitimate-add`, `legitimate-remove`, `legitimate-set-note` and `migrate-lists`, `harmless`
-  after `mark-harmless` and `unmark-harmless` (which mark every VM's `alerts` too), and
-  `domainCheck` after each of these; `githubApp` after `set-github-app`, `remove-github-app`,
-  `set-owners`, `create` and `delete`; `githubTokens` of the event's VM after a `github-token`
+  running (started by hand, it records no Activity entry); `blocked` of the VM after its `alert`
+  and `held` events, and its `alerts` after its `alert` events; `githubTokens` of the event's VM after a `github-token`
   event, `sshConfig` of a VM when its `vm` event turns SSH access on or off or brings a new host
   key (a row with `key` compares each VM with its own event before, `known` from each `state`
   event). A write keeps a stale mark and a failed read's error. A stale resource
   that a view shows is read again; one that nothing shows is read when a view next asks for it. A
-  new Activity code that changes a resource needs a row here; without one, the view shows old data
-  until the next reconnect or reload.
+  new event that changes a resource needs a row here; without one, the view shows old data until
+  the next reconnect or reload.
+- **What an Activity entry makes stale** (#219): each entry names the resources it makes stale
+  (`stale`), from the Host's table `agentbox/stale.py`; the module marks those, of the entry's VM
+  or Image where the resource's declaration says how (`ofEntry`: `pairings`, `alerts`,
+  `githubTokens`, `blocked`, `sshConfig` of the entry's VM, `containerfile` of the Image its `name`
+  parameter names; every copy when the entry gives none). `vmAllowlist` and `forbids` have no
+  `ofEntry`: a VM's entries list those for all VMs, with the Forbids of every VM they meet. A new
+  Activity code is a row in `agentbox/stale.py`, not here; `tests/test_activity_contract.py` fails
+  for one without a row, and `test/package-rules.test.ts` for a name this module does not have.
+  The test fakes (`test/fakes.ts` `asTheHostSends`) add the names to an entry a test sends without
+  them, from the same table (`test/fixtures/package-rules.json`).
 - **An event during a read**: an event written while a read of its resource is on the way is
   applied to that read's answer as well, and a copy that turns stale during its read is read once
   more right after it (a spacing after it, for one declared with `spacing`) (once for a whole
@@ -248,7 +243,7 @@ it, pushed data included; `utils/live.ts` holds none.
   or `{ ok: false, error }`; nothing while one runs), `busy`, `error`, `shown`, `text` (`shown`
   in the UI's words, for a view that puts it at one field) and `reset()`; it is a TanStack Query
   mutation. After it, the resources it changes are read again once: through the change's own
-  Activity entry and its row in `ON_ACTIVITY`, or, for a change that records no entry, through
+  Activity entry and what it names (`stale`), or, for a change that records no entry, through
   the `stale` of its declaration (none so far). Every change of the UI is declared there; only
   signing in and out (`composables/useSession.ts`) are not. A view does not read again itself,
   with one exception the owner settled on #215: the Settings form holds a draft, so it reads the
@@ -287,15 +282,16 @@ subscribers, `const off = live.on('activity', (data) => ...)` (names in `PUSHED_
 all and writes what they carry into its cache, so a view never knows whether its data was read
 or pushed. Events are whole objects, so a repeat does no harm. Subscribe in a composable and
 call `off()` in `onScopeDispose`. A throwing listener does not stop the others. No view reads
-on an event itself: its data comes from the resources module, whose tables (`ON_EVENT`,
-`ON_ACTIVITY`, `ON_ACTIVITY_KIND`) are the one way data is kept current; a new event or Activity
-code that changes a resource is a row there.
+on an event itself: its data comes from the resources module, whose table `ON_EVENT` and the
+names an Activity entry gives (`stale`, from `agentbox/stale.py`) are the one way data is kept
+current; a new event that changes a resource is a row in `ON_EVENT`, a new Activity code one in
+`agentbox/stale.py`.
 
 ### Activity entries and the package's rules
 
 `test/fixtures/activity-entries.json` holds Activity entries the package really records, one per
 form (action, outcome, error code, the parameters with the values words choose from and the kind of
-any other value), as `agentbox activity --json`
+any other value, what it makes stale), as `agentbox activity --json`
 hands them over. `tests/test_activity_contract.py` writes it from the real CLI, the tests that
 record events and the services' log lines, and fails when the package records other forms; it
 says how to write the file again (`AGENTBOX_WRITE_FIXTURES=1 python3 -m unittest
@@ -309,8 +305,9 @@ either side fails a test instead of showing the English text.
 
 `test/fixtures/package-rules.json` holds the package's verdicts on sample values for the rules
 `utils/vmRules.ts` and `utils/access.ts` copy (VM names, reserved names, GitHub owners, which of
-an Allowlist entry and a Forbid wins); `test/package-rules.test.ts` checks the copies against
-them. The same Python test writes it.
+an Allowlist entry and a Forbid wins) and the table of `agentbox/stale.py` (#219);
+`test/package-rules.test.ts` checks the copies against them, and that every name the table may
+give is a resource of `utils/resources.ts`. The same Python test writes it.
 
 ### Adding an i18n area
 
