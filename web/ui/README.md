@@ -215,8 +215,8 @@ it, pushed data included; `utils/live.ts` holds none.
   key (a row with `key` compares each VM with its own event before, `known` from each `state`
   event). A write keeps a stale mark and a failed read's error. A stale resource
   that a view shows is read again; one that nothing shows is read when a view next asks for it. A
-  new Activity code that changes a resource needs a row here; without one, the view shows old data
-  until the next reconnect or reload.
+  new event that changes a resource needs a row here; without one, the view shows old data until
+  the next reconnect or reload.
 - **What an Activity entry makes stale** (#219): each entry names the resources it makes stale
   (`stale`), from the Host's table `agentbox/stale.py`; the module marks those, of the entry's VM
   or Image where the resource's declaration says how (`ofEntry`: `pairings`, `alerts`,
