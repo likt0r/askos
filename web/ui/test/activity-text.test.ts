@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ActivityList from '~/components/activity/ActivityList.vue'
 import { activityText, SENTENCES } from '~/utils/activity'
 import { formatClock } from '~/utils/clock'
+import { formatHostBytes } from '~/utils/host'
 import type { ActivityEntry, Translator } from '~/utils/activity'
 
 const at = (n: number) => `2026-11-09T12:${String(59 - n).padStart(2, '0')}:00.000000Z`
@@ -190,7 +191,7 @@ describe('Activity in the UI language', () => {
     ]
     // until when, in the UI's language and the browser's time zone, and by which App
     expect((await list(entries)).shown).toEqual([
-      `GitHub token for likt0r/askos until ${formatClock('2026-11-09T13:00:00Z', 'en')} (GitHub App 12345)`,
+      `GitHub token for likt0r/askos until ${formatClock('2026-11-09T13:00:00Z', 'en')} (App ID 12345)`,
       'GitHub token for evil/repo refused: its owner is not a GitHub owner of the VM',
       'GitHub token for a/b failed: TimeoutError(\'timed out\')',
       'GitHub token for a/b refused: GitHub answered with the error 502',
@@ -199,7 +200,7 @@ describe('Activity in the UI language', () => {
     ])
     await useNuxtApp().$i18n.setLocale('de')
     expect((await list(entries)).shown).toEqual([
-      `GitHub-Token für likt0r/askos bis ${formatClock('2026-11-09T13:00:00Z', 'de')} (GitHub-App 12345)`,
+      `GitHub-Token für likt0r/askos bis ${formatClock('2026-11-09T13:00:00Z', 'de')} (App-ID 12345)`,
       'GitHub-Token für evil/repo abgelehnt: ihr Owner ist kein GitHub-Owner der VM',
       'GitHub-Token für a/b gescheitert: TimeoutError(\'timed out\')',
       'GitHub-Token für a/b abgelehnt: GitHub antwortete mit dem Fehler 502',
@@ -275,6 +276,20 @@ describe('Activity text (unit)', () => {
     expect(SENTENCES).not.toHaveProperty('frobnicate')
     expect(activityText(entry('Frobnicate x'), tr)).toBe('Frobnicate x')
     expect(activityText({ ...ENTRIES[0]!, code: undefined }, tr)).toBe(ENTRIES[0]!.description)
+  })
+
+  it('names a token\'s end, its App and a cleanup\'s days only where the entry has them', () => {
+    const say = (key: string, values: Record<string, string>) => `activity.actions.${key} ${JSON.stringify(values)}`
+    const part = (key: string, values: Record<string, string>) => `activity.parts.${key} ${JSON.stringify(values)}`
+    const token = (params: Record<string, string>) => activityText(coded(0, 'github.token', params, 'stored'), tr)
+    const until = formatClock('2026-11-09T13:00:00Z', 'en')
+    expect(token({ repository: 'a/b' })).toBe(say('githubToken', { repository: 'a/b' }))
+    expect(token({ repository: 'a/b', expires: '2026-11-09T13:00:00Z' })).toBe(say('githubTokenUntil', { repository: 'a/b', until }))
+    expect(token({ repository: 'a/b', app_id: '7' })).toBe(`${say('githubToken', { repository: 'a/b' })} ${part('githubApp', { app: '7' })}`)
+    const cleanup = (params: Record<string, string>) => activityText(coded(0, 'container-image-cleanup.removed', params, 'stored'), tr)
+    expect(cleanup({ removed: '1', freed_bytes: '1024' })).toBe(say('cleanupRemovedOne', { removed: '1', freed: formatHostBytes(1024) }))
+    expect(cleanup({ removed: '1', freed_bytes: '1024', days: '7' }))
+      .toBe(`${say('cleanupRemovedOne', { removed: '1', freed: formatHostBytes(1024) })} ${part('unusedFor', { days: '7' })}`)
   })
 
   it('words a refused restore of a Recipe from its name and version, with its error', () => {

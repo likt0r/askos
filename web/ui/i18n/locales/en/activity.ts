@@ -184,7 +184,7 @@ export default {
     },
     // parts of the sentences above
     parts: {
-      githubApp: '(GitHub App {app})',
+      githubApp: '(App ID {app})',
       unusedFor: '(unused for more than {days} days)',
       pattern: 'pattern {pattern}',
       allVms: '{domain} for all VMs',

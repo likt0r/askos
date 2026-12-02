@@ -184,7 +184,7 @@ export default {
     },
     // Teile der Sätze oben
     parts: {
-      githubApp: '(GitHub-App {app})',
+      githubApp: '(App-ID {app})',
       unusedFor: '(länger als {days} Tage ungenutzt)',
       pattern: 'Regex {pattern}',
       allVms: '{domain} für alle VMs',
