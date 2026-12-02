@@ -6,10 +6,12 @@ command names, always in this one order, so two commands never wait on each othe
 1. the registry lock (paths.REGISTRY): no create, delete or regenerate reads a half-changed
    registry, or writes what the VM reads and defines the VM again, meanwhile;
 2. the record's lock (footprint.record_file): no other command writes the record back;
-3. the Images' lock (paths.IMAGES): no prune between a check of a Build and the save;
-4. the VM's lifecycle lock (state_files.vm_lock): no start, Pause or Reset between the change
-   and the answer saying when it applies.
+3. the VM's lifecycle lock (state_files.vm_lock): no start, Pause or Reset between the change
+   and the answer saying when it applies;
+4. the Images' lock (paths.IMAGES): no prune between a check of a Build and the save.
 
+The same order holds outside this module: a Reset takes the Images' lock while it holds the
+lifecycle lock (lifecycle._reset), recipe-remove the registry lock before the Images'.
 The record's lock is always taken; create, delete and regenerate take the registry lock first
 as well. Inside, the command changes the record (Change.save), puts the change to work (write
 what the VM reads, define it again) within Change.applying, which ends a step that fails after
@@ -21,7 +23,7 @@ import contextlib
 from . import footprint, paths, registry, state_files, states
 from .errors import Fail, die
 
-REGISTRY_LOCK, IMAGES_LOCK, LIFECYCLE_LOCK = "registry", "images", "lifecycle"
+REGISTRY_LOCK, LIFECYCLE_LOCK, IMAGES_LOCK = "registry", "lifecycle", "images"
 
 
 def _lock(name, which):
@@ -33,19 +35,19 @@ def _lock(name, which):
 
 
 @contextlib.contextmanager
-def changing(name, *, registry_lock=False, images=False, lifecycle=False):
+def changing(name, *, registry_lock=False, lifecycle=False, images=False):
     """The locks for a change of VM name's record, in the order of this module's docstring: the
-    registry lock with registry_lock, the record's lock always, the Images' lock with images,
-    the VM's lifecycle lock with lifecycle. Yields a Change of the record as it is now, loaded
+    registry lock with registry_lock, the record's lock always, the VM's lifecycle lock with
+    lifecycle, the Images' lock with images. Yields a Change of the record as it is now, loaded
     under them."""
     with contextlib.ExitStack() as held:
         if registry_lock:
             held.enter_context(_lock(name, REGISTRY_LOCK))
         held.enter_context(state_files.locked(footprint.record_file(name)))
-        if images:
-            held.enter_context(_lock(name, IMAGES_LOCK))
         if lifecycle:
             held.enter_context(_lock(name, LIFECYCLE_LOCK))
+        if images:
+            held.enter_context(_lock(name, IMAGES_LOCK))
         yield Change(name)
 
 

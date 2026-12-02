@@ -246,7 +246,8 @@ flowchart LR
   inherit its environment) and login shells. A change applies at the VM's next start, so a
   running or paused VM keeps the variables it started with until a Restart or Reset, or a
   running one until a reboot inside it switches it off. The command holds the
-  registry lock, the record's lock and the VM's lifecycle lock, as `set-memory` does, checks
+  registry lock, the record's lock and the VM's lifecycle lock, as `set-memory` does (in the
+  order of `agentbox/vm_change.py`), checks
   everything first and changes nothing on any error; it saves the record, then writes the
   file the VM reads at boot, then defines the VM again when its definition changed (a run
   that dies in between is finished by `regenerate`). That is the case for a domain defined

@@ -7,6 +7,7 @@ test_vm_secrets.py, test_ssh_access.py, test_vms.py and test_images.py.
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import contextlib
+import io
 import itertools
 import os
 import sys
@@ -14,7 +15,8 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from agentbox import footprint, paths, registry, state_files, states, vm_change  # noqa: E402
+from agentbox import credentials, footprint, images, paths, registry, ssh_access, state_files, states  # noqa: E402
+from agentbox import options, vm_change, vms  # noqa: E402
 from agentbox.errors import Fail  # noqa: E402
 
 RECORD = {"name": "work", "memory_mib": 4096}
@@ -46,13 +48,14 @@ class ChangingTest(unittest.TestCase):
         return [path for what, path in self.events if what == "take"]
 
     def test_the_locks_are_taken_in_one_order_whichever_a_command_names(self):
-        order = [paths.REGISTRY, footprint.record_file("work"), paths.IMAGES, footprint.lifecycle_lock("work")]
-        for registry_lock, images, lifecycle in itertools.product((False, True), repeat=3):
-            with self.subTest(registry_lock=registry_lock, images=images, lifecycle=lifecycle):
+        # the lifecycle lock before the Images': a Reset takes them so (lifecycle._reset)
+        order = [paths.REGISTRY, footprint.record_file("work"), footprint.lifecycle_lock("work"), paths.IMAGES]
+        for registry_lock, lifecycle, images in itertools.product((False, True), repeat=3):
+            with self.subTest(registry_lock=registry_lock, lifecycle=lifecycle, images=images):
                 self.events.clear()
-                with vm_change.changing("work", registry_lock=registry_lock, images=images, lifecycle=lifecycle):
+                with vm_change.changing("work", registry_lock=registry_lock, lifecycle=lifecycle, images=images):
                     pass
-                wanted = [p for p, on in zip(order, (registry_lock, True, images, lifecycle)) if on]
+                wanted = [p for p, on in zip(order, (registry_lock, True, lifecycle, images)) if on]
                 self.assertEqual(self.taken(), wanted)
                 # released in the opposite order
                 self.assertEqual([p for what, p in self.events if what == "release"], wanted[::-1])
@@ -123,6 +126,49 @@ class NotAppliedTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             with self.change.applying("env_not_applied", "VM variables saved", "the VM was not defined again"):
                 raise KeyError("bug")
+
+
+class Taken(Exception):
+    """Ends a command where it asks vm_change for its locks."""
+
+
+class CommandLocksTest(unittest.TestCase):
+    """Which locks each command asks vm_change for: those it took before the module, none more."""
+
+    def locks(self, handler, positional, values=None):
+        asked = []
+
+        def changing(name, **flags):
+            asked.append((name, flags))
+            raise Taken()
+
+        stdin = io.TextIOWrapper(io.BytesIO(b"value\n"))
+        with mock.patch.object(vm_change, "changing", changing), \
+                mock.patch.object(registry, "check", lambda name: name), \
+                mock.patch.object(credentials, "check", lambda name: name), \
+                mock.patch.object(vms, "_host_memory_mib", lambda: 65536), \
+                mock.patch.object(sys, "stdin", stdin), self.assertRaises(Taken):
+            # as the dispatcher hands them over, parsed (cli.py)
+            handler(options.Parsed(list(positional) + [f"--{k}" for k in values or {}], list(positional),
+                                   dict(values or {})))
+        [(name, flags)] = asked
+        self.assertEqual(name, "work")
+        return {k for k, on in flags.items() if on}
+
+    def test_each_command_takes_the_locks_it_needs(self):
+        every = {"registry_lock", "lifecycle"}
+        for handler, positional, *values, wanted in (
+                (vms.set_memory, ("work", "2048"), every),
+                (vms.set_env, ("work", "A=1"), every),
+                (vms.unset_env, ("work", "A"), every),
+                (vms.set_secret, ("work", "S"), {"no-prompt": True}, every),
+                (vms.unset_secret, ("work", "S"), every),
+                (ssh_access.set_ssh, ("work", "on"), every),
+                (vms.set_container_cleanup, ("work", "off"), {"registry_lock"}),
+                (images.set_image, ("work", "base"), {"images"}),
+                (credentials.set_owners, ("work", "likt0r"), set())):
+            with self.subTest(command=handler.__name__):
+                self.assertEqual(self.locks(handler, positional, *values), wanted)
 
 
 class AppliesTest(unittest.TestCase):

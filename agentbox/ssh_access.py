@@ -45,7 +45,7 @@ already, is named and left out while the others go in. A copy across VMs is alwa
 explicit owner action, never a default (ADR 0001).
 
 Each command that changes something holds the registry lock, the record's lock and the VM's
-lifecycle lock, as set-env does, and records its own Activity entry (ssh.enabled,
+lifecycle lock, as set-env does (vm_change: the order of the locks), and records its own Activity entry (ssh.enabled,
 ssh.disabled, ssh.key-added and ssh.key-removed with the key's fingerprint and name; one
 ssh.key-added per key of several, none for a key left out), failures included: also a wrong
 argument, an unknown VM or a broken record (set-ssh with a word other than "off" counts as
