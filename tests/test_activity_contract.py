@@ -245,6 +245,8 @@ LOG_LINES = [
      token_service("priv")),
     ("agentbox-gh-priv", "[priv] refused: 'not a repo': invalid-request: the request must be <owner>/<repo>",
      token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'a/b': vm-not-registered: the VM is not in the VM registry",
+     token_service("priv")),
     ("agentbox-gh-priv", "[priv] error: 'likt0r/x': TimeoutError('timed out')", token_service("priv")),
     # github-app/agentbox-claude-route: a request, a refusal with its reason and params, an error
     ("agentbox-claude-priv", "[priv] claude POST /v1/messages 200 model=claude-opus-5-5 12.34s 45678B "
@@ -307,6 +309,8 @@ KINDS = (("<int>", re.compile(r"-?[0-9]+")), ("<decimal>", re.compile(r"-?[0-9]+
 
 
 def kind(v):
+    if isinstance(v, str) and ", " in v:          # a list (Signals, names): each of its items
+        return ", ".join(kind(item) for item in v.split(", "))
     if isinstance(v, str) and WORDED_VALUE.fullmatch(v):
         return v
     return next((name for name, pattern in KINDS if isinstance(v, str) and pattern.fullmatch(v)), "*")

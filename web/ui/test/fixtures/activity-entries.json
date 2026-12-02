@@ -31,19 +31,6 @@
   "action": "alert.paused",
   "actor": "test",
   "code": "alert.paused",
-  "description": "Paused for an Alert: upload.exfil.example [exfil,young]",
-  "kind": "alert",
-  "outcome": "ok",
-  "params": {
-   "domain": "upload.exfil.example",
-   "signals": "exfil, young"
-  },
-  "vm": "work"
- },
- {
-  "action": "alert.paused",
-  "actor": "test",
-  "code": "alert.paused",
   "description": "Paused for an Alert: exfil.example [exfil]",
   "kind": "alert",
   "outcome": "ok",
@@ -52,6 +39,19 @@
    "signals": "exfil"
   },
   "vm": "priv"
+ },
+ {
+  "action": "alert.paused",
+  "actor": "test",
+  "code": "alert.paused",
+  "description": "Paused for an Alert: upload.exfil.example [exfil,young]",
+  "kind": "alert",
+  "outcome": "ok",
+  "params": {
+   "domain": "upload.exfil.example",
+   "signals": "exfil, young"
+  },
+  "vm": "work"
  },
  {
   "action": "allow",
@@ -576,7 +576,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 13:24)",
+  "description": "Temporary Allowlist entry b.example for all VMs expired (2026-12-02 13:39)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -589,7 +589,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry a.example expired (2026-12-02 13:23)",
+  "description": "Temporary Allowlist entry a.example expired (2026-12-02 13:38)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -602,7 +602,7 @@
   "action": "allowlist.expired",
   "actor": "test",
   "code": "allowlist.expired",
-  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 13:24)",
+  "description": "Temporary Allowlist entry pattern ^mirror[0-9]+\\.vendor\\.example$ expired (2026-12-02 13:39)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -615,7 +615,7 @@
   "action": "allowlist.forbid-expired",
   "actor": "test",
   "code": "allowlist.forbid-expired",
-  "description": "Temporary Forbid a.example for work expired (2026-12-02 13:24)",
+  "description": "Temporary Forbid a.example for work expired (2026-12-02 13:39)",
   "kind": "allowlist",
   "outcome": "ok",
   "params": {
@@ -856,12 +856,12 @@
   "action": "build",
   "actor": "test",
   "code": "build",
-  "description": "Start a Build of base, then a Reset of work, priv",
+  "description": "Start a Build of base, then a Reset of work",
   "kind": "build",
   "outcome": "ok",
   "params": {
    "image": "base",
-   "reset": "work, priv"
+   "reset": "work"
   },
   "vm": null
  },
@@ -869,12 +869,12 @@
   "action": "build",
   "actor": "test",
   "code": "build",
-  "description": "Start a Build of base, then a Reset of work",
+  "description": "Start a Build of base, then a Reset of work, priv",
   "kind": "build",
   "outcome": "ok",
   "params": {
    "image": "base",
-   "reset": "work"
+   "reset": "work, priv"
   },
   "vm": null
  },
@@ -924,13 +924,13 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-132553 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
+  "description": "Build base-20261202-134056 failed: there is no checked build VM image: the version check could not fetch and check one (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
   "error": "build_vm_no_image",
   "error_params": {},
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-132553",
+   "build": "20261202-134056",
    "image": "base"
   },
   "vm": null
@@ -939,11 +939,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Update: Build base-20261202-132615 failed: podman build failed (exit 1)",
+  "description": "Update: Build base-20261202-134119 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-132615",
+   "build": "20261202-134119",
    "image": "base",
    "message": "podman build failed (exit 1)",
    "reason": "update"
@@ -955,11 +955,11 @@
   "action": "build.failed",
   "actor": "test",
   "code": "build.failed",
-  "description": "Build base-20261202-132550 failed: podman build failed (exit 1)",
+  "description": "Build base-20261202-134053 failed: podman build failed (exit 1)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-132550",
+   "build": "20261202-134053",
    "image": "base",
    "message": "podman build failed (exit 1)"
   },
@@ -969,11 +969,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build base-20261202-132604 done (Release 0.11.0), 1 old Build removed",
+  "description": "Build base-20261202-134109 done (Release 0.11.0), 1 old Build removed",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132604",
+   "build": "20261202-134109",
    "image": "base",
    "release": "0.11.0",
    "removed": "1"
@@ -984,11 +984,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build base-20261202-132547 done (Release 0.11.0)",
+  "description": "Build base-20261202-134050 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132547",
+   "build": "20261202-134050",
    "image": "base",
    "release": "0.11.0"
   },
@@ -998,11 +998,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build dms-20261202-132549 done (Release 0.11.0)",
+  "description": "Build dms-20261202-134053 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132549",
+   "build": "20261202-134053",
    "image": "dms",
    "recipe_sha256": "2b558c05b3002370573a1c4b00fb916af1808e52ee778443544e9a3dabf2f11a",
    "release": "0.11.0"
@@ -1013,11 +1013,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Update: Build rust-20261202-132607 done (Release 0.11.0)",
+  "description": "Update: Build rust-20261202-134111 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132607",
+   "build": "20261202-134111",
    "image": "rust",
    "reason": "update",
    "release": "0.11.0"
@@ -1029,11 +1029,11 @@
   "action": "build.ok",
   "actor": "test",
   "code": "build.ok",
-  "description": "Build rust-20261202-132548 done (Release 0.11.0)",
+  "description": "Build rust-20261202-134052 done (Release 0.11.0)",
   "kind": "build",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132548",
+   "build": "20261202-134052",
    "image": "rust",
    "release": "0.11.0"
   },
@@ -1043,11 +1043,11 @@
   "action": "build.rejected",
   "actor": "test",
   "code": "build.rejected",
-  "description": "Build base-20261202-132553 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
+  "description": "Build base-20261202-134057 rejected: Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-132553",
+   "build": "20261202-134057",
    "image": "base",
    "message": "Git: /usr/lib/agentbox/hooks/pre-push is missing or does not block pushes to main and master"
   },
@@ -1057,11 +1057,11 @@
   "action": "build.rejected",
   "actor": "test",
   "code": "build.rejected",
-  "description": "Build dms-20261202-132550 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
+  "description": "Build dms-20261202-134054 rejected: npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
   "kind": "build",
   "outcome": "failed",
   "params": {
-   "build": "20261202-132550",
+   "build": "20261202-134054",
    "image": "dms",
    "message": "npm: ignore-scripts is not true (/etc/npmrc) (and 2 more)",
    "recipe_sha256": "8ebd7964d2d9396588c277ec25ad50a64ed6fcfb5e627f52707629e7fe4dbb93"
@@ -2050,6 +2050,21 @@
   "vm": "priv"
  },
  {
+  "action": "github.refused",
+  "actor": "test",
+  "code": "github.refused",
+  "description": "GitHub token for a/b refused: the VM is not in the VM registry",
+  "kind": "github",
+  "outcome": "failed",
+  "params": {
+   "reason": "vm-not-registered",
+   "repository": "a/b",
+   "request": "a/b"
+  },
+  "reason": "vm-not-registered",
+  "vm": "priv"
+ },
+ {
   "action": "github.token",
   "actor": "test",
   "code": "github.token",
@@ -2415,12 +2430,12 @@
   "action": "maintenance.skipped",
   "actor": "test",
   "code": "maintenance.skipped",
-  "description": "Maintenance window not started: the window of 10:25 ran already (sudo agentbox maintenance runs one by hand)",
+  "description": "Maintenance window not started: the window of 10:40 ran already (sudo agentbox maintenance runs one by hand)",
   "kind": "action",
   "outcome": "ok",
   "params": {
    "reason": "already-ran",
-   "time": "10:25"
+   "time": "10:40"
   },
   "reason": "already-ran",
   "vm": null
@@ -2789,7 +2804,7 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Restore Recipe dms version 20261202-132554: dms: an Image of the installed Release has this name",
+  "description": "Restore Recipe dms version 20261202-134057: dms: an Image of the installed Release has this name",
   "error": "image_exists",
   "error_params": {
    "image": "dms"
@@ -2798,7 +2813,7 @@
   "outcome": "failed",
   "params": {
    "name": "dms",
-   "version": "20261202-132554"
+   "version": "20261202-134057"
   },
   "vm": null
  },
@@ -2806,13 +2821,13 @@
   "action": "recipe.restore",
   "actor": "test",
   "code": "recipe.restore",
-  "description": "Recipe dms restored to 20261202-132552",
+  "description": "Recipe dms restored to 20261202-134056",
   "kind": "build",
   "outcome": "ok",
   "params": {
    "name": "dms",
    "sha256": "35984a9f42aa0a604a40eb688757f87168f0e3594c15e2412e27a2ba04a7f1ca",
-   "version": "20261202-132552"
+   "version": "20261202-134056"
   },
   "vm": null
  },
@@ -3263,11 +3278,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-132600, started again",
+  "description": "Reset after the Update onto Build base-20261202-134103, started again",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132600",
+   "build": "20261202-134103",
    "image": "base",
    "started": "true"
   },
@@ -3277,11 +3292,11 @@
   "action": "reset.update",
   "actor": "test",
   "code": "reset.update",
-  "description": "Reset after the Update onto Build base-20261202-132608",
+  "description": "Reset after the Update onto Build base-20261202-134111",
   "kind": "reset",
   "outcome": "ok",
   "params": {
-   "build": "20261202-132608",
+   "build": "20261202-134111",
    "image": "base"
   },
   "vm": "priv"

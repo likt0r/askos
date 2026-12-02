@@ -99,6 +99,10 @@ function worded(e: ActivityEntry, tr: Translator, locale: Locale): { text: strin
   return { text: activityText({ ...e, params }, tracked), read, blank }
 }
 
+/** An entry its sentence does not word, on purpose (STORED). */
+const EN = translator('en')
+const onPurpose = (e: ActivityEntry) => !!STORED[`${e.code} ${e.error}`] && !SENTENCES[e.code!]?.(e.params ?? {}, EN, e)
+
 const label = (e: ActivityEntry) => `${e.code} ${e.outcome}${e.error ? ` ${e.error}` : ''} {${Object.keys(e.params ?? {}).join(', ')}}`
 
 describe('Activity entries the package records', () => {
@@ -116,7 +120,7 @@ describe('Activity entries the package records', () => {
     const tr = translator('en')
     const stored = new Set(ENTRIES.filter(e => !SENTENCES[e.code!]?.(e.params ?? {}, tr, e)).map(e => `${e.code} ${e.error}`))
     expect(Object.keys(STORED).filter(k => !stored.has(k))).toEqual([])
-    const unread = new Set(ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
+    const unread = new Set(ENTRIES.filter(e => !onPurpose(e)).flatMap((e) => {
       const { read } = worded(e, tr, 'en')
       return Object.keys(e.params ?? {}).filter(n => !read.has(n)).map(n => `${e.code} ${e.outcome} ${n}`)
     }))
@@ -129,7 +133,7 @@ describe('Activity entries the package records', () => {
 
     it(`are worded from their parameters, not from the stored text (${locale})`, () => {
       // the sentence itself: activityText shows the stored text on purpose for a generic or unknown error code
-      const missing = ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`] && !SENTENCES[e.code!]?.(e.params ?? {}, tr, e))
+      const missing = ENTRIES.filter(e => !onPurpose(e) && !SENTENCES[e.code!]?.(e.params ?? {}, tr, e))
         .map(label)
       expect(missing).toEqual([])
     })
@@ -137,12 +141,12 @@ describe('Activity entries the package records', () => {
     it(`translate the error code of a failure (${locale})`, () => {
       // activityText shows the stored text for a failure whose code it cannot translate
       const stored = ENTRIES.filter(e => e.outcome === 'failed' && e.error && e.error !== 'action_failed'
-        && !STORED[`${e.code} ${e.error}`] && activityText(e, tr) === e.description).map(label)
+        && !onPurpose(e) && activityText(e, tr) === e.description).map(label)
       expect(stored).toEqual([])
     })
 
     it(`read every parameter they carry (${locale})`, () => {
-      const unread = ENTRIES.filter(e => !STORED[`${e.code} ${e.error}`]).flatMap((e) => {
+      const unread = ENTRIES.filter(e => !onPurpose(e)).flatMap((e) => {
         const { read } = worded(e, tr, locale)
         const left = Object.keys(e.params ?? {}).filter(n => !read.has(n) && !NOT_WORDED[`${e.code} ${e.outcome}`]?.[n])
         return left.length ? [`${label(e)}: ${left.join(', ')}`] : []
