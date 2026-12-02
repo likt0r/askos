@@ -64,7 +64,7 @@ The UI's tests keep driving it as the backend would, through the stand-ins for `
 ## Consequences
 
 - A new view of data that another view already shows asks for the resource by name and gets its freshness and its failure handling with it.
-- A new Activity code that changes a resource needs a row in the module's table, entered by hand. A row that is missing shows old data until the next reconnect or reload. Whether the Host should name what an entry makes stale is open (#219).
+- A new Activity code that changes a resource needs a row in the module's table, entered by hand. A row that is missing shows old data until the next reconnect or reload. Since #219 the Host names what an entry makes stale (`stale`, from `agentbox/stale.py`), and a test fails for a code without a row there; the module's own table keeps only the live events.
 - A change on the Host costs one `GET` per stale resource that a view shows. The backend's events stay as they are.
 - `@tanstack/vue-query` and the packages it brings enter `web/ui/package-lock.json`. They run where the UI is built and tested, in CI and in a VM ([ADR 0011](0011-the-control-room-ui-is-built-in-ci.md)); the Host still has no Node ([ADR 0003](0003-no-node-on-the-host.md)).
 - The Content-Security-Policy stays as it is, `'self'` plus the hashes of the inline `<script>` and `<style>` of `index.html`: nothing in this adds a `<style>` or `<script>` element at runtime.

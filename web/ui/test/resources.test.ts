@@ -6,7 +6,7 @@ import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createResources, type Resources } from '~/utils/resources'
 import type { ImagesOverview } from '~/utils/images'
-import { fakeApi } from './fakes'
+import { asTheHostSends, fakeApi } from './fakes'
 
 const OK = (body: unknown) => ({ status: 200, body })
 
@@ -35,7 +35,8 @@ function fakeLive() {
       return () => { set.delete(fn) }
     },
     emit(name: string, data: unknown) {
-      for (const fn of listeners.get(name) ?? []) fn(data)
+      const sent = name === 'activity' ? asTheHostSends(data) : data
+      for (const fn of listeners.get(name) ?? []) fn(sent)
     },
   }
 }
@@ -774,10 +775,11 @@ describe('the stale table for the Allowlist, the Forbids and the blocked lists',
       stale(['forbids', { vm: 'priv' }]), stale(['blocked', { vm: 'work' }])]).toEqual([true, true, true, true, false])
   })
 
-  it.each(['create', 'delete'])('%s marks the Allowlist and that VM\'s entries and Forbids stale', (code) => {
+  it.each(['create', 'delete'])('%s marks the Allowlist and every VM\'s entries and Forbids stale', (code) => {
+    // a VM's entries list those for all VMs with the Forbids of every VM they meet (forbidden_for)
     live.emit('activity', { ...entry(code), kind: 'action', vm: 'work' })
-    expect([stale(['allowlist', { filter: '*' }]), stale(['vmAllowlist', { vm: 'work' }]), stale(['forbids', { vm: 'priv' }])])
-      .toEqual([true, true, false])
+    expect([stale(['allowlist', { filter: '*' }]), stale(['vmAllowlist', { vm: 'work' }]), stale(['forbids', { vm: 'priv' }]),
+      stale(['blocked', { vm: 'work' }])]).toEqual([true, true, true, false])
   })
 
   it('a read before the waiting mark\'s time covers it: no read for it afterwards', async () => {

@@ -3,9 +3,11 @@
 // registry.NAME, registry.reserved, credentials.OWNER and list_records.specificity.
 import { describe, expect, it } from 'vitest'
 import { forbidWins, looksLikeGithubOwner } from '~/utils/access'
+import { RESOURCE_NAMES } from '~/utils/resources'
 import type { AllowlistEntry, ForbidEntry } from '~/utils/access'
 import { GITHUB_OWNER, nameProblem, RESERVED_NAMES, VM_NAME } from '~/utils/vmRules'
 import rules from './fixtures/package-rules.json'
+import entries from './fixtures/activity-entries.json'
 
 describe("the package's rules in the UI", () => {
   it('VM names: the same form and the same reserved words', () => {
@@ -21,6 +23,14 @@ describe("the package's rules in the UI", () => {
       expect(GITHUB_OWNER.test(owner), owner).toBe(valid)
       expect(looksLikeGithubOwner(owner), `the owners dialog: ${owner}`).toBe(valid)
     }
+  })
+
+  it('what an Activity entry makes stale: only names of resources the UI has (#219)', () => {
+    // agentbox/stale.py: the names an entry may give, and those the real entries give
+    expect(rules.stale.resources.filter(n => !(RESOURCE_NAMES as string[]).includes(n))).toEqual([])
+    const given = new Set((entries as { stale?: string[] }[]).flatMap(e => e.stale ?? []))
+    expect([...given].filter(n => !rules.stale.resources.includes(n))).toEqual([])
+    expect(given.size).toBeGreaterThan(5)
   })
 
   it('an Allowlist entry beats a Forbid only when it is more specific (ADR 0024)', () => {

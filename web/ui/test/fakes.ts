@@ -1,6 +1,18 @@
 // Stand-ins for the browser's EventSource and fetch, so tests drive the UI like the
 // backend would (docs/control-room-api.md).
 import { vi } from 'vitest'
+import rules from './fixtures/package-rules.json'
+
+/** An Activity entry as the Host sends it: with the names of what it makes stale (`stale`), from
+ * the package's table (agentbox/stale.py, in fixtures/package-rules.json), where it has none. */
+export function asTheHostSends<T>(entry: T): T {
+  if (!entry || typeof entry !== 'object' || 'stale' in entry) return entry
+  const e = entry as { code?: string, action?: string, kind?: string }
+  const actions = rules.stale.actions as Record<string, string[]>
+  const kinds = rules.stale.kinds as Record<string, string[]>
+  const names = [...(kinds[e.kind ?? ''] ?? []), ...(actions[e.code ?? e.action ?? ''] ?? [])]
+  return { ...entry, stale: [...new Set(names)] }
+}
 
 export class FakeEventSource {
   static instances: FakeEventSource[] = []
@@ -42,7 +54,8 @@ export class FakeEventSource {
   /** The backend sends an event. */
   emit(type: string, data: unknown, id?: string) {
     this.readyState = FakeEventSource.OPEN
-    const event = new MessageEvent(type, { data: JSON.stringify(data), lastEventId: id ?? '' })
+    const sent = type === 'activity' ? asTheHostSends(data) : data
+    const event = new MessageEvent(type, { data: JSON.stringify(sent), lastEventId: id ?? '' })
     for (const l of this.listeners.get(type) ?? []) l(event)
   }
 

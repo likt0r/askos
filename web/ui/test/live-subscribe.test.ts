@@ -19,11 +19,11 @@ describe('live.on', () => {
     const { live, es } = setup()
     const seen: unknown[] = []
     const off = live.on('activity', e => seen.push(e))
-    es.emit('activity', { kind: 'action', description: 'one' })
-    es.emit('activity', { kind: 'action', description: 'two' })
+    es.emit('activity', { kind: 'action', description: 'one', stale: [] })
+    es.emit('activity', { kind: 'action', description: 'two', stale: [] })
     off()
-    es.emit('activity', { kind: 'action', description: 'three' })
-    expect(seen).toEqual([{ kind: 'action', description: 'one' }, { kind: 'action', description: 'two' }])
+    es.emit('activity', { kind: 'action', description: 'three', stale: [] })
+    expect(seen).toEqual([{ kind: 'action', description: 'one', stale: [] }, { kind: 'action', description: 'two', stale: [] }])
   })
 
   it('hands the pushed objects whole to subscribers, and keeps none itself', () => {

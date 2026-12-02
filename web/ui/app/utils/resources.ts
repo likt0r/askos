@@ -6,8 +6,9 @@
 // Changes are declared here too (CHANGES) and run through it (`useChange('rebuild')`): it runs the
 // request, marks what the change makes stale and presents a failure where utils/failures.ts says.
 //
-// Data is read again only for a reason the stream or the owner gives: a row of the tables below
-// (an event, an Activity entry, a change made in this browser), a `hello` with `resumed: false`
+// Data is read again only for a reason the stream or the owner gives: a row of the table below
+// (an event), the resources an Activity entry names (`stale`: the Host's table, agentbox/stale.py),
+// a change made in this browser, a `hello` with `resumed: false`
 // that is not the first, or "Retry"; and a resource the Host sends no event about (`fresh`) when a
 // view of it opens. Never by the module's clock (a view may choose its own: `every`), never on
 // window focus, never as an automatic retry; a read that failed because the Control Room could
@@ -64,6 +65,9 @@ interface Declaration<T, P> {
   spacing: number
   /** codes the Host answers for a state, not a failure: read as this data */
   states: Record<string, () => T>
+  /** of a resource with parameters: the copies an event or an Activity entry that names it makes
+   * stale, those of its VM or Image (every copy when it gives none) */
+  ofEntry?: (entry: Concerns) => Partial<P> | undefined
   /** only carry the types of the answer and of the parameters */
   answer?: T
   params?: P
@@ -72,10 +76,20 @@ interface Declaration<T, P> {
 /** A resource: its path, or for one with parameters (a VM's), its path from them. */
 function declare<T, P = undefined>(path: string | ((params: P, held: T | undefined) => string),
   options: { fresh?: boolean, forget?: boolean, pushed?: boolean, seeds?: boolean, spacing?: number, states?: Record<string, () => T>,
-    merge?: (held: T | undefined, answer: any) => T, missed?: (held: T) => T, readOn?: (data: T) => boolean } = {}): Declaration<T, P> {
+    merge?: (held: T | undefined, answer: any) => T, missed?: (held: T) => T, readOn?: (data: T) => boolean,
+    ofEntry?: (entry: Concerns) => Partial<P> | undefined } = {}): Declaration<T, P> {
   return { path: typeof path === 'string' ? () => path : path, fresh: !!options.fresh, forget: !!options.forget, pushed: !!options.pushed, seeds: !!options.seeds,
-    spacing: options.spacing ?? 0, states: options.states ?? {}, merge: options.merge, missed: options.missed, readOn: options.readOn }
+    spacing: options.spacing ?? 0, states: options.states ?? {}, merge: options.merge, missed: options.missed, readOn: options.readOn,
+    ofEntry: options.ofEntry }
 }
+
+/** What an event or an Activity entry concerns: its VM, and its parameters (an Image's `name`). */
+interface Concerns { vm?: string | null, params?: Record<string, unknown> | null }
+
+/** The copies of the entry's VM (every VM's when it names none). */
+const entryVm = (entry: Concerns) => (entry.vm ? { vm: entry.vm } : undefined)
+/** The copies of the Image the entry's `name` names (every Image's when it names none). */
+const entryImage = (entry: Concerns) => (typeof entry.params?.name === 'string' && entry.params.name ? { image: entry.params.name } : undefined)
 
 const RESOURCES = {
   // the VMs and the problems of their records (`state` and `vm` events)
@@ -86,11 +100,12 @@ const RESOURCES = {
   system: declare<SystemState>('/system', { pushed: true, merge: (held, answer: SystemState) => ({ ...answer, updating: held?.updating }) }),
   images: declare<ImagesOverview>('/images'),
   // a device pairs inside Orca with the code: nothing on the Host records it
-  pairings: declare<Pairings, { vm: string }>(p => `/vms/${p.vm}/pairings`, { fresh: true }),
+  pairings: declare<Pairings, { vm: string }>(p => `/vms/${p.vm}/pairings`, { fresh: true, ofEntry: entryVm }),
   // the tokens a VM got and the requests refused, for a period
-  githubTokens: declare<GithubTokens, { vm: string, since: string }>(p => `/vms/${p.vm}/github-tokens?since=${encodeURIComponent(p.since)}`),
+  githubTokens: declare<GithubTokens, { vm: string, since: string }>(p => `/vms/${p.vm}/github-tokens?since=${encodeURIComponent(p.since)}`,
+    { ofEntry: entryVm }),
   // a VM's SSH connection help (its `~/.ssh/config` block and host key)
-  sshConfig: declare<SshConfig, { vm: string }>(p => `/vms/${p.vm}/ssh-config`),
+  sshConfig: declare<SshConfig, { vm: string }>(p => `/vms/${p.vm}/ssh-config`, { ofEntry: entryVm }),
   // an App installed or uninstalled on GitHub: nothing on the Host records it; no App set up is a
   // state, not a failure
   githubApp: declare<GithubAppOverview>('/github-app', {
@@ -116,12 +131,14 @@ const RESOURCES = {
   // 0024). Their counts (uses and refusals in the last 24 hours) change with no event: read
   // whenever a view of them opens
   allowlist: declare<AllowlistEntry[], { filter: string }>(p => `/allowlist${p.filter === '*' ? '' : `?vm=${encodeURIComponent(p.filter)}`}`, { fresh: true }),
+  // every VM's, whatever an entry concerns: a VM's entries list those for all VMs, with the Forbids
+  // of every VM they meet (`forbidden_for`)
   vmAllowlist: declare<AllowlistEntry[], { vm: string }>(p => `/vms/${p.vm}/allowlist`, { fresh: true }),
   forbids: declare<ForbidEntry[], { vm: string }>(p => `/vms/${p.vm}/forbids`, { fresh: true }),
   // what a VM was refused in the last 24 hours: most refusals come with no event (a Forbid's, a
   // connection with no name, a hold past those announced), so read whenever its view opens; at
   // most one read a second (the API asks it)
-  blocked: declare<BlockedDestination[], { vm: string }>(p => `/vms/${p.vm}/blocked`, { fresh: true, spacing: 1000 }),
+  blocked: declare<BlockedDestination[], { vm: string }>(p => `/vms/${p.vm}/blocked`, { fresh: true, spacing: 1000, ofEntry: entryVm }),
   // the hand-maintained Watchlist (with the state of the Feeds), the Legitimate domains and the
   // Harmless marks
   watchlist: declare<Watchlist>('/watchlist'),
@@ -130,7 +147,7 @@ const RESOURCES = {
   // a VM's Alerts of the last 24 hours (harmless destinations left out): they age out with no
   // event, so read whenever a view of them opens; gathered for at most a second through a burst of
   // `alert` events
-  alerts: declare<AlertGroup[], { vm: string }>(p => `/vms/${p.vm}/alerts`, { fresh: true, spacing: 1000 }),
+  alerts: declare<AlertGroup[], { vm: string }>(p => `/vms/${p.vm}/alerts`, { fresh: true, spacing: 1000, ofEntry: entryVm }),
   // what the Watchlist, the Feeds and the patterns say of a domain; it changes with them
   domainCheck: declare<DomainCheck, { domain: string }>(p => `/watchlist/check?domain=${encodeURIComponent(p.domain)}`),
   // a pattern's preview: what it matches of the destinations seen in the last 7 days, which change
@@ -143,7 +160,8 @@ const RESOURCES = {
   // the Activity timeline for a filter, the newest `lines` entries (`since`: only that recent)
   activity: declare<ActivityResult, ActivityParams>(p => `/activity?${activityQuery(p, p.lines, p.since)}`),
   // an Image's Containerfile: the installed Release's, or its Recipe's
-  containerfile: declare<ContainerfileText, { image: string }>(p => `/images/${encodeURIComponent(p.image)}/containerfile`),
+  containerfile: declare<ContainerfileText, { image: string }>(p => `/images/${encodeURIComponent(p.image)}/containerfile`,
+    { ofEntry: entryImage }),
 }
 
 export type ResourceName = keyof typeof RESOURCES
@@ -157,23 +175,19 @@ const keyOf = (name: ResourceName, params?: unknown) => (params === undefined ? 
 
 /** What an event or an Activity entry tells about whom it concerns: its VM, and an entry's
  * parameters (a Recipe's `name`). */
-interface Concerns { vm?: string | null, params?: Record<string, unknown> | null }
-
 /** A resource an event or an Activity entry makes stale: by its name, or for one with
  * parameters, only those of the event (its VM's, its Image's). */
 type Stale = ResourceName | { name: ResourceName, params: (entry: Concerns) => unknown }
 
-/** The resources a VM has one of (their parameters are `{ vm }`). */
-type VmResourceName = { [N in ResourceName]: ResourceParams<N> extends { vm: string } ? N : never }[ResourceName]
+/** A resource an event or an Activity entry names: only the copies of what it concerns, where the
+ * resource says which (`ofEntry`). */
+function ofEntry(name: ResourceName): Stale {
+  const of = (RESOURCES[name] as Declaration<unknown, unknown>).ofEntry
+  return of ? { name, params: of } : name
+}
 
-/** A VM's resource, of the entry's VM (every VM's when it names none). */
-const ofEntryVm = (name: VmResourceName): Stale => ({ name, params: entry => (entry.vm ? { vm: entry.vm } : undefined) })
-
-/** An Image's resource, of the Image the entry's `name` names (every Image's when it names none). */
-const ofEntryImage = (name: 'containerfile'): Stale => ({
-  name,
-  params: entry => (typeof entry.params?.name === 'string' && entry.params.name ? { image: entry.params.name } : undefined),
-})
+/** The names of every resource (what an Activity entry's `stale` may name). */
+export const RESOURCE_NAMES = Object.keys(RESOURCES) as ResourceName[]
 
 /** One row: a live event either carries the whole object and is written into a resource
  * (`write` returns the new data, or null when it cannot place the event: the resource is stale
@@ -263,11 +277,11 @@ const ON_EVENT: Record<string, EventRow> = {
   },
   // a VM was refused a destination (an Alert: its blocked list and its Alerts) or the proxy holds
   // one for it (its blocked list)
-  alert: { stale: (event: { vm?: string | null }) => [ofEntryVm('blocked'), ofEntryVm('alerts')].filter(() => !!event?.vm) },
-  held: { stale: (event: { vm?: string | null }) => [ofEntryVm('blocked')].filter(() => !!event?.vm) },
+  alert: { stale: (event: { vm?: string | null }) => [ofEntry('blocked'), ofEntry('alerts')].filter(() => !!event?.vm) },
+  held: { stale: (event: { vm?: string | null }) => [ofEntry('blocked')].filter(() => !!event?.vm) },
   // a VM got a GitHub token or was refused one: its list of tokens and requests is read again
   'github-token': {
-    stale: () => [ofEntryVm('githubTokens')],
+    stale: () => [ofEntry('githubTokens')],
   },
   // the update of every Image ended: it may have built nothing, so no `build` event says so; the
   // version check ended (`available`, what a Build would update): started by hand, it records no
@@ -291,59 +305,6 @@ function versionCheckRuns(services: { units?: { unit?: string, state?: string }[
   return unit?.state === 'running' || unit?.state === 'stopping'
 }
 
-/** Activity entries (`code ?? action`) after which resources are read again. The end of a Build
- * needs no row: its `build` event marks `images` stale. */
-const ON_ACTIVITY: Record<string, Stale[]> = {
-  'maintenance.versions': ['images'],
-  'update-now': ['images'],
-  // a Recipe defines an Image: it comes, changes or goes without a Build, and so does the text of
-  // its Containerfile
-  'recipe.set': ['images', ofEntryImage('containerfile')],
-  'recipe.restore': ['images', ofEntryImage('containerfile')],
-  'recipe.remove': ['images', ofEntryImage('containerfile')],
-  // which VMs use and pin each Image and Build (`vms`, `used_by`, `pinned_by`)
-  // and the Allowlist: a new VM may copy another's entries, takes over none left under its name
-  // and no Forbids; deleting a VM drops its entries
-  // (and a VM's Alerts: deleting it drops what was marked seen)
-  'create': ['images', 'githubApp', 'allowlist', ofEntryVm('vmAllowlist'), ofEntryVm('forbids'), ofEntryVm('alerts')],
-  'delete': ['images', 'githubApp', 'allowlist', ofEntryVm('vmAllowlist'), ofEntryVm('forbids'), ofEntryVm('alerts')],
-  'set-image': ['images'],
-  'reset': ['images'],
-  'reset.automatic': ['images'],
-  'reset.update': ['images'],
-  // the GitHub Apps, their Installations and which VMs' owners miss one
-  'set-github-app': ['githubApp'],
-  'remove-github-app': ['githubApp'],
-  'set-owners': ['githubApp'],
-  // the Settings
-  'set-settings': ['settings'],
-  // the Watchlist and the Feeds, the Legitimate domains, the Harmless marks: the domain check says
-  // something else then, and a Harmless mark makes Alerts of its destination go or come back
-  'watch-add': ['watchlist', 'domainCheck'],
-  'watch-remove': ['watchlist', 'domainCheck'],
-  'watch-set-note': ['watchlist', 'domainCheck'],
-  'maintenance.feeds': ['watchlist', 'domainCheck'],
-  'legitimate-add': ['legitimate', 'domainCheck'],
-  'legitimate-remove': ['legitimate', 'domainCheck'],
-  'legitimate-set-note': ['legitimate', 'domainCheck'],
-  'migrate-lists': ['watchlist', 'legitimate', 'domainCheck'],
-  'mark-harmless': ['harmless', 'domainCheck', 'alerts'],
-  'unmark-harmless': ['harmless', 'domainCheck', 'alerts'],
-  // a VM's Alerts marked seen
-  'mark-seen': [ofEntryVm('alerts')],
-  // a VM's Paired devices
-  'observe': [ofEntryVm('pairings')],
-  'unpair': [ofEntryVm('pairings')],
-  'revoke-pairings': [ofEntryVm('pairings')],
-}
-
-/** Activity entries by their kind, after which resources are read again: for a kind whose codes
- * are many and grow (the Allowlist's: every change of an entry or a Forbid, from the UI, the CLI
- * or the expiry timer). */
-const ON_ACTIVITY_KIND: Record<string, Stale[]> = {
-  allowlist: ['allowlist', 'vmAllowlist', 'forbids'],
-}
-
 // ---- the changes -----------------------------------------------------------------------------
 
 type Method = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -365,7 +326,7 @@ function declareChange<A = void>(request: (args: A) => ChangeRequest, stale: Res
 }
 
 /** Every change the views make, declared once: its request, and what it makes stale. A change
- * that records an Activity entry is read again through that entry's row in ON_ACTIVITY, once, so
+ * that records an Activity entry is read again through what that entry names (`stale`), once, so
  * it names nothing here (the owner on #215); a pushed resource (`vms`), which no entry's row
  * names, it does name. */
 const CHANGES = {
@@ -659,10 +620,11 @@ export function createResources(live: Pick<Live, 'on' | 'state'>, context: Conte
     before.set(slot(eventName, row, data), data)
   })))
 
-  offs.push(live.on('activity', (entry: (Concerns & { code?: string, action?: string, kind?: string }) | null) => {
-    const code = entry?.code ?? entry?.action
-    for (const stale of (entry && code && ON_ACTIVITY[code]) || []) markStaleBy(stale, entry!)
-    for (const stale of (entry && typeof entry.kind === 'string' && ON_ACTIVITY_KIND[entry.kind]) || []) markStaleBy(stale, entry!)
+  // the resources the entry names (the Host's table, agentbox/stale.py), of its VM or Image
+  offs.push(live.on('activity', (entry: (Concerns & { stale?: unknown }) | null) => {
+    for (const name of entry && Array.isArray(entry.stale) ? entry.stale : []) {
+      if (typeof name === 'string' && Object.hasOwn(RESOURCES, name)) markStaleBy(ofEntry(name as ResourceName), entry!)
+    }
   }))
 
   // a stream id: a `hello` came before the cache was made

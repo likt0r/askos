@@ -21,7 +21,7 @@ package produces now differ from it, the test fails and says how to write it aga
 
 The same goes for web/ui/test/fixtures/package-rules.json: the package's rules the UI copies
 (registry.NAME, registry.reserved, credentials.OWNER, list_records.specificity), as verdicts on
-sample values, checked by vitest against web/ui/app/utils/vmRules.ts and access.ts.
+sample values, and the table of stale.py, checked by vitest against web/ui/app/utils/vmRules.ts and access.ts.
 
 CI builds the UI separately (ADR 0011): both files are committed, not written by the UI's job.
 
@@ -45,7 +45,7 @@ from test_activity import JournalTest, journal_entry  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(REPO, "tests")
 sys.path.insert(0, REPO)
-from agentbox import activity, cli, credentials, list_records, maintenance, registry  # noqa: E402
+from agentbox import activity, cli, credentials, list_records, maintenance, registry, stale  # noqa: E402
 
 FIXTURES = os.path.join(REPO, "web", "ui", "test", "fixtures")
 ENTRIES = os.path.join(FIXTURES, "activity-entries.json")
@@ -318,10 +318,10 @@ def kind(v):
 
 def form(e):
     """What the UI's words depend on: the entry's action, outcome, error code, its parameters with
-    their values (kind()), and the names of its error's parameters."""
+    their values (kind()), and the names of its error's parameters; and what it makes stale."""
     params = e.get("params") or {}
     return (e.get("code") or e["action"], e["outcome"], e.get("error"), sorted((n, kind(v)) for n, v in params.items()),
-            sorted(e.get("error_params") or {}))
+            sorted(e.get("error_params") or {}), e.get("stale"))
 
 
 def harvest(directory):
@@ -349,6 +349,9 @@ def rules():
         "vm_names": {n: {"valid": bool(registry.NAME.fullmatch(n)), "reserved": bool(registry.reserved(n))}
                      for n in NAMES},
         "reserved": sorted(registry.RESERVED),
+        # what an Activity entry makes stale (stale.py): the UI's tests send entries as the Host does
+        "stale": {"resources": sorted(stale.RESOURCES), "actions": {k: list(v) for k, v in sorted(stale.ACTIONS.items())},
+                  "kinds": {k: list(v) for k, v in sorted(stale.KINDS.items())}},
         "github_owners": {o: bool(credentials.OWNER.fullmatch(o)) for o in OWNERS},
         # the entry wins over the Forbid only when it is more specific (a full tie goes to the Forbid)
         "specificity": [{"entry": {"domain": d, "scope": s}, "forbid": {"domain": fd, "scope": fs},
@@ -412,17 +415,29 @@ class ContractTest(JournalTest):
         same(committed, data)
 
     def test_the_committed_entries_are_the_forms_the_package_records(self):
+        """Also: every action says what it makes stale (stale.py)."""
         with tempfile.TemporaryDirectory() as directory:
             recorded = self.commands() + harvest(directory)
         entries = self.timeline(recorded)
         codes = {e.get("code") for e in entries}
         self.assertEqual(recorded_actions() - codes, set(), "actions the package records without an entry here")
+        self.every_action_says_what_it_makes_stale(entries)
 
         def same(committed, now):
             had, has = {json.dumps(form(e)) for e in committed}, {json.dumps(form(e)) for e in now}
             self.assertEqual((sorted(has - had), sorted(had - has)), ([], []),
                              f"the forms of the entries changed (new, gone); {HOW} writes the file again")
         self.check(ENTRIES, entries, same)
+
+    def every_action_says_what_it_makes_stale(self, entries):
+        """stale.py has a row for every action the package records (or its kind one for all its
+        actions), none for an action it does not record, and only names of the list."""
+        unnamed = sorted({e["code"] for e in entries if e["code"] not in stale.ACTIONS and e["kind"] not in stale.KINDS})
+        self.assertEqual(unnamed, [], "actions without a row in agentbox/stale.py")
+        self.assertEqual(sorted(set(stale.ACTIONS) - recorded_actions()), [], "rows of actions the package does not record")
+        names = {n for row in (*stale.ACTIONS.values(), *stale.KINDS.values()) for n in row}
+        self.assertEqual(sorted(names - stale.RESOURCES), [])
+        self.assertTrue(all(isinstance(e.get("stale"), list) for e in entries))
 
     def test_the_committed_rules_are_the_packages(self):
         def same(committed, now):

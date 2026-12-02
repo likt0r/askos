@@ -722,24 +722,26 @@ JOURNAL = [
 TIMELINE = [
     {"vm": "lab", "actor": "VM lab", "kind": "alert", "action": "alert", "outcome": "ok",
      "description": "Alert: paste.example (paste)", "code": "alert",
-     "params": {"domain": "paste.example", "signals": "paste"}},
+     "params": {"domain": "paste.example", "signals": "paste"}, "stale": []},
+    # entries from before #69 have no code: their action names what they make stale (stale.py)
     {"vm": "work", "actor": "timer", "kind": "reset", "action": "reset.automatic", "outcome": "ok",
-     "description": "automatischer Reset (untaetig)"},
+     "description": "automatischer Reset (untaetig)", "stale": ["images"]},
     {"vm": "priv", "actor": FIREFOX, "kind": "action", "action": "reset", "outcome": "failed",
-     "description": "Reset: qemu-img create scheitert"},
+     "description": "Reset: qemu-img create scheitert", "stale": ["images"]},
     {"vm": "priv", "actor": "VM priv", "kind": "github", "action": "github.refused", "outcome": "failed",
      "description": "GitHub token for evil/repo refused: evil is not a GitHub owner of the VM priv",
      "code": "github.refused", "params": {"request": "evil/repo", "repository": "evil/repo",
-                                          "reason": "owner-not-allowed"}, "reason": "owner-not-allowed"},
+                                          "reason": "owner-not-allowed"}, "reason": "owner-not-allowed", "stale": []},
     {"vm": "priv", "actor": "VM priv", "kind": "github", "action": "github.token", "outcome": "ok",
      "description": "GitHub token for likt0r/askos until 2026-11-03T12:00:00Z", "code": "github.token",
-     "params": {"repository": "likt0r/askos", "expires": "2026-11-03T12:00:00Z"}},
+     "params": {"repository": "likt0r/askos", "expires": "2026-11-03T12:00:00Z"}, "stale": []},
     {"vm": "work", "actor": "VM work", "kind": "alert", "action": "alert", "outcome": "ok",
      "description": "Alert: evil.example (exfil,young)", "code": "alert",
-     "params": {"domain": "evil.example", "signals": "exfil, young"}},
+     "params": {"domain": "evil.example", "signals": "exfil, young"}, "stale": []},
     {"vm": "work", "actor": FIREFOX, "kind": "allowlist", "action": "allow", "outcome": "ok",
-     "description": "Freigabe example.org"},
-    {"vm": None, "actor": FIREFOX, "kind": "signin", "action": "signin", "outcome": "ok", "description": "angemeldet"},
+     "description": "Freigabe example.org", "stale": ["allowlist", "vmAllowlist", "forbids"]},
+    {"vm": None, "actor": FIREFOX, "kind": "signin", "action": "signin", "outcome": "ok", "description": "angemeldet",
+     "stale": []},
 ]
 
 
@@ -919,20 +921,20 @@ class TimelineTest(JournalTest):
         entries = self.timeline()["entries"]
         self.assertEqual(entries, [
             {"vm": "work", "actor": FIREFOX, "kind": "action", "action": "pause", "outcome": "ok",
-             "description": "Pause"},
+             "description": "Pause", "stale": []},
             {"vm": "work", "actor": "timer", "kind": "reset", "action": "reset.postponed", "outcome": "ok",
              "description": "Automatic Reset postponed (agents are working)", "code": "reset.postponed",
-             "params": {"reason": "agents-working"}, "reason": "agents-working"},
+             "params": {"reason": "agents-working"}, "reason": "agents-working", "stale": []},
             {"vm": "work", "actor": FIREFOX, "kind": "allowlist", "action": "allow", "outcome": "failed",
              "description": "Allow evil.example: evil.example is suspicious (exfil)", "code": "allow",
              "params": {"domain": "evil.example", "note": "ab [hidden]", "scope": "work"},
-             "error": "domain_suspicious", "error_params": {"domain": "evil.example"}},
+             "error": "domain_suspicious", "error_params": {"domain": "evil.example"}, "stale": ["allowlist", "vmAllowlist", "forbids"]},
             {"vm": None, "actor": FIREFOX, "kind": "allowlist", "action": "allow", "outcome": "ok",
              "description": "Allow pypi.org for all VMs for 1 hour", "code": "allow",
-             "params": {"domain": "pypi.org", "duration": "1h", "scope": "all"}},
+             "params": {"domain": "pypi.org", "duration": "1h", "scope": "all"}, "stale": ["allowlist", "vmAllowlist", "forbids"]},
             # before #69
             {"vm": "work", "actor": FIREFOX, "kind": "allowlist", "action": "allow", "outcome": "ok",
-             "description": "Freigabe example.org"},
+             "description": "Freigabe example.org", "stale": ["allowlist", "vmAllowlist", "forbids"]},
         ])
 
     def test_what_the_cli_records_reads_back(self):
