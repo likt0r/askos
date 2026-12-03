@@ -240,7 +240,7 @@ describe('Activity in the UI language', () => {
   it('has the words of every sentence in both languages', async () => {
     const params: Record<string, string> = {
       domain: 'd.example', scope: 'all', duration: '1h', target: 'priv', image: 'base', build: '20261101', mib: '8192',
-      minutes: '30', category: 'paste', list: 'watchlist', legacy: 'old-file', migrated: '2', skipped: '0', owners: 'a',
+      minutes: '30', category: 'paste', owners: 'a',
       app_id: '1', settings: 'maintenance_time', reason: 'idle', signals: 'young', images: 'base', release: '0.3.0',
       repository: 'a/b', request: 'a/b', folder: '/home/a/foo', files: '3', bytes: '120', env: 'A=1', names: 'A',
       enabled: 'true', days: '7', removed: '2', freed_bytes: '2048', time: '02:00',
@@ -267,7 +267,7 @@ describe('Activity text (unit)', () => {
   // a stand-in for vue-i18n: every key known except errors.made_up_code, values shown
   const tr: Translator = {
     t: (key, values) => (values && Object.keys(values).length ? `${key} ${JSON.stringify(values)}` : key),
-    te: key => key !== 'errors.made_up_code' && !key.startsWith('activity.lists.nope'),
+    te: key => key !== 'errors.made_up_code',
   }
 
   it('keeps the stored text without a code, or for an action it does not know', () => {
@@ -401,7 +401,6 @@ describe('Activity text (unit)', () => {
 
   it('keeps it when a parameter the sentence needs is missing or not text', () => {
     expect(activityText(coded(0, 'open-web', {}, 'Open web for x minutes'), tr)).toBe('Open web for x minutes')
-    expect(activityText(coded(0, 'migrate-lists', { list: 'nope', legacy: 'f' }, 'stored'), tr)).toBe('stored')
     const odd = { ...coded(0, 'focus', {}, 'Focus on 5'), params: { target: 5 } as unknown as Record<string, string> }
     expect(activityText(odd, tr)).toBe('Focus on 5')
     expect(activityText({ ...coded(0, 'start', {}, 'Start'), params: undefined }, tr)).toBe('activity.actions.start')

@@ -4,14 +4,13 @@ patterns.py), a pattern, with fields of their own besides.
 
 An entry asked for is a ref, ("domain", domain) or ("regex", pattern). A record is the file
 {"entries": [...]}, written sorted and readable by the proxy's user; its format, the entry
-checks and their texts, and the text lists from before the records are list_records.py's,
+checks and their texts are list_records.py's,
 which the proxy and the classifier import as well. Each
 list keeps its own commands, files and rules: what tells its entries apart, its own
 checks, how a broken record is reported, its order.
 """
 import contextlib
 import json
-import os
 
 from . import list_records, patterns, state_files
 from .errors import die
@@ -76,31 +75,22 @@ def valid(entries, check, broken, shown, key=patterns.key, twice=None):
         broken(str(e))
 
 
-def write(path, entries, order, legacy=()):
-    """The record at path with the entries in order(entries) (readable by the proxy's user),
-    then each of the legacy files moved aside (<file>.migrated)."""
+def write(path, entries, order):
+    """The record at path with the entries in order(entries) (readable by the proxy's user)."""
     state_files.write_json(path, {"entries": order(entries)}, ensure_ascii=False)
-    for old in legacy:
-        try:
-            os.replace(old, old + ".migrated")
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            die(f"{old}: {e.strerror}", error="action_failed")
 
 
 @contextlib.contextmanager
 def changing(path, read, write, order):
-    """Read-modify-write of a record under its lock: read() gives (entries, legacy), the
-    entries may be changed in place, and write(entries, legacy) writes them when they changed
-    (compared in order(entries)) or still came from the legacy files (the first change
-    migrates them)."""
+    """Read-modify-write of a record under its lock: read() gives the entries, they may be
+    changed in place, and write(entries) writes them when they changed (compared in
+    order(entries))."""
     with state_files.locked(path):
-        entries, legacy = read()
+        entries = read()
         before = json.dumps(order(entries), sort_keys=True)
         yield entries
-        if legacy or json.dumps(order(entries), sort_keys=True) != before:
-            write(entries, legacy)
+        if json.dumps(order(entries), sort_keys=True) != before:
+            write(entries)
 
 
 def find(entries, ref, **fields):
@@ -108,12 +98,3 @@ def find(entries, ref, **fields):
     fields (an Allowlist entry's scope), else None."""
     return next((e for e in entries if patterns.key(e) == tuple(ref)
                  and all(e[k] == v for k, v in fields.items())), None)
-
-
-# --- the text lists from before the records --------------------------------------------
-
-def legacy_lines(path):
-    """The lines of a text list as (what comes before #, the comment), None when the file is
-    missing."""
-    data = state_files.read(path, None)
-    return None if data is None else list_records.legacy_lines(data.decode("utf-8", "replace"))

@@ -71,13 +71,13 @@ def _target(positional):
 # --- storage ---------------------------------------------------------------------
 
 def read():
-    """(entries, no legacy files): forbids.json, none while it does not exist."""
+    """The entries of forbids.json, none while it does not exist."""
     path = store_file()
     try:
         with open(path, encoding="utf-8") as f:
-            return list_records.forbid_entries(f.read()), []
+            return list_records.forbid_entries(f.read())
     except FileNotFoundError:
-        return [], []
+        return []
     except OSError as e:
         die(f"{path}: {e.strerror}", error="action_failed")
     except ValueError as e:        # the record's checks and texts, as the proxy has them
@@ -90,7 +90,7 @@ def _order(entries):
 
 def changing():
     """Read-modify-write of the Forbids under the record's lock (entry_store.changing)."""
-    return entry_store.changing(store_file(), read, lambda entries, _: entry_store.write(store_file(), entries, _order),
+    return entry_store.changing(store_file(), read, lambda entries: entry_store.write(store_file(), entries, _order),
                                 _order)
 
 
@@ -141,7 +141,7 @@ def still_winning(e, now):
     it matches (a named Forbid beats any pattern). A Forbid of a subdomain a pattern only matches
     hosts below is not found. [] when forbids.json cannot be read."""
     try:
-        entries, _ = read()
+        entries = read()
     except Fail:
         return []
     mine = list_records.specificity("regex" in e, e.get("domain") or "", e["scope"])
@@ -219,7 +219,7 @@ def show(args):
     if len(positional) > 1:
         die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
     vm = registry.check(positional[0]) if positional else None
-    entries, _ = read()
+    entries = read()
     if vm:
         entries = [e for e in entries if e["scope"] == vm]
     now = int(time.time())

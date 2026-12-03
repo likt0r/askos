@@ -367,12 +367,6 @@
    "mark-seen": [
     "alerts"
    ],
-   "migrate": [],
-   "migrate-lists": [
-    "watchlist",
-    "legitimate",
-    "domainCheck"
-   ],
    "observe": [
     "pairings"
    ],

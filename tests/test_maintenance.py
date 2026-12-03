@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(TESTS))
 from fake_journald import Journald  # noqa: E402
 from test_lifecycle import CURRENT_BASE, LifecycleTest, fake  # noqa: E402
 from test_vms import VmsTest  # noqa: E402
-from agentbox import generate, maintenance, settings  # noqa: E402
+from agentbox import maintenance, settings  # noqa: E402
 
 UNIT = [sys.executable, os.path.join(TESTS, "fake_unit.py")]
 NEW = "20261112-000000"      # the Build a slow Build makes; newer than the current one, CURRENT_BASE
@@ -438,104 +438,36 @@ class OneWindowPerTurnTest(MaintenanceTest):
         self.assertEqual(self.entries(), [("maintenance.skipped", "ok")])
 
 
-class TransitionTest(MaintenanceTest):
-    """A Host updated from before the Maintenance window: its old Reset timer (agentbox-weekly.timer,
-    `agentbox --actor=timer weekly-check`) runs the whole window until regenerate writes the
-    window's timer."""
+class ResetCheckTest(MaintenanceTest):
+    """`agentbox reset-check`: the Reset check of the window alone, by hand or by any caller, also
+    while the window's timer is missing."""
 
-    def setUp(self):
-        super().setUp()
-        for name in ("agentbox-weekly.timer", "agentbox-weekly.service", "agentbox-feeds.timer"):
-            open(self.path("etc/systemd/system/" + name), "w").close()
-
-    def weekly_check(self, *args, actor="timer"):
-        code, out, err = self.run_agentbox(f"--actor={actor}", "weekly-check", *args)
+    def reset_check(self, *args, actor="owner"):
+        code, out, err = self.run_agentbox(f"--actor={actor}", "reset-check", *args)
         self.assertEqual(code, 0, out + err)
         return out
-
-    def test_the_old_reset_timer_runs_the_whole_window_until_regenerate(self):
-        self.units()
-        out = self.weekly_check()
-        self.assertIn("agentbox-maintenance.timer is missing", out)
-        self.assertEqual(self.order(), [
-            ("start", FEEDS), ("agentbox-feeds", "start"), ("agentbox-feeds", "end"),
-            ("start", VERSIONS), ("agentbox-versions", "start"), ("agentbox-versions", "end")])
-        self.assertEqual(self.entries(), [("maintenance.feeds", "ok"), ("maintenance.versions", "ok"),
-                                          ("maintenance.reset-check", "ok")])
-        self.assertEqual({e["AGENTBOX_ACTOR"] for e in self.journald.entries()}, {"timer"})
-
-    def test_the_rebuild_runs_at_an_old_reset_time_before_the_migrated_maintenance_time(self):
-        # reset_time 01:00 migrates to maintenance_time 23:00 (the evening before), but until
-        # regenerate the window runs at 01:00: on the rebuild day it still rebuilds
-        self.write("etc/agentbox/settings.json", json.dumps({"reset_time": "01:00", "rebuild_day": today()}))
-        self.units(**{ALL: ["--take-request", "all", "--hold", "0.1", "--target", "all"]})
-        self.weekly_check()
-        self.assertIn(("start", ALL), self.order())
-        self.assertEqual(self.record()["rebuild"], time.strftime("%Y-%m-%d", time.gmtime()))
-
-    def test_a_missed_rebuild_day_is_caught_up_once_the_day_after(self):
-        self.write("etc/agentbox/settings.json", json.dumps({"reset_time": "01:00", "rebuild_day": today(-1)}))
-        self.write("var/lib/agentbox/maintenance.json", json.dumps({"rebuild": days_ago(8)}))
-        self.units(**{ALL: ["--take-request", "all", "--hold", "0.1", "--target", "all"]})
-        self.weekly_check()
-        self.assertIn(("start", ALL), self.order())
-        # the next window, not before the next rebuild day, does not rebuild again
-        os.remove(os.path.join(self.dir, "calls.jsonl"))
-        self.window(by_hand=True)
-        self.assertIn(("start", VERSIONS), self.order())
-        self.assertNotIn(("start", ALL), self.order())
-
-    def test_with_json_it_is_the_window_s_result(self):
-        self.units()
-        self.assertEqual([r["step"] for r in json.loads(self.weekly_check("--json"))["steps"]],
-                         ["feeds", "versions", "rebuild", "reset-check"])
-
-    def test_never_twice_in_a_turn(self):
-        self.units()
-        self.weekly_check()
-        os.remove(os.path.join(self.dir, "calls.jsonl"))
-        self.assertIn("ran already", self.weekly_check())
-        self.assertEqual(self.order(), [])
-        # nor once regenerate wrote the window's timer, in the same turn
-        open(self.path("etc/systemd/system/agentbox-maintenance.timer"), "w").close()
-        self.window()
-        self.assertEqual(self.order(), [])
-        self.assertEqual([a for a, _ in self.entries()][3:], ["maintenance.skipped", "maintenance.skipped"])
-
-    def test_the_window_at_the_old_reset_time_counts_for_the_turn_two_hours_before(self):
-        # reset_time now: maintenance_time two hours ago. The old timer's window of yesterday
-        # does not make today's skip, today's does make a second start skip
-        reset = hhmm(0)
-        self.write("etc/agentbox/settings.json", json.dumps({"reset_time": reset, "rebuild_day": today(3)}))
-        self.write("var/lib/agentbox/maintenance.json", json.dumps({"timer_window": stamp(24)}))
-        self.units()
-        self.weekly_check()
-        self.assertIn(("start", FEEDS), self.order())
-        os.remove(os.path.join(self.dir, "calls.jsonl"))
-        hours, minutes = map(int, reset.split(":"))
-        at = f"{(hours - 2) % 24:02d}:{minutes:02d}"
-        self.assertIn(f"the window of {at} ran already", self.weekly_check())
-        self.assertEqual(self.order(), [])
-
-    def test_after_regenerate_it_is_the_reset_check_alone(self):
-        open(self.path("etc/systemd/system/agentbox-maintenance.timer"), "w").close()
-        self.units()
-        self.assertEqual(self.weekly_check(), "")
-        self.assertEqual(self.order(), [])
-        self.assertEqual(self.entries(), [])
-        self.assertEqual(self.record(), {})
 
     def test_by_hand_it_is_the_reset_check_alone(self):
         self.units()
         self.disk("work", days=200, backing=CURRENT_BASE)
-        self.assertIn("work: ", self.weekly_check(actor="owner"))
+        self.assertIn("work: ", self.reset_check())
         self.assertEqual(self.order(), [RESET])
         self.assertEqual(self.entries(), [("reset.automatic", "ok")])
+
+    def test_also_by_the_timer_without_the_window_s_timer_it_is_the_reset_check_alone(self):
+        open(self.path("etc/systemd/system/agentbox-feeds.timer"), "w").close()
+        self.units()
+        self.assertEqual(self.reset_check(actor="timer"), "")
+        self.assertEqual([(r["vm"], r["action"]) for r in json.loads(self.reset_check("--json", actor="timer"))],
+                         [("work", "skipped"), ("priv", "skipped")])
+        self.assertEqual(self.order(), [])
+        self.assertEqual(self.entries(), [])
+        self.assertEqual(self.record(), {})
 
 
 class WarningTest(MaintenanceTest):
     """`agentbox status` says when the Maintenance window's timer is missing on a Host regenerate
-    set up (after an update from before the window, until regenerate runs)."""
+    set up (its Feeds' timer is there)."""
 
     def unit(self, *names):
         for name in names:
@@ -547,29 +479,23 @@ class WarningTest(MaintenanceTest):
         self.assertEqual(code, 0, err)
         return out
 
-    def test_missing_after_an_update_from_before_the_window(self):
-        self.unit("agentbox-weekly.timer", "agentbox-feeds.timer")
+    def test_missing_on_a_host_regenerate_set_up(self):
+        self.unit("agentbox-feeds.timer")
         out = self.status()
         self.assertTrue(out.endswith(
             "\nWarning: The timer of the Maintenance window (agentbox-maintenance.timer) is missing: sudo agentbox "
-            "regenerate creates it; until then the old Reset check's timer runs the window at the old Reset time\n"),
-            out)
+            "regenerate creates it\n"), out)
         data = json.loads(self.status("--json"))
         self.assertEqual(list(data), ["work", "priv", "host_warnings"])
         [warning] = data["host_warnings"]
-        self.assertEqual(warning["code"], "maintenance_timer_missing")
-        self.assertIn("sudo agentbox regenerate", warning["message"])
-
-    def test_missing_without_the_old_timer_either(self):
-        self.unit("agentbox-feeds.timer")
-        [warning] = json.loads(self.status("--json"))["host_warnings"]
-        self.assertEqual(warning["message"], "The timer of the Maintenance window (agentbox-maintenance.timer) is "
-                                             "missing: sudo agentbox regenerate creates it")
+        self.assertEqual(warning, {"code": "maintenance_timer_missing",
+                                   "message": "The timer of the Maintenance window (agentbox-maintenance.timer) is "
+                                              "missing: sudo agentbox regenerate creates it"})
 
     def test_none_once_regenerate_wrote_it_or_before_setup(self):
         self.assertNotIn("Warning", self.status())
         self.assertEqual(list(json.loads(self.status("--json"))), ["work", "priv"])
-        self.unit("agentbox-weekly.timer", "agentbox-maintenance.timer")
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
         self.assertNotIn("Warning", self.status())
         self.assertNotIn("host_warnings", json.loads(self.status("--json")))
 
@@ -640,12 +566,12 @@ class TurnTest(unittest.TestCase):
                 ("23:00", (2026, 11, 17, 0, 30), (2026, 11, 15, 23, 0), False),
                 ("23:00", (2026, 11, 17, 0, 30), (2026, 11, 16, 23, 0), True),
                 ("23:00", (2026, 11, 17, 23, 0), (2026, 11, 17, 0, 30), False),
-                # until regenerate the old timer at reset_time = maintenance_time + 2 h
+                # a window two hours after maintenance_time counts for that turn
                 ("02:00", (2026, 11, 17, 4, 0), (2026, 11, 16, 4, 0), False),
                 ("02:00", (2026, 11, 17, 4, 1), (2026, 11, 17, 4, 0), True),
-                ("02:00", (2026, 11, 17, 10, 0), (2026, 11, 17, 4, 0), True),   # regenerate's timer, same turn
+                ("02:00", (2026, 11, 17, 10, 0), (2026, 11, 17, 4, 0), True),   # later the same day: a new turn
                 ("02:00", (2026, 11, 18, 2, 0), (2026, 11, 17, 4, 0), False),
-                ("23:00", (2026, 11, 17, 1, 0), (2026, 11, 16, 1, 0), False),   # reset_time 01:00
+                ("23:00", (2026, 11, 17, 1, 0), (2026, 11, 16, 1, 0), False),   # a window that ran at 01:00
                 ("23:00", (2026, 11, 17, 23, 0), (2026, 11, 17, 1, 0), False),
                 # a window "after now" only a clock set back shows: no reason to skip
                 ("02:00", (2026, 11, 16, 3, 0), (2026, 11, 16, 9, 0), False)):
@@ -679,40 +605,6 @@ class TimerTest(VmsTest):
         # the Feeds keep their interval timer, for a Host that is awake for long, and the boot
         self.assertIn("OnBootSec=10min\n", self.unit("agentbox-feeds.timer"))
         self.assertIn("OnUnitActiveSec=12h\n", self.unit("agentbox-feeds.timer"))
-
-    def test_the_timers_it_replaced_are_taken_away(self):
-        old = ("agentbox-weekly.timer", "agentbox-weekly.service", "agentbox-rebuild.timer",
-               "agentbox-rebuild.service", "agentbox-versions.timer")
-        os.makedirs(self.path("etc/systemd/system"), exist_ok=True)
-        for name in old:
-            self.write("etc/systemd/system/" + name, "[Unit]\n")
-        self.ok("regenerate")
-        for name in old:
-            self.assertFalse(self.exists("etc/systemd/system/" + name), name)
-        calls = self.systemctl()
-        disable = calls.index(["disable", "--now", "agentbox-weekly.timer", "agentbox-rebuild.timer",
-                               "agentbox-versions.timer"])
-        self.assertEqual(calls[disable + 1], ["daemon-reload"])
-        self.assertTrue(self.exists("etc/systemd/system/agentbox-versions.service"))
-        self.forget_calls()
-        self.ok("regenerate")
-        self.assertNotIn("disable", [c[0] for c in self.systemctl()])
-
-    def test_a_failed_disable_is_retried_by_the_next_regenerate(self):
-        os.makedirs(self.path("etc/systemd/system"), exist_ok=True)
-        self.write("etc/systemd/system/agentbox-weekly.timer", "[Unit]\n")
-        self.scenario(systemctl_fails=["disable"])
-        self.assertEqual(self.run_agentbox("regenerate")[0], 1)
-        self.assertTrue(self.exists("etc/systemd/system/agentbox-weekly.timer"))
-        self.scenario()
-        self.ok("regenerate")
-        self.assertFalse(self.exists("etc/systemd/system/agentbox-weekly.timer"))
-
-    def test_regenerate_takes_away_what_the_package_leaves(self):
-        # the package takes none of the timers of before the window, nor the services they started
-        self.assertEqual(set(generate.RETIRED_TIMERS),
-                         {"agentbox-weekly.timer", "agentbox-rebuild.timer", "agentbox-versions.timer"})
-        self.assertEqual(set(generate.RETIRED_SERVICES), {"agentbox-weekly.service", "agentbox-rebuild.service"})
 
 
 if __name__ == "__main__":

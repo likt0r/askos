@@ -26,3 +26,5 @@ A domain entry of the Allowlist let its destination through whatever its Signals
 - Keep the last good state of a broken Watchlist for Allowlist entries: rejected, for the reason [ADR 0009](0009-watchlist-and-legitimate-domains-live-on-the-host.md) rejects it for Open web: a proxy started later has none, and proxies would decide differently.
 - Let running tunnels to a destination that gains a strong Signal run on, as for an expired entry: rejected by the owner. The VM is connected to a destination now known to be bad.
 - An escape hatch for false positives below user-content hosts (an entry that lifts one Feed hit there): deferred, see above.
+
+_Amended by #252 (2026-12-03):_ the text files from before the records are gone: a missing Watchlist record is unreadable, so nothing passes, whatever else is on the Host.

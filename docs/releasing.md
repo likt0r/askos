@@ -104,14 +104,6 @@ and no `agentbox` command runs.
 - **The token service and the Orca port of each VM** start a process per connection, and the
   Maintenance window, the Feeds and the Builds a new run each time: each takes the new Release
   from its next start.
-- **Once, after the first update to a Release with the Maintenance window: `sudo agentbox
-  regenerate`.** It writes `agentbox-maintenance.timer`, which runs the window at
-  `maintenance_time` (two hours before the old Reset time, unless the Settings say otherwise),
-  and takes away the old timers. Until then the old Reset check's timer (`agentbox-weekly`)
-  runs the whole window at the old Reset time, once per turn, so maintenance goes on without a
-  gap, and `agentbox status` and the Control Room's
-  System page say that its timer is missing. The maintainer adds this step to the notes of the
-  draft GitHub release of that Release before publishing it.
 - **The units and VM networks `agentbox regenerate` wrote, and the ports of the firewalld
   zone `libvirt`,** stay as they are until it runs again (`sudo agentbox regenerate`, or
   `sudo agentbox setup`, which keeps the Host setup and does the Host steps again); either

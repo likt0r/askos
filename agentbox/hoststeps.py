@@ -3,31 +3,34 @@ enables and writes nothing on its own (ADR 0009), still needs before its VMs run
 
 Every step changes only what differs from how it should be and returns what it changed, as
 lines for people, so running setup again changes nothing. No step overwrites a record of the
-Host: the lists a new Host starts with go only where there is neither the record nor the text
-file it came from nor that file moved aside by its migration; of the Settings only build_vm is
+Host: the lists a new Host starts with go only where their record is missing, and only on a first
+setup (no Host setup yet, hostsetup.PATH); of the Settings only build_vm is
 written, and only while none is stored, on a Host without what build VMs need (build_vms); the
 VM registry, the certificate and the GitHub App are not touched here at all. Files are replaced whole
 (state_files.write_atomic), so a step that fails leaves none half-written. A failure ends the
 command (Fail); setup says which step it was.
 """
-import json
 import os
 import re
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
+import time
 
-from . import activity, build_vm_run, classifier, detection, firewall, generate, list_records, lists, paths, programs
+from . import activity, build_vm_run, classifier, detection, firewall, generate, hostsetup, list_records, paths, programs
 from . import settings, state_files, states
 from .errors import die
 
-# the hand-maintained lists as (record, the text file it is migrated from); the Allowlist the
-# same way
-LISTS = ((list_records.WATCHLIST, list_records.LEGACY_WATCHLIST),
-         (list_records.LEGITIMATE, list_records.LEGACY_LEGITIMATE))
-ALLOWLIST = (list_records.ALLOWLIST, list_records.LEGACY_ALLOWLIST[0])
+# the hand-maintained lists the self-test classifies with
+LISTS = (list_records.WATCHLIST, list_records.LEGITIMATE)
+# the records a new Host starts with, the Release's (paths.SEED_LISTS; their entries are
+# added_by "release"), each with how a reader checks it
+SEEDS = {list_records.ALLOWLIST: list_records.allowlist_entries,
+         list_records.WATCHLIST: lambda text: list_records.checked(list_records.entries(text),
+                                                                   list_records.watch_problem),
+         list_records.LEGITIMATE: lambda text: list_records.checked(list_records.entries(text),
+                                                                    list_records.legitimate_problem)}
 LIBVIRT_GROUP = "libvirt"
 # the package's service users (rpm/agentbox.sysusers): never the owner, never who runs setup
 SERVICE_USERS = ("agentbox-web", "agentbox-proxy", "agentbox-feeds", "agentbox-gh", "agentbox-claude", "agentbox-gpgv",
@@ -253,16 +256,20 @@ def _conf(name):
     return os.path.join(paths.CONF, name)
 
 
-def list_source(record, legacy):
-    """The file a list of the Host comes from: its record; before the migration its text file;
-    on a new Host (neither, nor the text file moved aside by the migration) the one of the
-    Release; None for a record lost after the migration, which the Release's list would replace
-    with a stale one and so let the proxy pass connections again."""
-    for path in (_conf(record), _conf(legacy)):
-        if os.path.isfile(path):
-            return path
-    if not os.path.exists(_conf(legacy + ".migrated")):
-        return os.path.join(paths.SEED_LISTS, legacy)
+def first_setup():
+    """Whether this is a first setup: no Host setup is written yet (hostsetup.PATH), also after a
+    first run that stopped before it was."""
+    return not os.path.exists(hostsetup.PATH)
+
+
+def list_source(record):
+    """The file a list of the Host comes from: its record; on a first setup without one the
+    Release's; None for a record a Host set up already lost, which the Release's list would
+    replace with a stale one and so let the proxy pass connections again."""
+    if os.path.lexists(_conf(record)):
+        return _conf(record)
+    if first_setup():
+        return os.path.join(paths.SEED_LISTS, record)
     return None
 
 
@@ -272,14 +279,14 @@ def self_test():
     of the Host fails it, and setup stops before it changes anything."""
     copies = {}
     with tempfile.TemporaryDirectory(prefix="agentbox-selftest.") as folder:
-        for record, legacy in LISTS:
-            source = list_source(record, legacy)
+        for record in LISTS:
+            source, copy = list_source(record), os.path.join(folder, record)
             try:
                 if source:
-                    copies[os.path.join(folder, os.path.basename(source))] = source
-                    shutil.copyfile(source, os.path.join(folder, os.path.basename(source)))
+                    copies[copy] = source
+                    shutil.copyfile(source, copy)
                 else:
-                    with open(os.path.join(folder, record), "w") as f:
+                    with open(copy, "w") as f:
                         f.write('{"entries": []}\n')
             except OSError as e:
                 die(f"{e.filename}: {e.strerror}", error="action_failed", path=e.filename)
@@ -292,42 +299,51 @@ def self_test():
     return ["passed"]
 
 
-def _seed(name, dest):
+def _seed(name, now):
+    """The Release's record of the list written to the Host, each entry added now."""
     source = os.path.join(paths.SEED_LISTS, name)
     try:
-        with open(source, "rb") as f:
-            data = f.read()
+        with open(source, encoding="utf-8") as f:
+            entries = SEEDS[name](f.read())
     except OSError as e:
         die(f"{source}: {e.strerror} (the Release is not installed completely)", error="action_failed",
             path=source)
-    state_files.write_atomic(dest, data, 0o644)
-    return f"{os.path.basename(dest)} from {paths.SEED_LISTS}"
+    except ValueError as e:
+        die(f"{source}: {'not valid JSON' if isinstance(e, UnicodeDecodeError) else e}", error="action_failed",
+            path=source)
+    # under the record's lock, as every writer of it: a record an agentbox command made meanwhile stays
+    with state_files.locked(_conf(name)):
+        if os.path.lexists(_conf(name)):
+            return f"{name}: kept, it was made meanwhile"
+        state_files.write_json(_conf(name), {"entries": [{**e, "added": now} for e in entries]}, ensure_ascii=False)
+    n = len(entries)
+    return f"{name}: {n} {'entry' if n == 1 else 'entries'} from {paths.SEED_LISTS}"
 
 
 LOST = {
+    "allowlist.json": "the proxy allows the VMs nothing until it is back (or until agentbox allow creates it "
+                      "again)",
     "watchlist.json": "the proxy lets nothing through until it is back (or until the admin creates a new one with "
                       "agentbox watch-add <domain> --category <category> --force; the Control Room cannot)",
-    "legitimate.json": "agentbox migrate-lists creates it empty, only the built-in Legitimate domains count",
+    "legitimate.json": "only the built-in Legitimate domains count until it is back (or until agentbox "
+                       "legitimate-add creates it again)",
 }
 
 
 def seed_lists(warn):
-    """The Allowlist, Watchlist and Legitimate domains a new Host starts with, as the text files
-    agentbox migrate-allowlist and migrate-lists (later steps) take over into records; from then
-    on only agentbox changes them, and later Releases' lists do not reach the Host. The file of
-    Harmless marks, empty."""
-    said = []
-    for record, legacy in LISTS:
-        source = list_source(record, legacy)
-        if source == os.path.join(paths.SEED_LISTS, legacy):
-            said.append(_seed(legacy, _conf(legacy)))
+    """The Allowlist, Watchlist and Legitimate domains a new Host starts with: the Release's
+    records, written on a first setup (first_setup) where the Host has none; from then on only
+    agentbox changes them, and later Releases' lists do not reach the Host. A record a Host set
+    up already lost is not written again, as the Release's would be stale: a warning on every
+    run. The file of Harmless marks, empty."""
+    said, now = [], int(time.time())
+    for record in SEEDS:
+        source = list_source(record)
+        if source == os.path.join(paths.SEED_LISTS, record):
+            said.append(_seed(record, now))
         elif source is None:
-            warn(f"WARNING: {_conf(record)} is missing, but was taken over already ({legacy}.migrated); the "
-                 f"Release's list would be stale and is not put there: {LOST[record]}. To restore it: from a "
-                 f"backup, or the state of the takeover with mv {_conf(legacy)}.migrated {_conf(legacy)} && "
-                 "agentbox migrate-lists")
-    if not any(os.path.exists(_conf(name)) for name in ALLOWLIST):
-        said.append(_seed(ALLOWLIST[1], _conf(ALLOWLIST[1])))
+            warn(f"WARNING: {_conf(record)} is missing on a Host set up already; the Release's list would be "
+                 f"stale and is not put there: {LOST[record]}. To restore it: from a backup")
     harmless = detection.harmless_file()
     try:
         if not os.path.exists(harmless):
@@ -392,20 +408,6 @@ def alert_watch():
     return enable(ALERT_WATCH)
 
 
-def proxies_before_lists():
-    """The running proxies restarted onto the installed code while there are text lists for
-    migrate-lists (the next step) to take over: code from before the records reads only those
-    files, so once they are moved aside it would go on without the Host's Watchlist and Legitimate
-    domains. regenerate has loaded the VMs' units before, so they start what this Release's units
-    name. Their sockets stay, so a VM loses only the connections open through its proxy; a proxy
-    that does not run stays stopped. With nothing to migrate nothing restarts, so a second run
-    changes nothing."""
-    if not any(os.path.isfile(_conf(legacy)) for _, legacy in LISTS):
-        return []
-    programs.systemctl("try-restart", PROXIES, timeout=300)
-    return ["running proxies restarted before the lists are taken over"]
-
-
 def build_vms(warn):
     """Whether Builds run in build VMs (the Setting build_vm, ADR 0025), decided once: with no
     value stored, a Host without KVM or with less than 16 GiB of memory
@@ -432,57 +434,3 @@ def first_feeds():
         return []
     programs.systemctl("start", "--no-block", f"{generate.FEEDS}.service", timeout=300)
     return ["the first Feeds are being fetched (journalctl -t agentbox-feeds)"]
-
-
-# --- the migrations, as commands of their own ----------------------------------------------
-
-def command(*args):
-    """Another command of this CLI in a call of its own (its own Activity entry, with the actor
-    of this call); its --json answer. Its failure, which --json reports as one JSON object on
-    stderr, ends this command with its message, code and parameters."""
-    code = "import sys; sys.path.insert(0, sys.argv.pop(1)); from agentbox.cli import main; sys.exit(main())"
-    argv = [sys.executable, "-I", "-c", code, paths.CODE, f"--actor={activity.actor()}", *args, "--json"]
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=1800)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return die(f"agentbox {args[0]}: {e}", error="action_failed", command=args[0])
-    said, failure = [], {}
-    for line in r.stderr.splitlines():
-        if not line.strip():
-            continue
-        try:
-            reported = json.loads(line)
-        except ValueError:
-            reported = None
-        if (isinstance(reported, dict) and isinstance(reported.get("error"), str)
-                and isinstance(reported.get("message"), str)):
-            failure = reported
-            said.append(reported["message"])
-        else:
-            said.append(line.removeprefix("agentbox: "))
-    if r.returncode != 0:
-        params = failure.get("params") if isinstance(failure.get("params"), dict) else {}
-        die("; ".join(said)[-400:] or f"agentbox {args[0]}: exit {r.returncode}",
-            error=failure.get("error", "action_failed"),
-            **{k: v for k, v in params.items() if k not in ("message", "exit", "error", "raw")})
-    for line in said:
-        print(f"agentbox: {line}", file=sys.stderr)
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return die(f"agentbox {args[0]}: unexpected answer", error="action_failed", command=args[0])
-
-
-def migrate():
-    """work and priv from before the VM registry into it (once; nothing on a new Host)."""
-    return [f"{r['vm']}: taken over into the registry" for r in command("migrate") if r["action"] == "migrated"]
-
-
-def migrate_allowlist():
-    result = command("migrate-allowlist")
-    return [result["message"]] if result["files"] else []
-
-
-def migrate_lists():
-    result = command("migrate-lists")
-    return [] if result["message"] == lists.NOTHING_TO_MIGRATE else [result["message"]]

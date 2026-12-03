@@ -185,7 +185,8 @@ class AllowlistProxyTest(allowlist_tests.ProxyTest):
         t = self.tunnel("a.later.example")
         # a Watchlist entry added later counts from the next connection on, and closes the open
         # tunnel, as for a domain entry (ADR 0021)
-        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil # Test\nlater.example c2\n")
+        write(os.path.join(self.conf, "watchlist.json"),
+              allowlist_tests.watch_record(("exfil.example", "exfil"), ("later.example", "c2")))
         self.assertTrue(self.refused("b.later.example"))
         self.assertIn("[work] BLOCKED b.later.example (suspicious: c2)\n", self.log())
         self.assertTrue(self.closed(t))
@@ -204,7 +205,7 @@ class AllowlistProxyTest(allowlist_tests.ProxyTest):
         for host in ("mirror1.vendor.example", "docs.example"):     # domain entries neither (ADR 0021)
             self.assertTrue(self.refused(host))
             self.assertIn(f"[work] BLOCKED {host} (Watchlist unreadable)\n", self.log())
-        os.remove(watchlist)                                 # the text file from before applies again
+        write(watchlist, allowlist_tests.watch_record(("exfil.example", "exfil")))      # fixed
         self.tunnel("mirror1.vendor.example")
         self.tunnel("docs.example")
 
@@ -787,7 +788,7 @@ class SelfTestTest(unittest.TestCase):
     def test_it_fails_on_a_watchlist_pattern_the_rules_refuse(self):
         # the proxy lets nothing through for it, as for a broken Watchlist: setup stops and says which
         with tempfile.TemporaryDirectory() as conf:
-            shutil.copy(os.path.join(REPO, "proxy", "legitimate-domains"), conf)
+            shutil.copy(os.path.join(REPO, "proxy", "legitimate.json"), conf)
             write(os.path.join(conf, "watchlist.json"), lists_tests.record(watch_rx("(a+)+", "c2")))
             code, out = self.run_self_test(SUSPICIOUS, conf)
         self.assertEqual(code, 1)

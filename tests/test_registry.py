@@ -1,5 +1,5 @@
-"""The VM registry: migration of work and priv, configuration generated from it,
-and the token service reading GitHub owners from it.
+"""The VM registry: configuration generated from it, and the token service reading GitHub
+owners from it.
 
 The real CLI runs with AGENTBOX_ROOT pointing at a temporary root and fake
 virsh, qemu-img, systemctl and virt-install on PATH.
@@ -116,77 +116,6 @@ class RegistryTest(unittest.TestCase):
                 with open(p, "rb") as f:
                     files[os.path.relpath(p, self.root)] = (f.read(), stat.S_IMODE(os.stat(p).st_mode))
         return files
-
-
-class MigrateTest(RegistryTest):
-    def legacy(self):
-        """The state of the fixed VMs work and priv before the registry."""
-        self.write("etc/agentbox/github/owners-priv",
-                   "# GitHub accounts/orgs that priv gets tokens for (one per line)\nlikt0r\n\n# old: x\n",
-                   mode=0o640)
-        self.write("etc/agentbox/github/owners-work",
-                   "# GitHub accounts/orgs that work gets tokens for (one per line)\n\n", mode=0o640)
-        for vm in ("work", "priv"):
-            self.write(f"var/lib/agentbox/vms/{vm}-data.qcow2", "{}")
-
-    def test_creates_records_for_work_and_priv_from_the_current_state(self):
-        self.legacy()
-        code, out, err = self.run_agentbox("migrate")
-        self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, "work: taken over into the registry (network 1, Orca port 6801)\n"
-                              "priv: taken over into the registry (network 2, Orca port 6802)\n")
-        self.assertEqual(self.registry(), ["priv.json", "work.json"])
-        priv = vm_records.read(self.root, "priv")
-        created = priv.pop("created")
-        self.assertRegex(created, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        # memory from the domain (fake: 8388608 KiB), Data disk size from qemu-img (fake: 20 GiB)
-        self.assertEqual(priv, {"name": "priv", "network": 2, "orca_port": 6802, "image": "base", "build": None,
-                                "memory_mib": 8192, "data_disk_gib": 20, "github_owners": ["likt0r"]})
-        self.assertEqual(vm_records.read(self.root, "work")["github_owners"], [])
-        self.assertEqual(self.mode("etc/agentbox/vms/priv.json"), 0o644)
-        self.assertEqual(os.listdir(self.path("etc/agentbox/github")), [])
-
-    def test_keeps_disks_and_secrets(self):
-        self.legacy()
-        self.write("etc/agentbox/secrets/env-priv", "API_KEY=c2VjcmV0\n", mode=0o640)
-        before = {k: v for k, v in self.snapshot().items() if "/github/" not in k}
-        self.run_agentbox("migrate")
-        after = {k: v for k, v in self.snapshot().items()
-                 if ("/vms/" not in k or k.endswith(".qcow2")) and "/locks/" not in k}
-        self.assertEqual(after, before)
-        self.assertEqual([c for c in self.calls() if c["cmd"] not in ("qemu-img",)], [])
-
-    def test_is_idempotent(self):
-        self.legacy()
-        self.run_agentbox("migrate")
-        records = self.snapshot()
-        self.assertEqual(self.json("migrate"), [{"vm": "work", "action": "unchanged"},
-                                                {"vm": "priv", "action": "unchanged"}])
-        self.assertEqual(self.snapshot(), records)
-        self.assertEqual(self.run_agentbox("migrate"), (0, "work: in the registry already\npriv: in the registry already\n", ""))
-
-    def test_json(self):
-        self.legacy()
-        self.assertEqual(self.json("migrate"), [{"vm": "work", "action": "migrated"},
-                                                {"vm": "priv", "action": "migrated"}])
-
-    def test_vm_that_never_existed_is_left_out(self):
-        self.write("var/lib/agentbox/vms/priv-data.qcow2", "{}")
-        self.scenario(vms={"work": {"defined": False}, "priv": {"defined": False}})
-        self.assertEqual(self.json("migrate"), [{"vm": "work", "action": "absent"},
-                                                {"vm": "priv", "action": "migrated"}])
-        self.assertEqual(self.registry(), ["priv.json"])
-        # without domain the default the fixed VMs had
-        self.assertEqual(vm_records.read(self.root, "priv")["memory_mib"], 26624)
-
-    def test_existing_record_wins_over_a_left_over_owners_file(self):
-        vm_records.write(self.root, record("priv", 2, github_owners=["alice"]))
-        self.write("etc/agentbox/github/owners-priv", "bob\n")
-        self.scenario(vms={"work": {"defined": False}})
-        self.assertEqual(self.json("migrate"), [{"vm": "work", "action": "absent"},
-                                                {"vm": "priv", "action": "unchanged"}])
-        self.assertEqual(vm_records.read(self.root, "priv")["github_owners"], ["alice"])
-        self.assertEqual(os.listdir(self.path("etc/agentbox/github")), [])
 
 
 PROXY_SOCKET = """[Unit]

@@ -201,7 +201,7 @@ export default {
       warnings: {
         maintenance_timer_missing: {
           title: 'The timer of the Maintenance window is missing',
-          description: 'Run sudo agentbox regenerate on the Host once: it creates the timer. Until then, a Host updated from an earlier Release runs the Maintenance window with the timer of its old Reset check, at the old Reset time.',
+          description: 'Run sudo agentbox regenerate on the Host once: it creates the timer.',
         },
         builds_on_host: {
           title: 'Builds run as root on the Host',

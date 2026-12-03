@@ -122,9 +122,9 @@ cp -R vm/. %{buildroot}%{_datadir}/agentbox/vm/vm/
 install -m 0755 github-app/agentbox-gh-token github-app/git-credential-agentbox github-app/gh \
     %{buildroot}%{_datadir}/agentbox/vm/github-app/
 
-# the Allowlist, Watchlist and Legitimate domains a new Host starts with
+# the records of the Allowlist, Watchlist and Legitimate domains a new Host starts with
 install -d -m 0755 %{buildroot}%{_datadir}/agentbox/lists
-install -m 0644 proxy/allowlist proxy/suspicious-domains proxy/legitimate-domains \
+install -m 0644 proxy/allowlist.json proxy/watchlist.json proxy/legitimate.json \
     %{buildroot}%{_datadir}/agentbox/lists/
 
 # only directories and files, root's, readable by all, executable where git says so: links
@@ -160,7 +160,7 @@ visudo -cqf rpm/agentbox-web.sudoers
 # The detection self-test agentbox setup runs before it changes anything, with the lists a
 # new Host starts with: the proxy and the classifier of this Release, on a Unix socket.
 lists=$(mktemp -d)
-cp proxy/suspicious-domains proxy/legitimate-domains "$lists/"
+cp proxy/watchlist.json proxy/legitimate.json "$lists/"
 AGENTBOX_CONF_DIR="$lists" %{python3} -I -B proxy/agentbox-suspicious --self-test
 rm -rf "$lists"
 
@@ -190,8 +190,7 @@ fi
 %systemd_preun agentbox-web.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
 # removal only: the units agentbox regenerate wrote to /etc/systemd/system run programs of
 # this package: per VM the proxy, the token service, its Anthropic route and the Orca port, and the Maintenance
-# window, the Feeds, the Builds and the version check (and the timers of before the
-# Maintenance window, should any be left). They are disabled, stopped and deleted with it, and systemd forgets
+# window, the Feeds, the Builds and the version check. They are disabled, stopped and deleted with it, and systemd forgets
 # them, so none is left enabled pointing at a removed program; agentbox setup writes them again after a new
 # install. Running instances of the templates end with their connection or Build. The
 # Host's records and state in /etc/agentbox and /var/lib/agentbox, its VMs and their

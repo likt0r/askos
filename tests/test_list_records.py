@@ -142,13 +142,7 @@ class AllowlistRecordTest(unittest.TestCase):
         self.assertEqual(records.allowlist_entries(json.dumps({"entries": both})), both)
 
 
-class LegacyTest(unittest.TestCase):
-    def test_text_lists(self):
-        text = "Bad.Example. exfil # Report 1\n\n# a comment\nother.example\n"
-        self.assertEqual(records.legacy_lines(text)[0], ("Bad.Example. exfil ", " Report 1"))
-        self.assertEqual(records.legacy_domains(text), ["bad.example", "other.example"])
-        self.assertEqual(records.legacy_allowlist("A.example.\n  # c\nb.example # c\n"), ["a.example", "b.example"])
-
+class HarmlessMarksTest(unittest.TestCase):
     def test_harmless_marks(self):
         self.assertEqual(records.harmless_marks("# Domains\nA.example. extra\nregex ^b\\.example$ # c\nregex\n"),
                          [{"domain": "a.example"}, {"regex": "^b\\.example$"}, {"domain": "regex"}])

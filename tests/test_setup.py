@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -34,7 +35,7 @@ ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "a
            "agentbox-vmnet.service",
            "agentbox-web.service",
            "libvirt-guests.service"]
-SEEDS = ("allowlist", "suspicious-domains", "legitimate-domains")
+SEEDS = ("allowlist.json", "watchlist.json", "legitimate.json")
 
 
 def accounts(home):
@@ -201,8 +202,8 @@ class SetupTest(RegistryTest):
             f.write(PASSWORD + "\n")
 
     def scenario(self, **s):
-        """A Host fresh from the RPM unless said otherwise: its users and groups, and no VMs
-        from before the registry (work and priv not defined in libvirt)."""
+        """A Host fresh from the RPM unless said otherwise: its users and groups, and no VMs in
+        libvirt (work and priv not defined)."""
         vms = {"work": {"defined": False}, "priv": {"defined": False}, **s.pop("vms", {})}
         super().scenario(**{"accounts": accounts(os.path.join(self.dir, "home")), "vms": vms, **s})
 
@@ -776,9 +777,10 @@ class BuildVmStepTest(SetupTest):
 class HostStepsTest(SetupTest):
     """The Host steps, done by setup on a Host fresh from the RPM (#102)."""
 
-    def seed_domains(self, name):
+    def seed(self, name):
+        """The entries of the Release's record."""
         with open(os.path.join(REPO, "proxy", name)) as f:
-            return {line.split("#", 1)[0].split()[0] for line in f if line.split("#", 1)[0].strip()}
+            return json.load(f)["entries"]
 
     def stored(self, name):
         return {e["domain"] for e in json.loads(self.read(f"etc/agentbox/{name}"))["entries"]}
@@ -799,16 +801,14 @@ class HostStepsTest(SetupTest):
         # the owner controls the VMs, and who controls them may write Activity
         self.assertEqual(self.members("libvirt"), ["alice"])
         self.assertEqual(self.members("agentbox-journal"), ["alice"])
-        # the lists of the Release, taken over into records, and an empty list of Harmless marks
-        self.assertEqual(self.stored("allowlist.json"), self.seed_domains("allowlist"))
-        self.assertEqual(self.stored("watchlist.json"), self.seed_domains("suspicious-domains"))
-        # (but for those the classifier has built in)
-        self.assertLessEqual(self.stored("legitimate.json"), self.seed_domains("legitimate-domains"))
-        self.assertGreater(len(self.stored("legitimate.json")), 50)
-        conf = sorted(os.listdir(self.path("etc/agentbox")))
+        # the records of the Release, their entries added by it at the first setup, and an empty
+        # list of Harmless marks
         for name in SEEDS:
-            self.assertIn(f"{name}.migrated", conf)
-            self.assertNotIn(name, conf)
+            stored = json.loads(self.read(f"etc/agentbox/{name}"))["entries"]
+            self.assertEqual([{**e, "added": 0} for e in stored], self.seed(name), name)
+            self.assertEqual({e["added_by"] for e in stored}, {"release"}, name)
+            self.assertLessEqual(abs(stored[0]["added"] - time.time()), 600, name)
+        self.assertGreater(len(self.stored("legitimate.json")), 50)
         self.assertEqual(meaningful(self.read("etc/agentbox/harmless")), [])
         for name in ("allowlist.json", "watchlist.json", "legitimate.json", "harmless"):
             self.assertEqual(self.mode(f"etc/agentbox/{name}"), 0o644, name)
@@ -840,25 +840,24 @@ class HostStepsTest(SetupTest):
         self.assertEqual([c["argv"] for c in self.calls("chattr")], [["+C", self.path("var/lib/agentbox/images")]])
         # each step says what it did
         for step in ("Self-test of the detection: passed", "Groups: alice in the group libvirt",
-                     "Lists: suspicious-domains from", "Firewall zone libvirt: port 53/udp open",
-                     "Network rules of the VMs: agentbox-vmnet.service enabled", "migrate: up to date",
-                     "migrate-allowlist: Allowlist:", "regenerate: Host setup written", "migrate-lists: ",
+                     f"; watchlist.json: {len(self.seed('watchlist.json'))} entries from",
+                     "Firewall zone libvirt: port 53/udp open",
+                     "Network rules of the VMs: agentbox-vmnet.service enabled", "regenerate: Host setup written",
                      "Control Room: agentbox-web.service enabled and restarted"):
             self.assertIn(step, out)
 
     def test_the_steps_run_in_their_order(self):
-        """ARCHITECTURE.md, "Setting a Host up": the self-test before anything changes, the
-        migrations around regenerate, the sockets of the Activity journal only after regenerate
-        gave the units their group, the Control Room and then the firewall rules a switch took back
-        last."""
+        """ARCHITECTURE.md, "Setting a Host up": the self-test before anything changes, the lists
+        before regenerate writes the Host setup, the sockets of the Activity journal only after
+        regenerate gave the units their group, the Control Room and then the firewall rules a switch
+        took back last."""
         out = self.ok("--password-file", self.password_file, "--json")
         self.assertEqual([s["step"] for s in json.loads(out)["steps"]],
                          ["Self-test of the detection", "Directories", "Groups", "Lists", "Firewall zone libvirt",
                           "Network rules of the VMs", "libvirt-guests", "Expiry of Temporary allowlist entries",
-                          "Container image cleanup", "Pause on Alerts", "Build VMs", "migrate", "migrate-allowlist",
+                          "Container image cleanup", "Pause on Alerts", "Build VMs",
                           "Certificate and password", "Firewall for the home network", "regenerate",
-                          "Proxies", "migrate-lists", "Activity journal", "Feeds", "Control Room",
-                          "Firewall rules taken back"])
+                          "Activity journal", "Feeds", "Control Room", "Firewall rules taken back"])
 
     def test_libvirt_guests_shuts_the_vms_down_and_is_never_restarted(self):
         """The configuration test_lifecycle.py checks; stopping or restarting the service would
@@ -889,8 +888,7 @@ class HostStepsTest(SetupTest):
         self.assertEqual(self.changing_calls(), [])
         self.assertIn("Host setup unchanged: Local-only", out)
         for step in ("Directories", "Groups", "Lists", "Firewall zone libvirt", "Network rules of the VMs",
-                     "libvirt-guests", "Pause on Alerts", "migrate", "migrate-allowlist", "regenerate", "Proxies", "migrate-lists",
-                     "Activity journal", "Feeds", "Control Room", "Firewall rules taken back"):
+                     "libvirt-guests", "Pause on Alerts", "regenerate", "Activity journal", "Feeds", "Control Room", "Firewall rules taken back"):
             self.assertIn(f"\n{step}: up to date\n", "\n" + out)
         # also in Network mode, with its rules in place
         self.forget_calls()
@@ -938,103 +936,96 @@ class HostStepsTest(SetupTest):
         self.assertEqual(self.host_setup(), {**LOCAL_RECORD, "owner_user": "bob"})
 
     def test_existing_records_and_lists_are_never_overwritten(self):
+        """Also on a first setup: a record the Host has stays, only a missing one comes from the
+        Release."""
         self.write("etc/agentbox/allowlist.json", entries(allowed("docs.rs")))
         self.write("etc/agentbox/watchlist.json", entries(watch("webhook.site")))
-        self.write("etc/agentbox/legitimate.json", entries(legit("pnpm.io")))
         self.write("etc/agentbox/harmless", "npm.example\n")
         self.write("etc/agentbox/settings.json", '{"builds_kept": 5}\n')
-        keep = ["allowlist.json", "watchlist.json", "legitimate.json", "harmless", "settings.json"]
+        keep = ["allowlist.json", "watchlist.json", "harmless", "settings.json"]
         before = {name: self.read(f"etc/agentbox/{name}") for name in keep}
-        self.ok("--password-file", self.password_file)
+        out = self.ok("--password-file", self.password_file)
         self.assertEqual({name: self.read(f"etc/agentbox/{name}") for name in keep}, before)
-        conf = os.listdir(self.path("etc/agentbox"))
-        for name in SEEDS:
-            self.assertNotIn(name, conf)
-            self.assertNotIn(f"{name}.migrated", conf)
+        self.assertIn("Lists: legitimate.json: ", out)
+        self.assertNotIn("allowlist.json: ", out)
+        self.assertEqual(self.stored("legitimate.json"), {e["domain"] for e in self.seed("legitimate.json")})
+        # and on a Host set up already, with --force too
+        self.write("etc/agentbox/legitimate.json", entries(legit("pnpm.io")))
+        before = {name: self.read(f"etc/agentbox/{name}") for name in keep + ["legitimate.json"]}
+        self.ok()
+        self.ok("--force")
+        self.assertEqual({name: self.read(f"etc/agentbox/{name}") for name in keep + ["legitimate.json"]}, before)
 
-    def test_a_host_s_text_lists_from_before_the_records_are_taken_over_not_replaced(self):
-        self.write("etc/agentbox/suspicious-domains", "own.example exfil\n")
-        self.write("etc/agentbox/allowlist", "own-allowed.example\n")
-        self.ok("--password-file", self.password_file)
-        self.assertEqual(self.stored("watchlist.json"), {"own.example"})
-        self.assertEqual(self.stored("allowlist.json"), {"own-allowed.example"})
-        # the Legitimate domains had neither: those of the Release
-        self.assertIn("legitimate-domains.migrated", os.listdir(self.path("etc/agentbox")))
-        self.assertLessEqual(self.stored("legitimate.json"), self.seed_domains("legitimate-domains"))
-        self.assertGreater(len(self.stored("legitimate.json")), 50)
-
-    def test_running_proxies_take_the_installed_code_before_the_text_lists_go(self):
-        """Proxies with code from before the records read only the text lists: they restart onto
-        the installed code, with the units regenerate loaded, before migrate-lists moves those
-        lists aside."""
-        vm_records.write(self.root)
-        self.scenario(vms={"priv": {"uuid": PRIV_UUID}})
-        self.write("etc/agentbox/suspicious-domains", "own.example exfil\n")
-        self.write("etc/agentbox/legitimate-domains", "own-legit.example\n")
-        steps = [s["step"] for s in json.loads(self.ok("--password-file", self.password_file, "--json"))["steps"]]
-        self.assertEqual(steps[steps.index("regenerate"):steps.index("migrate-lists") + 1],
-                         ["regenerate", "Proxies", "migrate-lists"])
-        systemctl = [c["argv"] for c in self.calls("systemctl")]
-        restart = systemctl.index(["try-restart", "agentbox-proxy-*.service"])
-        self.assertLess(max(i for i, a in enumerate(systemctl) if a == ["daemon-reload"]), restart)
-        self.assertEqual(self.stored("watchlist.json"), {"own.example"})
-
-    def test_a_proxy_that_cannot_restart_stops_setup_before_the_text_lists_go(self):
-        self.ok("--password-file", self.password_file)
-        # a text list as before the records
-        self.write("etc/agentbox/suspicious-domains", "own.example exfil\n")
-        self.scenario(systemctl_fails=["try-restart"])
-        code, out, err = self.setup_run()
-        self.assertEqual(code, 1, err)
-        self.assertIn("setup stopped at Proxies: ", err)
-        self.assertIn("run agentbox setup again without options", err)
-        self.assertEqual(self.read("etc/agentbox/suspicious-domains"), "own.example exfil\n")
-        self.assertNotIn("own.example", self.stored("watchlist.json"))
-        # fixed, setup without options goes on from there
-        self.scenario()
-        self.assertIn("Proxies: running proxies restarted", self.ok())
-        self.assertIn("own.example", self.stored("watchlist.json"))
-        self.assertFalse(os.path.exists(self.path("etc/agentbox/suspicious-domains")))
-        self.assertIn("\nProxies: up to date\n", self.ok())
-
-    def test_a_list_lost_after_its_migration_is_not_filled_from_the_release(self):
-        self.write("etc/agentbox/suspicious-domains.migrated", "")
-        self.write("etc/agentbox/legitimate-domains.migrated", "")
+    def test_a_first_setup_that_stopped_writes_the_records_when_it_runs_again(self):
+        """Until the Host setup is written, a run is a first setup: one that stopped before it
+        writes, when it runs again, a record that went missing in between."""
+        self.scenario(systemctl_fails=["enable"])
         code, _, err = self.setup_run("--password-file", self.password_file)
-        self.assertEqual(code, 0, err)
-        self.assertIn(f"WARNING: {self.path('etc/agentbox/watchlist.json')} is missing", err)
-        self.assertIn("the proxy lets nothing through until it is back", err)
-        self.assertIn(f"WARNING: {self.path('etc/agentbox/legitimate.json')} is missing", err)
-        self.assertIn("only the built-in Legitimate domains", err)
-        self.assertFalse(os.path.exists(self.path("etc/agentbox/watchlist.json")))
-        self.assertFalse(os.path.exists(self.path("etc/agentbox/suspicious-domains")))
-        # an empty record of the Legitimate domains only adds Signals: migrate-lists makes one
-        self.assertEqual(self.stored("legitimate.json"), set())
+        self.assertEqual(code, 1, err)
+        self.assertIn("setup stopped at Network rules of the VMs", err)
+        self.assertFalse(os.path.exists(self.path("etc/agentbox/host.json")))
+        os.remove(self.path("etc/agentbox/watchlist.json"))
+        legitimate = self.read("etc/agentbox/legitimate.json")
+        self.scenario()
+        out = self.ok("--password-file", self.password_file)
+        self.assertIn("Lists: watchlist.json: ", out)
+        self.assertEqual(self.stored("watchlist.json"), {e["domain"] for e in self.seed("watchlist.json")})
+        self.assertEqual(self.read("etc/agentbox/legitimate.json"), legitimate)
 
-    def test_list_source_is_the_text_file_before_the_migration_and_none_after_a_lost_record(self):
+    def test_a_set_up_host_that_lost_a_record_stays_closed_and_warns(self):
+        """The Release's lists would be stale on a Host set up already, and a Watchlist from them
+        would let the proxy pass connections again: a lost record is not written again, setup goes
+        on and warns, on every run."""
+        self.ok("--password-file", self.password_file)
+        for name in SEEDS:
+            os.remove(self.path(f"etc/agentbox/{name}"))
+        for _ in range(2):
+            code, out, err = self.setup_run()
+            self.assertEqual(code, 0, err)
+            self.assertIn("Self-test of the detection: passed", out)
+            for name in SEEDS:
+                self.assertIn(f"WARNING: {self.path(f'etc/agentbox/{name}')} is missing on a Host set up already",
+                              err)
+                self.assertFalse(os.path.exists(self.path(f"etc/agentbox/{name}")), name)
+            self.assertIn("the proxy allows the VMs nothing until it is back", err)
+            self.assertIn("the proxy lets nothing through until it is back", err)
+            self.assertIn("only the built-in Legitimate domains count until it is back", err)
+        # the proxy lets nothing through, as the commands say
+        code, out, err = self.run_agentbox("watchlist", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["unreadable"], f"{self.path('etc/agentbox/watchlist.json')} missing")
+
+    def test_a_broken_seed_of_the_release_stops_setup(self):
+        self.write("usr/share/agentbox/lists/allowlist.json", '{"entries": [{"domain": "docs.rs"}]}\n')
+        code, _, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 1, err)
+        self.assertIn("setup stopped at Lists", err)
+        self.assertIn(f"{self.path('usr/share/agentbox/lists/allowlist.json')}: broken entry", err)
+        self.assertFalse(os.path.exists(self.path("etc/agentbox/allowlist.json")))
+
+    def test_list_source_is_the_record_else_the_release_s_only_on_a_first_setup(self):
         sys.path.insert(0, REPO)
         try:
-            from agentbox import hoststeps, paths
+            from agentbox import hoststeps, hostsetup, paths
         finally:
             sys.path.remove(REPO)
         conf, seeds = os.path.join(self.dir, "ls-conf"), os.path.join(self.dir, "ls-seeds")
         os.makedirs(conf)
-        with mock.patch.object(paths, "CONF", conf), mock.patch.object(paths, "SEED_LISTS", seeds):
-            args = ("watchlist.json", "suspicious-domains")
+        host = os.path.join(conf, "host.json")
+        with mock.patch.object(paths, "CONF", conf), mock.patch.object(paths, "SEED_LISTS", seeds), \
+                mock.patch.object(hostsetup, "PATH", host):
             # a new Host: the list of the Release
-            self.assertEqual(hoststeps.list_source(*args), os.path.join(seeds, "suspicious-domains"))
-            # before the migration: the Host's text file
-            with open(os.path.join(conf, "suspicious-domains"), "w") as f:
-                f.write("own.example exfil\n")
-            self.assertEqual(hoststeps.list_source(*args), os.path.join(conf, "suspicious-domains"))
-            # the record wins over the text file
+            self.assertEqual(hoststeps.list_source("watchlist.json"), os.path.join(seeds, "watchlist.json"))
+            # the Host's record
             with open(os.path.join(conf, "watchlist.json"), "w") as f:
                 f.write("{}")
-            self.assertEqual(hoststeps.list_source(*args), os.path.join(conf, "watchlist.json"))
-            # after the migration with the record lost: no Host list, and not the Release's
+            self.assertEqual(hoststeps.list_source("watchlist.json"), os.path.join(conf, "watchlist.json"))
+            # a Host set up already that lost its record: no Host list, and not the Release's
+            with open(host, "w") as f:
+                f.write("{}")
+            self.assertEqual(hoststeps.list_source("watchlist.json"), os.path.join(conf, "watchlist.json"))
             os.remove(os.path.join(conf, "watchlist.json"))
-            os.rename(os.path.join(conf, "suspicious-domains"), os.path.join(conf, "suspicious-domains.migrated"))
-            self.assertIsNone(hoststeps.list_source(*args))
+            self.assertIsNone(hoststeps.list_source("watchlist.json"))
 
     def test_agentbox_journal_gets_exactly_the_members_of_libvirt(self):
         home = os.path.join(self.dir, "home")

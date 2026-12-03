@@ -168,7 +168,6 @@ export default {
     watchlist_entry_not_found: 'There is no such Watchlist entry.',
     legitimate_domain_not_found: 'There is no such Legitimate domain.',
     legitimate_unreadable: 'The record of the Legitimate domains on the Host cannot be read. Fix it there; until then only the built-in ones count for newly started proxies.',
-    migration_required: 'The lists from before hold lines the records cannot take. Run agentbox migrate-lists on the Host first; it names them.',
     watchlist_unreadable: 'The Watchlist on the Host cannot be read (watchlist.json is broken or missing). The proxy lets nothing through until it is fixed on the Host.',
     invalid_category: 'That category is not allowed.',
     invalid_source: 'That source is not allowed.',

@@ -1,5 +1,4 @@
-"""The registry put to work: the one-time migration of work and priv into it,
-and the Host configuration of every VM generated from it.
+"""The registry put to work: the Host configuration of every VM generated from it.
 
 `agentbox regenerate` writes per VM the libvirt network, the sockets and services of
 the proxy, the token service and its Anthropic route, the Orca port forwarder, the SSH port
@@ -13,9 +12,8 @@ pool of their disks, and the journald
 namespace of Activity with its retention, the timer of the Maintenance window (maintenance
 time; maintenance.py) and of the Feeds (feed interval) with the Feeds service (young-domain
 days), the unit of the Builds and the services of the version check (versions.py), all from
-the Settings; what is left of the timers the Maintenance window replaced goes. In Network
-mode it adds the firewall rules of the SSH ports before any SSH port listens on every address
-(firewall.py), so an update needs no setup for them. Running it
+the Settings. In Network mode it adds the firewall rules of the SSH ports before any SSH port
+listens on every address (firewall.py), so an update needs no setup for them. Running it
 again changes nothing unless a record or the retention changed. What was written but not applied
 when a run failed (firewall rules, units) is applied by the next run.
 """
@@ -25,18 +23,14 @@ import os
 import re
 import stat
 import sys
-import time
 
 from . import activity, build_vm_run, firewall, footprint, hostsetup, paths, programs, registry, settings, sshkeys
 from . import domain_args, hostfacts, state_files
-from . import states, times, versions, virsh, vmenv
+from . import states, versions, virsh, vmenv
 from .commands import declare
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
-LEGACY = {"work": 1, "priv": 2}      # the fixed VMs before the registry, with their networks
-DEFAULT_MEMORY_MIB = 26624           # what the fixed VMs had before the registry
-DEFAULT_DATA_DISK_GIB = 300
 VCPUS = 24
 VMNET = "agentbox-vmnet.service"     # loads VM_RULES (enabled by agentbox setup)
 VM_RULES = os.path.join(paths.CONF, "vm-input.nft")
@@ -66,66 +60,6 @@ SAID = {"network": "network created or started", "units": "units written",
         "observer": "directory for the Observer created",
         "domain": "VM defined again (applies from the next start)",
         "domain-postponed": "VM definition postponed, the VM is paused"}
-
-
-# --- migrate -----------------------------------------------------------------
-
-def _memory_mib(name):
-    """Memory of the existing domain, or None when libvirt has no such domain."""
-    kib = virsh.max_memory_kib(name)
-    if kib is None:
-        return None
-    return kib // 1024 if kib else DEFAULT_MEMORY_MIB
-
-
-def _disk_gib(path):
-    try:
-        return max(1, programs.disk_info(path)["virtual-size"] // 2**30)
-    except (KeyError, TypeError):            # no answer (None), no size
-        return DEFAULT_DATA_DISK_GIB
-
-
-def _legacy_owners(name):
-    from .credentials import OWNER
-    owners = (line.decode("utf-8", "replace").strip() for line in state_files.content_lines(footprint.legacy_owners_file(name)))
-    return [o for o in owners if OWNER.fullmatch(o)]
-
-
-def _migrate_one(name, network):
-    if os.path.exists(footprint.record_file(name)):
-        return "unchanged"
-    if os.path.exists(footprint.delete_marker(name)):
-        return "absent"                  # being deleted: its leftovers must not bring it back
-    memory = _memory_mib(name)
-    if memory is None and not os.path.exists(footprint.data_disk(name)) and not os.path.exists(footprint.legacy_owners_file(name)):
-        return "absent"
-    registry.save({
-        "name": name, "network": network, "orca_port": registry.ORCA_BASE + network, "image": "base",
-        "build": None, "memory_mib": memory or DEFAULT_MEMORY_MIB,
-        "data_disk_gib": _disk_gib(footprint.data_disk(name)) if os.path.exists(footprint.data_disk(name)) else DEFAULT_DATA_DISK_GIB,
-        "github_owners": _legacy_owners(name),
-        "created": times.iso(time.time()),
-    })
-    return "migrated"
-
-
-def migrate(args):
-    """agentbox migrate [--json]: records for work and priv from the state before
-    the registry. Idempotent; disks, secrets and pairings stay where they are."""
-    results = []
-    for name, network in LEGACY.items():
-        with state_files.locked(footprint.record_file(name)):
-            action = _migrate_one(name, network)
-            # from now on the record holds the owners
-            state_files.remove(footprint.legacy_owners_file(name), fail=False)
-        results.append({"vm": name, "action": action})
-        if "--json" not in args:
-            print(f"{name}: " + {"migrated": f"taken over into the registry (network {network}, "
-                                             f"Orca port {registry.ORCA_BASE + network})",
-                                 "unchanged": "in the registry already",
-                                 "absent": "does not exist, nothing to take over"}[action])
-    if "--json" in args:
-        print(json.dumps(results))
 
 
 # --- regenerate --------------------------------------------------------------
@@ -955,12 +889,6 @@ Persistent=true
 WantedBy=timers.target
 """
 
-# the timers of before the Maintenance window (#49) and the services only they started;
-# regenerate removes whatever is left of them
-RETIRED_TIMERS = ("agentbox-weekly.timer", "agentbox-rebuild.timer", "agentbox-versions.timer")
-RETIRED_SERVICES = ("agentbox-weekly.service", "agentbox-rebuild.service")
-
-
 def _feeds(values):
     """The units of the Feeds, from the Settings. A changed unit is loaded and its timer
     restarted, so the new interval applies at once (a restarted timer fetches the lists at
@@ -981,9 +909,6 @@ def _feeds(values):
 
 def _builds():
     """The unit of the Builds. Returns whether it changed."""
-    if os.path.exists(_pending("rebuild")):        # its marker before the Maintenance window (#49)
-        mark_pending("builds")
-        os.remove(_pending("rebuild"))
     _write_if_changed(os.path.join(paths.SYSTEMD, BUILD_UNIT), BUILD_SERVICE.encode(), 0o644, "builds")
     return apply_pending("builds", "daemon-reload")
 
@@ -1010,7 +935,7 @@ def _versions(values):
 
 
 def _maintenance(values):
-    """The Maintenance window at maintenance_time (#49), and the timers it replaced taken away.
+    """The Maintenance window at maintenance_time (#49).
     The timer is Persistent: reloaded or restarted while its last run lies before today's new
     time, systemd would catch that run up at once (tried on titan with the Reset timer before
     it). A changed timer is stopped first and started with its stamp set to now, so it waits for
@@ -1033,25 +958,8 @@ def _maintenance(values):
         programs.systemctl("daemon-reload")
     if service:
         os.remove(_pending("maintenance"))
-    state_files.remove(_pending("versions-timer"), fail=False)      # a marker of a retired timer
     programs.systemctl("enable", "--now", f"{MAINTENANCE}.timer")
-    return _retire() or timer or service
-
-
-def _retire():
-    """The timers of before the Maintenance window disabled and stopped, they and their services
-    deleted, and forgotten by systemd. A run of their service that is under way finishes. Whether
-    there were any."""
-    timers = [t for t in RETIRED_TIMERS if os.path.exists(os.path.join(paths.SYSTEMD, t))]
-    services = [u for u in RETIRED_SERVICES if os.path.exists(os.path.join(paths.SYSTEMD, u))]
-    if not timers and not services:
-        return False
-    if timers:
-        programs.systemctl("disable", "--now", *timers)
-    for name in timers + services:
-        state_files.remove(os.path.join(paths.SYSTEMD, name), fail=False)
-    programs.systemctl("daemon-reload")
-    return True
+    return timer or service
 
 
 # what each VM reaches on the Host's address in its network besides the token service: the
@@ -1214,8 +1122,6 @@ def regenerate(args):
 
 
 DECLARATIONS = {
-    "migrate": declare(migrate, "agentbox migrate [--json]", options={"json": False},
-                       describe=lambda a: activity.said("Take over work and priv into the VM registry")),
     "regenerate": declare(regenerate, "agentbox regenerate [--json]", options={"json": False},
                             describe=lambda a: activity.said("Generate the configuration from the VM registry")),
 }

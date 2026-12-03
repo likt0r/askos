@@ -1,4 +1,4 @@
-"""VM records for tests: the registry as the migration leaves it for work and priv."""
+"""VM records for tests: a registry with work and priv."""
 import json
 import os
 

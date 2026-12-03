@@ -49,7 +49,7 @@ PROGRAMS = {"agentbox-proxy": "proxy", "agentbox-suspicious": "proxy", "agentbox
             "agentbox-gh-tokend": "github-app", "agentbox-claude-route": "github-app", "agentbox-web": "web"}
 # what vm/Containerfile copies from outside vm/ (the build context is the repository)
 GUEST_TOOLS = ("agentbox-gh-token", "git-credential-agentbox", "gh")
-SEEDS = ("allowlist", "suspicious-domains", "legitimate-domains")
+SEEDS = ("allowlist.json", "watchlist.json", "legitimate.json")
 # the RPM's own directories in /etc and /var/lib: (owner, group, mode)
 DIRECTORIES = {"/etc/agentbox": ("root", "root", 0o755),
                "/etc/agentbox/web": ("root", "agentbox-web", 0o750),
@@ -640,7 +640,7 @@ class InstalledTest(unittest.TestCase):
         """The check agentbox setup runs before it changes anything: the installed proxy and
         classifier with the lists a new Host starts with."""
         with tempfile.TemporaryDirectory() as lists:
-            for name in ("suspicious-domains", "legitimate-domains"):
+            for name in ("watchlist.json", "legitimate.json"):
                 shutil.copy(f"/usr/share/agentbox/lists/{name}", lists)
             os.chmod(lists, 0o755)
             r = self.run_as("agentbox-proxy", ["/usr/libexec/agentbox-suspicious", "--self-test"],
@@ -703,7 +703,7 @@ class InstalledSetupTest(unittest.TestCase):
                 s.bind(os.path.join(cls.JOURNAL, name))
             os.chmod(os.path.join(cls.JOURNAL, name), 0o666)
             os.chown(os.path.join(cls.JOURNAL, name), 0, grp.getgrnam("systemd-journal").gr_gid)
-        # a new Host: no VMs from before the registry
+        # a new Host: no VMs in libvirt
         cls.scenario(vms={"work": {"defined": False}, "priv": {"defined": False}})
         cls.first = cls.setup("--password-stdin", "--cert-name", "rpm-test", stdin="a password of twenty characters\n")
         cls.first_calls = cls.calls()
@@ -779,15 +779,12 @@ class InstalledSetupTest(unittest.TestCase):
         self.assertOwned("/etc/agentbox/web/cert.pem", "root", "agentbox-web", 0o644)
 
     def test_the_lists_of_a_new_host_become_its_records(self):
-        for record, seed in (("allowlist.json", "allowlist"), ("watchlist.json", "suspicious-domains"),
-                             ("legitimate.json", "legitimate-domains")):
+        for record in SEEDS:
             self.assertOwned(f"/etc/agentbox/{record}", "root", "root", 0o644)
-            with open(f"/etc/agentbox/{record}") as f:
-                self.assertTrue(json.load(f)["entries"], record)
-            # the text file they were taken over from, moved aside
-            with open(f"/etc/agentbox/{seed}.migrated", "rb") as a, \
-                    open(f"/usr/share/agentbox/lists/{seed}", "rb") as b:
-                self.assertEqual(a.read(), b.read())
+            # the Release's entries, added at the first setup
+            with open(f"/etc/agentbox/{record}") as a, open(f"/usr/share/agentbox/lists/{record}") as b:
+                self.assertEqual([{**e, "added": 0} for e in json.load(a)["entries"]], json.load(b)["entries"],
+                                 record)
         self.assertOwned("/etc/agentbox/harmless", "root", "root", 0o644)
 
     def test_the_files_of_the_host_steps(self):

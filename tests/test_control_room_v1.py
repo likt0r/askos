@@ -817,7 +817,6 @@ class ErrorTest(V1Test):
             ("invalid_category", "--category must be exfil, c2", 1, 400),
             ("watchlist_unreadable", "Watchlist unreadable, the proxy lets nothing through", 1, 409),
             ("legitimate_unreadable", "Legitimate domains unreadable", 1, 409),
-            ("migration_required", "1 line cannot be taken over", 1, 409),
             ("build_running", "a Build of base runs already", 1, 409),
             ("update_running", "an update runs already", 1, 409),
             ("vm_uses_other_image", "work uses Image rust, not base", 1, 409),

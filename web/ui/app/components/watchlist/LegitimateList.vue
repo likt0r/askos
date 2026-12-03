@@ -4,6 +4,7 @@
 // the Host with --force (ADR 0009); the refusal shows the command. A pattern (a Regex entry,
 // ADR 0013), marked and shown verbatim, lifts only weak Signals, so it needs no --force.
 import type { LegitimateDomain, RegexCheck, Target } from '~/utils/access'
+import { addedByHand } from '~/utils/access'
 
 // the resource `legitimate`
 const list = useResource('legitimate')
@@ -162,7 +163,7 @@ function remove() {
           <p v-if="d.note" class="text-sm text-default" data-testid="legitimate-note">
             {{ d.note }}
           </p>
-          <p v-if="!d.builtin && d.added_by && d.added_by !== 'migration' && d.added" class="text-dimmed">
+          <p v-if="!d.builtin && addedByHand(d.added_by) && d.added" class="text-dimmed">
             {{ t('watchlist.legitimate.addedBy', { who: d.added_by, when: when.at(d.added) }) }}
           </p>
         </div>

@@ -39,3 +39,5 @@ What a list does with a matching pattern:
 - Let a regex Legitimate domain lift strong Signals, with `--force` always: rejected. The Control Room could never add one, and the check behind ADR 0009's `--force` rule cannot be done for a pattern at all.
 - Translate patterns to globs or a restricted syntax of our own: rejected. Python's `re` is what the owner asked for, and the rules above keep it safe to match.
 - Bound the matching time by a timeout instead of rules: rejected. Python's `re` cannot be interrupted, and the proxy matches in its event loop.
+
+_Amended by #252 (2026-12-03):_ the text files from before the records are gone; every list is a record.

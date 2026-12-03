@@ -57,10 +57,6 @@ class FilesTest(unittest.TestCase):
         self.assertEqual((f.message, f.error, f.params), (f"{self.dir}: Is a directory", "action_failed",
                                                           {"path": self.dir}))
 
-    def test_content_lines_leave_out_comments_and_empty_lines(self):
-        self.assertEqual(state_files.content_lines(self.file("l", b"# c\na\n\nb")), [b"a", b"b"])
-        self.assertEqual(state_files.content_lines(self.path("none")), [])
-
     def test_json_any_value_or_none(self):
         self.assertEqual(state_files.read_json(self.file("j", b'[1, "\xc3\xa4"]')), [1, "ä"])
         for name, data in (("broken", b"{"), ("latin1", b'"\xe4"')):

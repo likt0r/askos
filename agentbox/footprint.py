@@ -54,18 +54,6 @@ def delete_marker(name):
     return os.path.join(host_paths.STATE, "pending", f"delete-{name}.json")
 
 
-def legacy_owners_file(name):
-    return os.path.join(host_paths.CONF, "github", f"owners-{name}")
-
-
-def legacy_allowlist_file(name):
-    return os.path.join(host_paths.CONF, list_records.LEGACY_ALLOWLIST[1].format(name))
-
-
-def legacy_allowlist_migrated_file(name):
-    return legacy_allowlist_file(name) + ".migrated"
-
-
 def observer_dir(name):
     return os.path.join(host_paths.STATE, f"observer-{name}")
 
@@ -251,7 +239,6 @@ def paths(rec):
     """
     name = rec["name"]
     return (record_file(name), data_disk(name), system_disk(name), delete_marker(name),
-            legacy_owners_file(name), legacy_allowlist_file(name), legacy_allowlist_migrated_file(name),
             observer_dir(name), open_web_file(name), claude_token_file(name), claude_placeholder_file(name),
             claude_placeholder_fw_cfg_file(name), vm_env_file(name),
             vm_secrets_file(name), ssh_host_key_file(name), ssh_host_key_public_file(name), vm_ssh_file(name),
@@ -312,7 +299,7 @@ def _begin(name, say):
         return marker, True
     with state_files.locked(record):         # no set-owners writes it back meanwhile (vm_change)
         rec = registry.load(name)
-        # a record that came back (migrate, by hand) means its network may be back as well
+        # a record that came back (by hand) means its network may be back as well
         marker = {"archive": archive_path(name), **(marker or {}), "record": rec, "network_removed": False}
         _write_marker(name, marker)
         state_files.remove(record)
@@ -390,7 +377,7 @@ def _files(rec, say):
     gone = [state_files.remove(f) for f in (claude_token_file(name), claude_placeholder_file(name),
                                             claude_placeholder_fw_cfg_file(name), vm_env_file(name), vm_secrets_file(name),
                                             ssh_host_key_file(name), ssh_host_key_public_file(name),
-                                            vm_ssh_file(name), open_web_file(name), legacy_owners_file(name),
+                                            vm_ssh_file(name), open_web_file(name),
                                             seen_file(name), container_image_cleanup_file(name),
                                             domain_file(name))]
     gone.append(allowlist.drop_vm(name))

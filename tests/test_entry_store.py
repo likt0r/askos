@@ -1,5 +1,5 @@
 """The storage the Allowlist and the lists share (agentbox/entry_store.py): arguments, the
-checks of a stored entry, writing a record, read-modify-write and the text lists from before.
+checks of a stored entry, writing a record and read-modify-write.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -138,65 +138,40 @@ class StorageTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.path = os.path.join(self.dir, "list.json")
 
-    def legacy(self, name, text):
-        path = os.path.join(self.dir, name)
-        with open(path, "w") as f:
-            f.write(text)
-        return path
-
     def stored(self):
         with open(self.path) as f:
             return f.read()
 
-    def test_write_sorts_and_moves_the_legacy_files_aside(self):
-        old = [self.legacy("one", "a.org\n"), os.path.join(self.dir, "missing")]
-        entry_store.write(self.path, [{"domain": "b.org"}, {"domain": "a.org"}], patterns_sorted, old)
+    def test_write_sorts_the_entries(self):
+        entry_store.write(self.path, [{"domain": "b.org"}, {"domain": "a.org"}], patterns_sorted)
         self.assertEqual(json.loads(self.stored()), {"entries": [{"domain": "a.org"}, {"domain": "b.org"}]})
         self.assertTrue(self.stored().endswith("}\n"))
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o644)
-        self.assertFalse(os.path.exists(old[0]))
-        self.assertTrue(os.path.exists(old[0] + ".migrated"))
-
-    def test_write_ends_the_command_when_a_legacy_file_cannot_be_moved(self):
-        old = self.legacy("one", "a.org\n")
-        real = os.replace
-
-        def replace(src, dst):
-            if src == old:
-                raise PermissionError(13, "Permission denied")
-            real(src, dst)
-        with mock.patch.object(entry_store.os, "replace", replace):
-            with self.assertRaises(Fail) as caught:
-                entry_store.write(self.path, [], patterns_sorted, [old])
-        self.assertEqual((caught.exception.error, caught.exception.message),
-                         ("action_failed", f"{old}: Permission denied"))
-        self.assertTrue(os.path.exists(old))
 
     def test_changing_holds_the_record_s_lock_while_it_runs(self):
         from agentbox import state_files
         self.assertFalse(state_files.held(self.path))
-        with entry_store.changing(self.path, lambda: ([], []), lambda es, lg: None, patterns_sorted):
+        with entry_store.changing(self.path, lambda: [], lambda es: None, patterns_sorted):
             # held() asks without waiting, as a second agentbox call would
             self.assertTrue(state_files.held(self.path))
         self.assertFalse(state_files.held(self.path))
 
-    def changes(self, entries, legacy, change):
+    def changes(self, entries, change):
         written = []
-        with entry_store.changing(self.path, lambda: (entries, legacy), lambda es, lg: written.append((list(es), lg)),
+        with entry_store.changing(self.path, lambda: entries, lambda es: written.append(list(es)),
                                   patterns_sorted) as es:
             change(es)
         return written
 
-    def test_changing_writes_only_a_change_or_a_migration(self):
+    def test_changing_writes_only_a_change(self):
         e = [{"domain": "b.org"}, {"domain": "a.org"}]
-        self.assertEqual(self.changes(list(e), [], lambda es: es.reverse()), [])
-        self.assertEqual(self.changes(list(e), [], lambda es: es.pop()), [([{"domain": "b.org"}], [])])
-        self.assertEqual(self.changes(list(e), ["old"], lambda es: None), [(e, ["old"])])
+        self.assertEqual(self.changes(list(e), lambda es: es.reverse()), [])
+        self.assertEqual(self.changes(list(e), lambda es: es.pop()), [[{"domain": "b.org"}]])
 
     def test_changing_writes_nothing_when_the_command_ends(self):
         written = []
         with self.assertRaisesRegex(Fail, "^no$"):
-            with entry_store.changing(self.path, lambda: ([], []), lambda es, lg: written.append(es),
+            with entry_store.changing(self.path, lambda: [], lambda es: written.append(es),
                                       patterns_sorted) as es:
                 es.append({"domain": "a.org"})
                 raise Fail("no", error="action_failed")
@@ -207,16 +182,6 @@ class StorageTest(unittest.TestCase):
         self.assertIs(entry_store.find(entries, ("regex", "a.org")), entries[1])
         self.assertIs(entry_store.find(entries, ["domain", "a.org"], scope="all"), entries[0])
         self.assertIsNone(entry_store.find(entries, ("domain", "a.org"), scope="x"))
-
-    def test_legacy_lines_and_domains(self):
-        path = self.legacy("old", "A.Org. # docs\n\n# only a comment\nb.org exfil # src\n")
-        self.assertEqual(entry_store.legacy_lines(path),
-                         [("A.Org. ", " docs"), ("", ""), ("", " only a comment"), ("b.org exfil ", " src")])
-        self.assertIsNone(entry_store.legacy_lines(os.path.join(self.dir, "missing")))
-        self.assertEqual(list_records.legacy_domain("A.Org."), "a.org")
-        with self.assertRaises(Fail) as caught:
-            entry_store.legacy_lines(self.dir)
-        self.assertEqual(caught.exception.error, "action_failed")
 
 
 def patterns_sorted(entries):

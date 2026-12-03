@@ -154,7 +154,7 @@ class BackendTest(unittest.TestCase):
     def test_the_set_names_commands_of_the_cli(self):
         self.assertLessEqual(cli.control_room_commands(), set(cli.DECLARATIONS))
         # what only the owner at the Host runs
-        for command in ("setup", "import", "regenerate", "migrate-lists", "unset-env", "build-run"):
+        for command in ("setup", "import", "regenerate", "reset-check", "unset-env", "build-run"):
             self.assertNotIn(command, cli.control_room_commands())
 
     def test_the_backend_never_passes_force(self):

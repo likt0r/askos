@@ -136,10 +136,6 @@ class OwnersTest(CredentialsTest):
         code, out, _ = self.run_agentbox("owners", "priv", "--json")
         self.assertEqual((code, json.loads(out)), (0, []))
 
-    def test_legacy_owners_file_is_ignored(self):
-        self.write("github/owners-work", "# alt\nold-owner\n")
-        self.assertEqual(self.run_agentbox("owners", "work"), (0, "", ""))
-
     def test_unknown_vm(self):
         self.assertEqual(self.run_agentbox("owners", "test"), (1, "", "agentbox: No such VM: test\n"))
         self.assertEqual(self.run_agentbox("owners"), (1, "", "agentbox: no VM given\n"))

@@ -19,9 +19,8 @@ domain (covering its subdomains too), a scope ("all" or the name of a VM) and an
 expiry (expires, epoch seconds). Expired entries allow no new connections. Changes apply
 without a restart; a broken file, also one with a single broken or second entry (checked as
 agentbox checks them, list_records.allowlist_entries), changes nothing: the last good state
-stays, and a proxy that starts with one allows nothing until it is fixed. While the file does
-not exist (before agentbox migrate-allowlist), the old lists /etc/agentbox/allowlist and
-allowlist-<vm> apply, one valid domain per line.
+stays, and a proxy that starts with one allows nothing until it is fixed. A missing file allows
+nothing.
 
 A Regex entry (ADR 0013) has a pattern (regex) instead of the domain, compiled once
 whenever the file is read again; one that breaks the pattern rules (list_records) is
@@ -49,8 +48,8 @@ Strong Signals always block (ADR 0021): every destination is classified on every
 and one with strong Signals is blocked whatever would allow it, a domain entry, a Regex entry
 or Open web:
   [<vm>] BLOCKED <host> (suspicious: <signals>)
-While the hand-maintained Watchlist cannot be read (watchlist.json broken, or missing without
-the text file from before), which Signals are strong is unknown, so nothing passes at all;
+While the hand-maintained Watchlist cannot be read (watchlist.json broken or
+missing), which Signals are strong is unknown, so nothing passes at all;
 without agentbox-suspicious, which tells them, neither:
   [<vm>] BLOCKED <host> (Watchlist unreadable)
 
@@ -342,19 +341,6 @@ def _entries(text, ctx):
     return out, compiled, refused
 
 
-def _legacy(ctx):
-    """The old lists, until agentbox has taken them over into allowlist.json."""
-    out = {}
-    for name, scope in zip(records.LEGACY_ALLOWLIST, ("all", ctx)):
-        try:
-            with open(os.path.join(CONF_DIR, name.format(ctx)), encoding="utf-8", errors="replace") as f:
-                out.update((Key(d, scope, False), None) for d in records.legacy_allowlist(f.read())
-                           if records.DOMAIN.fullmatch(d))     # as agentbox takes them over
-        except OSError:
-            pass
-    return out
-
-
 class Allowlist:
     """The entries for a VM, read again when allowlist.json changes; the
     patterns of its Regex entries compiled then, not per connection."""
@@ -372,7 +358,7 @@ class Allowlist:
             st = os.stat(path)
         except FileNotFoundError:
             self.key = None
-            self.entries, self.compiled = _legacy(self.ctx), {}
+            self.entries, self.compiled = {}, {}
             return self.entries
         except OSError:
             return self.entries

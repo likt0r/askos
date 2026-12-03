@@ -38,12 +38,8 @@ late (Persistent, after the Host was off) counts for the turn it catches up, so 
 turn runs, also across midnight. By hand (`agentbox maintenance`) it always runs, and such a run
 does not count (RECORD keeps only when the timer's last window began).
 
-A Host updated from before the Maintenance window keeps the timer of the old Reset check
-(agentbox-weekly.timer, which runs `agentbox --actor=timer weekly-check` at the old reset_time)
-until `agentbox regenerate` writes the window's timer and takes the old one away; the package
-never runs agentbox (ADR 0009). Until then that call runs the whole window instead of the Reset
-check alone (weekly_check), so maintenance goes on without a gap, and `agentbox status` and the
-Control Room say that the timer is missing (warnings).
+`agentbox reset-check` runs the Reset check alone, by hand. While the window's timer is missing
+on a Host regenerate set up, `agentbox status` and the Control Room say so (warnings).
 """
 import datetime
 import json
@@ -63,7 +59,6 @@ LOCK = os.path.join(paths.STATE, "maintenance")
 # ("rebuild_day_changed")
 RECORD = os.path.join(paths.STATE, "maintenance.json")
 TIMER = f"{generate.MAINTENANCE}.timer"
-OLD_TIMER = "agentbox-weekly.timer"         # the old Reset check's, which runs weekly-check until regenerate
 FEEDS_UNIT = "agentbox-feeds.service"
 VERSIONS_UNIT = "agentbox-versions.service"
 START_SECONDS = 3 * 3600        # systemctl start of a step's unit; the units have time limits of their own
@@ -114,8 +109,7 @@ def rebuild_due(now, day, last, changed=None):
     """Whether a window that began at `now` (epoch seconds, local time) starts the weekly rebuild:
     day (of DAYS) is rebuild_day, last the date of the last weekly rebuild a window started (None:
     never), changed the date rebuild_day was last changed (None: unknown). Judged by dates alone,
-    not by the clock time of the window (that is maintenance_time, or until `regenerate` the old
-    reset_time, which may be earlier in the day): due on rebuild_day itself unless a rebuild began
+    not by the clock time of the window (maintenance_time): due on rebuild_day itself unless a rebuild began
     that day; on another day only when the latest rebuild_day was missed, that is, it lies after the
     last rebuild and after the last change of rebuild_day (a day that only became rebuild_day by
     that change was none when its window ran), so a missed one is caught up by the next window,
@@ -276,14 +270,14 @@ def _turn_ran(begun):
     return turn_ran(begun, at, _timer_window_began())
 
 
-def maintenance(args, command="maintenance"):
+def maintenance(args):
     """agentbox maintenance [--json] (agentbox-maintenance.service, daily at maintenance_time): the
     Maintenance window, its steps one after another; a failing one does not stop the next. With
     --json only the JSON result goes to stdout: {"steps": [{"step", "outcome", "message"}],
     "already_ran"} (already_ran: started by the timer when its window of the latest turn of
     maintenance_time ran already, so nothing ran and steps is empty; false otherwise)."""
     if any(a != "--json" for a in args):
-        die(f"{command} [--json]", error="invalid_argument")
+        die("maintenance [--json]", error="invalid_argument")
     as_json = "--json" in args
     say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
     results, begun = [], time.time()
@@ -328,11 +322,9 @@ def _unit_file(name):
 
 
 def timer_missing():
-    """Whether the Maintenance window's timer is missing on a Host regenerate set up: there is a
-    timer it wrote (the Feeds', or one the window replaced), but not the window's. So it is after
-    an update from before the Maintenance window until `agentbox regenerate` runs."""
-    return not _unit_file(TIMER) and any(_unit_file(t) for t in (f"{generate.FEEDS}.timer",
-                                                                  *generate.RETIRED_TIMERS))
+    """Whether the Maintenance window's timer is missing on a Host regenerate set up: the Feeds'
+    timer, which regenerate writes with it, is there, but not the window's."""
+    return not _unit_file(TIMER) and _unit_file(f"{generate.FEEDS}.timer")
 
 
 def warnings():
@@ -342,10 +334,8 @@ def warnings():
     be read add nothing here (every command that reads them says so)."""
     found = []
     if timer_missing():
-        message = f"The timer of the Maintenance window ({TIMER}) is missing: sudo agentbox regenerate creates it"
-        if _unit_file(OLD_TIMER):
-            message += "; until then the old Reset check's timer runs the window at the old Reset time"
-        found.append({"code": "maintenance_timer_missing", "message": message})
+        found.append({"code": "maintenance_timer_missing", "message": f"The timer of the Maintenance window "
+                      f"({TIMER}) is missing: sudo agentbox regenerate creates it"})
     try:
         off = not settings.load()["build_vm"]
     except Fail:
@@ -357,25 +347,20 @@ def warnings():
     return found
 
 
-def weekly_check(args):
-    """agentbox weekly-check [--json]: the Reset check of the Maintenance window on its own
-    (lifecycle.weekly_check). Called by the timer (actor `timer`, agentbox-weekly.service of a
-    Host from before the Maintenance window) while the window's timer is missing, it runs the
-    whole window instead, once per turn of maintenance_time like the window's own timer, so an
-    update leaves no gap until `agentbox regenerate` writes that timer and takes agentbox-weekly
-    away."""
-    if activity.actor() == "timer" and timer_missing():
-        if "--json" not in args:
-            print(f"{TIMER} is missing (sudo agentbox regenerate creates it): the whole Maintenance window "
-                  "runs instead of the Reset check alone", flush=True)
-        maintenance(args, "weekly-check")
-        return
-    lifecycle.weekly_check(args)
+def reset_check(args):
+    """agentbox reset-check [--json]: the Reset check of the Maintenance window
+    (lifecycle.reset_check) on its own, by hand. With --json the result of each VM."""
+    as_json = "--json" in args
+    results, failed = lifecycle.reset_check(as_json)
+    if as_json:
+        print(json.dumps(results))
+    if failed:
+        raise Fail("", failed, error="action_failed", raw=True)
 
 
 DECLARATIONS = {
     "maintenance": declare(maintenance, "agentbox maintenance [--json]", options={"json": False},
                             own_entries=True, allow_unknown=True),
-    "weekly-check": declare(weekly_check, "agentbox weekly-check [--json]", options={"json": False},
-                             own_entries=True),
+    "reset-check": declare(reset_check, "agentbox reset-check [--json]", options={"json": False},
+                            own_entries=True),
 }

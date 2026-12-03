@@ -549,14 +549,14 @@ class ConsumerTest(SettingsTest):
         self.scenario(vms={"work": {"state": "shut off"}, "priv": {"state": "shut off"}})
         self.disk("work", 3)
         self.disk("priv", 3)
-        self.assertEqual(self.ok("weekly-check"), "")
+        self.assertEqual(self.ok("reset-check"), "")
         self.ok("set-settings", "reset_age_days=2")
-        out = self.ok("weekly-check")
+        out = self.ok("reset-check")
         self.assertIn("work: fresh System disk", out)
         self.assertIn("priv: fresh System disk", out)
         self.ok("set-settings", "reset_age_days=default")
         self.disk("work", 6)
-        self.assertEqual(self.ok("weekly-check"), "")
+        self.assertEqual(self.ok("reset-check"), "")
 
 
 class ActivityRecordTest(SettingsTest):

@@ -6,8 +6,7 @@ reads, the hold time (hold_seconds).
 
 A record is the file {"entries": [...]}; an entry names a domain or, as a Regex entry, a
 pattern ("regex") in place of the domain, with fields of its own besides. A broken or
-duplicate entry makes the whole record broken, with the same text for every reader. The
-text lists from before the records hold a domain per line and a comment after #.
+duplicate entry makes the whole record broken, with the same text for every reader.
 
 Leaf module: it imports only the standard library, so the proxy programs, which run as their
 own users, load nothing else of agentbox with it (tests/test_list_records.py)."""
@@ -18,12 +17,9 @@ import warnings
 
 # the files, in the configuration directory (/etc/agentbox, paths.CONF)
 ALLOWLIST = "allowlist.json"
-LEGACY_ALLOWLIST = ("allowlist", "allowlist-{}")     # before allowlist.json: every VM, one VM
 FORBIDS = "forbids.json"
 WATCHLIST = "watchlist.json"
 LEGITIMATE = "legitimate.json"
-LEGACY_WATCHLIST = "suspicious-domains"
-LEGACY_LEGITIMATE = "legitimate-domains"
 HARMLESS = "harmless"
 OPEN_WEB = "open-{}"
 
@@ -486,27 +482,9 @@ def checked(items, check, key=key, twice=lambda e: f"{printable(key(e)[1], MAX_H
     return items
 
 
-# --- the text lists from before the records --------------------------------------------
-
-def legacy_lines(text):
-    """The lines of a text list as (what comes before #, the comment)."""
-    return [(body, comment) for body, _, comment in (line.partition("#") for line in text.splitlines())]
-
-
-def legacy_domain(word):
-    """A domain as a text list has it: lowercased, without its trailing dot."""
+def mark_domain(word):
+    """A domain as the Harmless marks have it: lowercased, without its trailing dot."""
     return word.lower().rstrip(".")
-
-
-def legacy_domains(text):
-    """The domains of a text list: the first word of each line, comments after #."""
-    return [legacy_domain(body.split()[0]) for body, _ in legacy_lines(text) if body.split()]
-
-
-def legacy_allowlist(text):
-    """The domains of an Allowlist text list: each line before #, stripped, as a domain; empty
-    lines left out (a line that is no valid domain is the caller's to skip, DOMAIN)."""
-    return [d for d in (legacy_domain(body.strip()) for body, _ in legacy_lines(text)) if d]
 
 
 def param(ref):
@@ -525,7 +503,7 @@ def harmless_marks(text):
             continue
         parts = line.split("#", 1)[0].split()
         if parts:
-            out.append({"domain": legacy_domain(parts[0])})
+            out.append({"domain": mark_domain(parts[0])})
     return out
 
 

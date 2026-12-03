@@ -602,7 +602,7 @@ class SecretTest(ActivityTest):
             self.assertNotIn(secret, self.raw())
 
 
-class WeeklyCheckTest(ActivityTest):
+class ResetCheckTest(ActivityTest):
     """The timer's automatic Resets, one entry per VM, with the timer as actor."""
 
     def setUp(self):
@@ -624,7 +624,7 @@ class WeeklyCheckTest(ActivityTest):
         self.scenario(vms={"work": {"state": "shut off"}}, connections={"10.77.2.2:6802": 1})
         self.disk("work", 8)
         self.disk("priv", 8)
-        self.assertEqual(self.run_agentbox("--actor=timer", "weekly-check")[0], 0)
+        self.assertEqual(self.run_agentbox("--actor=timer", "reset-check")[0], 0)
         self.assertEqual([{k: v for k, v in e.items() if k.startswith("AGENTBOX_")} for e in self.entries()], [
             {"AGENTBOX_KIND": "reset", "AGENTBOX_ACTION": "reset.automatic", "AGENTBOX_CODE": "reset.automatic",
              "AGENTBOX_VM": "work", "AGENTBOX_ACTOR": "timer", "AGENTBOX_OUTCOME": "ok",
@@ -637,7 +637,7 @@ class WeeklyCheckTest(ActivityTest):
     def test_an_open_ssh_session_is_its_own_reason(self):
         self.scenario(connections={"10.77.2.2:22": 1})
         self.disk("priv", 8)
-        self.assertEqual(self.run_agentbox("--actor=timer", "weekly-check")[0], 0)
+        self.assertEqual(self.run_agentbox("--actor=timer", "reset-check")[0], 0)
         self.assertEqual([{k: v for k, v in e.items() if k.startswith("AGENTBOX_")} for e in self.entries()], [
             {"AGENTBOX_KIND": "reset", "AGENTBOX_ACTION": "reset.postponed", "AGENTBOX_CODE": "reset.postponed",
              "AGENTBOX_VM": "priv", "AGENTBOX_ACTOR": "timer", "AGENTBOX_OUTCOME": "ok",
@@ -650,7 +650,7 @@ class WeeklyCheckTest(ActivityTest):
         self.scenario(vms={"work": {"state": "shut off"}}, connections={"10.77.2.2:6802": 1})
         self.disk("work", 1, build="20261020")
         self.disk("priv", 1, build="20261020")
-        self.assertEqual(self.run_agentbox("--actor=timer", "weekly-check")[0], 0)
+        self.assertEqual(self.run_agentbox("--actor=timer", "reset-check")[0], 0)
         self.assertEqual([{k: v for k, v in e.items() if k.startswith("AGENTBOX_")} for e in self.entries()], [
             {"AGENTBOX_KIND": "reset", "AGENTBOX_ACTION": "reset.automatic", "AGENTBOX_CODE": "reset.automatic",
              "AGENTBOX_VM": "work", "AGENTBOX_ACTOR": "timer", "AGENTBOX_OUTCOME": "ok",
@@ -664,14 +664,14 @@ class WeeklyCheckTest(ActivityTest):
 
     def test_vms_left_alone_are_not_recorded(self):
         self.disk("work", 1)
-        self.assertEqual(self.run_agentbox("--actor=timer", "weekly-check"), (0, "", ""))
+        self.assertEqual(self.run_agentbox("--actor=timer", "reset-check"), (0, "", ""))
         self.assertEqual(self.entries(), [])
 
     def test_failure(self):
         self.scenario(vms={"work": {"state": "shut off"}})
         self.disk("work", 8)
         os.remove(self.path("var/lib/agentbox/images/base.qcow2"))
-        self.assertEqual(self.run_agentbox("--actor=timer", "weekly-check")[0], 1)
+        self.assertEqual(self.run_agentbox("--actor=timer", "reset-check")[0], 1)
         [e] = self.entries()
         self.assertEqual((e["AGENTBOX_ACTION"], e["AGENTBOX_OUTCOME"], e["AGENTBOX_DESCRIPTION"], e["AGENTBOX_ERROR"],
                           e["AGENTBOX_ERROR_PARAM_IMAGE"], e["AGENTBOX_PARAM_REASON"]),
