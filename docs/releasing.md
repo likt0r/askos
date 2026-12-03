@@ -115,6 +115,29 @@ and no `agentbox` command runs.
 `rpm/upgrade-test.sh` checks all of this in CI: it updates an older Release on a Host in use to
 the RPM of the pull request, reinstalls it and removes it.
 
+### From a Host set up before 0.11.0
+
+Since 0.12.0 a Release no longer carries the state from before the records over (#252). A Host
+whose last `sudo agentbox setup` ran on a Release before 0.11.0 updates to 0.11.0 first and runs
+`sudo agentbox setup` there: it turns the text lists, `allowlist-<vm>` and `github/owners-*`
+into records and stops the timers from before the Maintenance window. Then it updates to 0.12.0
+or later. A Host is ready for that when `/etc/agentbox` holds `allowlist.json`,
+`watchlist.json` and `legitimate.json`, and `systemctl list-timers 'agentbox-*'` shows no
+`agentbox-weekly`, `agentbox-rebuild` or `agentbox-versions` timer.
+
+Every Release's setup since 0.3.0 turned the text lists and `github/owners-*` into records, and
+since 0.7.0 it also stopped the old timers; 0.12.0 does neither. A Host whose last setup ran
+before 0.7.0 keeps `agentbox-weekly.timer`, which fails, since its command is gone; one that goes
+straight to 0.12.0 from a Release before 0.7.0 also keeps `agentbox-rebuild.timer` and
+`agentbox-versions.timer` running beside the Maintenance window, so Builds and version checks
+run twice (the updates of 0.7.0 to 0.11.0 removed those two). A Host whose lists are still text files (no setup ran since
+they were written) has no Allowlist and no Watchlist record: its proxies let nothing through,
+and `agentbox setup` does not seed them, since the Host is set up. Its text files are then its
+only lists and stay as they are: installing 0.11.0 again (`sudo dnf downgrade
+./agentbox-0.11.0-1.fc$(rpm -E %fedora).noarch.rpm`), running `sudo agentbox setup` and
+updating again turns them into records. On a Host that took a setup since, what is left over
+(`*.migrated`) is read by nothing and can be deleted by hand.
+
 ### Automatic updates
 
 They are off, and nothing can turn them on yet. A Release exists only as a file attached to its

@@ -253,6 +253,40 @@ class ScopeTest(ProxyTest):
         self.store(entry("new.example", "work"))
         self.tunnel("new.example")
 
+    def test_the_text_files_from_before_the_records_allow_nothing(self):
+        # left on a Host from a Release before the records (#252): neither read nor removed
+        write(os.path.join(self.conf, "allowlist"), "# Base list\nold.example\n")
+        write(os.path.join(self.conf, "allowlist-work"), "own.example\n")
+        self.start()
+        for host in ("old.example", "own.example"):
+            with self.subTest(host=host):
+                self.assertTrue(self.refused(host))
+                self.assertIn(f"[work] BLOCKED {host} (not on the Allowlist)\n", self.log())
+
+    def test_the_text_files_from_before_the_records_do_not_stand_in_for_a_lost_store(self):
+        self.store(entry("a.example", "work"))
+        self.start()
+        self.tunnel("a.example")
+        os.remove(os.path.join(self.conf, "allowlist.json"))
+        write(os.path.join(self.conf, "allowlist"), "old.example\n")
+        write(os.path.join(self.conf, "allowlist-work"), "own.example\n")
+        time.sleep(SETTLE)
+        for host in ("old.example", "own.example"):
+            with self.subTest(host=host):
+                self.assertTrue(self.refused(host))
+        # neither read nor removed
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "allowlist")))
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "allowlist-work")))
+
+    def test_the_watchlist_text_file_from_before_the_records_does_not_stand_in_at_the_start(self):
+        # a proxy started after an update, where a Host from before the records has only it
+        os.remove(os.path.join(self.conf, "watchlist.json"))
+        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil # Test\n")
+        self.open_web()
+        self.start()
+        self.assertTrue(self.refused("free.example"))
+        self.assertIn("[work] BLOCKED free.example (Watchlist unreadable)\n", self.log())
+
 
 class ExpiryTest(ProxyTest):
     def test_expired_entry_stops_new_connections_but_the_open_tunnel_continues(self):

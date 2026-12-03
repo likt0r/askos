@@ -160,7 +160,7 @@ class RulesTest(unittest.TestCase):
 # --- Seam C: a regex Allowlist entry in the proxy ---------------------------------------
 
 class AllowlistProxyTest(allowlist_tests.ProxyTest):
-    """The proxy of VM work; the Watchlist (its text file) has exfil.example (exfil)."""
+    """The proxy of VM work; the Watchlist has exfil.example (exfil)."""
 
     def test_a_pattern_allows_what_it_matches_and_the_log_names_it(self):
         self.store(rx(MIRRORS))
