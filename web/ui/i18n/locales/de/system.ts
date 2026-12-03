@@ -201,7 +201,7 @@ export default {
       warnings: {
         maintenance_timer_missing: {
           title: 'Der Timer des Wartungsfensters fehlt',
-          description: 'Einmal sudo agentbox regenerate auf dem Host ausführen: Das legt den Timer an. Bis dahin führt ein Host, der von einem früheren Release aktualisiert wurde, das Wartungsfenster mit dem Timer seiner alten Reset-Prüfung aus, zur alten Reset-Zeit.',
+          description: 'Einmal sudo agentbox regenerate auf dem Host ausführen: Das legt den Timer an.',
         },
         builds_on_host: {
           title: 'Builds laufen als root auf dem Host',

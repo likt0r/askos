@@ -842,7 +842,7 @@ describe('System page: services', () => {
   it('warns while the timer of the Maintenance window is missing, in the user\'s language', async () => {
     const { wrapper, es } = await openSystem()
     const message = 'The timer of the Maintenance window (agentbox-maintenance.timer) is missing: sudo agentbox regenerate creates it'
-    es.emit('services', { units: [unit('agentbox-weekly.timer', 'running')], warnings: [{ code: 'maintenance_timer_missing', message }] })
+    es.emit('services', { units: [unit('agentbox-feeds.timer', 'running')], warnings: [{ code: 'maintenance_timer_missing', message }] })
     await flushPromises()
     const warning = wrapper.find('[data-testid="services-warning"]')
     expect(warning.attributes('data-code')).toBe('maintenance_timer_missing')

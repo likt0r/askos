@@ -1792,20 +1792,12 @@ after now), that is, this turn ran already (two timers, a re-trigger); it record
 `maintenance.skipped` (reason `already-ran`) instead, and `--json` prints `{"steps": [],
 "already_ran": true}` (`already_ran` is `false` when the window ran). A catch-up hours late
 counts for the turn it catches up, so the next regular turn runs, also across midnight (a
-window of 23:00 caught up at 00:30, then the next at 23:00), and until `regenerate` the old
-timer's window at the old `reset_time` counts for the turn of `maintenance_time` two hours
-before it. `agentbox maintenance` by hand always runs and does not count for the timer. The
-weekly rebuild is judged by date alone, not by the clock time the window begins at (until
-`regenerate` that is the old `reset_time`, which may be before `maintenance_time`). The Feeds keep their own timer (boot plus 10 minutes, then every
+window of 23:00 caught up at 00:30, then the next at 23:00). `agentbox maintenance` by hand
+always runs and does not count for the timer. The weekly rebuild is judged by date alone, not
+by the clock time the window begins at. The Feeds keep their own timer (boot plus 10 minutes, then every
 `feed_interval_hours`) for a Host that is awake for long. The Container image cleanup is no
-step of the window: its own timer runs it every hour (see VMs). `maintenance_time` replaced
-`reset_time` and `rebuild_time` and the three timers of before (`agentbox-weekly`,
-`agentbox-rebuild`, `agentbox-versions.timer`). The old Reset check's `agentbox-weekly.timer`
-runs `agentbox --actor=timer weekly-check` at the old `reset_time`: as long as the window's
-timer is missing, `weekly-check` called by the timer runs the whole window instead of the Reset
-check alone, so maintenance goes on without a gap, at the old Reset time, until `regenerate`. `regenerate`
-writes the window's timer and deletes whatever is left of the old ones; after that, and by hand
-at any time, `weekly-check` is the Reset check alone. While the window's timer is missing on a
+step of the window: its own timer runs it every hour (see VMs). `agentbox reset-check` runs
+the Reset check alone, by hand, whoever calls it. While the window's timer is missing on a
 Host whose timers `regenerate` wrote before, `agentbox status` (text, and `host_warnings` with
 `--json`) and the Control Room's System page (the `services` event's `warnings`) say so, with
 the code `maintenance_timer_missing`, and that `sudo agentbox regenerate` creates it.
@@ -1885,9 +1877,8 @@ One timeline of what happened on the Host and who caused it, kept in journald
   GitHub owners or the GitHub App is of kind `credentials`, described without the secret.
 - Other events are recorded where they happen: sign-ins by the Control Room, each step of the
   Maintenance window (`maintenance.<step>`) and the automatic
-  Resets and postponed ones (with the reason) of its Reset check by `maintenance` (`weekly-check`
-  runs that check on its own, except as the old Reset timer's call before `regenerate`, see
-  Maintenance window), the start of an automatic
+  Resets and postponed ones (with the reason) of its Reset check by `maintenance` (`reset-check`
+  runs that check on its own, see Maintenance window), the start of an automatic
   update (`build.automatic`) by `check-versions`, the Container image cleanup of a VM that
   removed something or failed (the same failure in consecutive runs once) by
   `cleanup-container-images` (actor `timer`), the outcome of

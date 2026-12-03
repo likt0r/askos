@@ -170,10 +170,9 @@ Controls the agent VMs on this Host.
                                                      Builds of each Image with an update), the weekly rebuild
                                                      on rebuild_day, then the Reset check, each step after the
                                                      one before and its Builds have finished
-  agentbox weekly-check [--json]                     the Reset check of the Maintenance window on its own: Reset
+  agentbox reset-check [--json]                      the Reset check of the Maintenance window on its own: Reset
                                                      old VMs when idle; with auto_update also VMs whose Image
-                                                     has a newer Build. Run by the old Reset timer while the
-                                                     window's timer is missing: the whole window
+                                                     has a newer Build
   agentbox cleanup-container-images [--json]         (timer, hourly) in each running VM with the Container
                                                      image cleanup on, remove the Container images no
                                                      container uses that were not used for its days

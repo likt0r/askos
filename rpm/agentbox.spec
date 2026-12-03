@@ -190,8 +190,7 @@ fi
 %systemd_preun agentbox-web.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
 # removal only: the units agentbox regenerate wrote to /etc/systemd/system run programs of
 # this package: per VM the proxy, the token service, its Anthropic route and the Orca port, and the Maintenance
-# window, the Feeds, the Builds and the version check (and the timers of before the
-# Maintenance window, should any be left). They are disabled, stopped and deleted with it, and systemd forgets
+# window, the Feeds, the Builds and the version check. They are disabled, stopped and deleted with it, and systemd forgets
 # them, so none is left enabled pointing at a removed program; agentbox setup writes them again after a new
 # install. Running instances of the templates end with their connection or Build. The
 # Host's records and state in /etc/agentbox and /var/lib/agentbox, its VMs and their

@@ -124,7 +124,7 @@ def agent_states(ctx):
         return None
     r = orca_cli(ctx, "worktree", "ps", "--json", "--environment", ctx, stderr=subprocess.DEVNULL)
     # A failing Orca CLI means unknown. (The Bash version printed "?" twice
-    # here, which broke `status`, and weekly-check went on to reset.)
+    # here, which broke `status`, and the Reset check went on to reset.)
     if r.returncode != 0:
         return None
     try:
@@ -502,17 +502,6 @@ def focus_cmd(args):
     if as_json:
         print(json.dumps({"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others],
                           "message": message(lines)}))
-
-
-def weekly_check(args):
-    """agentbox weekly-check [--json]: the Reset check of the Maintenance window (reset_check),
-    on its own."""
-    as_json = "--json" in args
-    results, failed = reset_check(as_json)
-    if as_json:
-        print(json.dumps(results))
-    if failed:
-        raise Fail("", failed, error="action_failed", raw=True)
 
 
 def reset_check(as_json=False):

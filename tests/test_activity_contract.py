@@ -107,8 +107,8 @@ HARVESTED = {
         "SecretTest.test_pairing_code",
         "SecretTest.test_refused_claude_token_echoed_back",
         "SecretTest.test_vm_secrets_by_name_without_their_value",
-        "WeeklyCheckTest.test_reset_and_postponed_with_reason",
-        "WeeklyCheckTest.test_resets_onto_a_newer_build_have_the_reason_update",
+        "ResetCheckTest.test_reset_and_postponed_with_reason",
+        "ResetCheckTest.test_resets_onto_a_newer_build_have_the_reason_update",
     ),
     "test_alert_watch": (
         "PauseTest.test_a_failed_pause_is_recorded",

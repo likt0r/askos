@@ -391,10 +391,8 @@ class SnapshotTest(WatchTest):
         self.assertIs(self.event("services", lambda d: not d["updating"])["updating"], False)
 
     def test_services_say_when_the_maintenance_window_s_timer_is_missing(self):
-        # an update from before the Maintenance window, before regenerate: the old Reset timer is
-        # there, the window's is not
-        for name in ("agentbox-weekly.timer", "agentbox-feeds.timer"):
-            open(self.path("etc/systemd/system/" + name), "w").close()
+        # a Host regenerate set up (the Feeds' timer is there) without the window's timer
+        open(self.path("etc/systemd/system/agentbox-feeds.timer"), "w").close()
         self.start()
         [warning] = self.event("services")["warnings"]
         self.assertEqual(warning["code"], "maintenance_timer_missing")

@@ -13,9 +13,8 @@ pool of their disks, and the journald
 namespace of Activity with its retention, the timer of the Maintenance window (maintenance
 time; maintenance.py) and of the Feeds (feed interval) with the Feeds service (young-domain
 days), the unit of the Builds and the services of the version check (versions.py), all from
-the Settings; what is left of the timers the Maintenance window replaced goes. In Network
-mode it adds the firewall rules of the SSH ports before any SSH port listens on every address
-(firewall.py), so an update needs no setup for them. Running it
+the Settings. In Network mode it adds the firewall rules of the SSH ports before any SSH port
+listens on every address (firewall.py), so an update needs no setup for them. Running it
 again changes nothing unless a record or the retention changed. What was written but not applied
 when a run failed (firewall rules, units) is applied by the next run.
 """
@@ -955,12 +954,6 @@ Persistent=true
 WantedBy=timers.target
 """
 
-# the timers of before the Maintenance window (#49) and the services only they started;
-# regenerate removes whatever is left of them
-RETIRED_TIMERS = ("agentbox-weekly.timer", "agentbox-rebuild.timer", "agentbox-versions.timer")
-RETIRED_SERVICES = ("agentbox-weekly.service", "agentbox-rebuild.service")
-
-
 def _feeds(values):
     """The units of the Feeds, from the Settings. A changed unit is loaded and its timer
     restarted, so the new interval applies at once (a restarted timer fetches the lists at
@@ -981,9 +974,6 @@ def _feeds(values):
 
 def _builds():
     """The unit of the Builds. Returns whether it changed."""
-    if os.path.exists(_pending("rebuild")):        # its marker before the Maintenance window (#49)
-        mark_pending("builds")
-        os.remove(_pending("rebuild"))
     _write_if_changed(os.path.join(paths.SYSTEMD, BUILD_UNIT), BUILD_SERVICE.encode(), 0o644, "builds")
     return apply_pending("builds", "daemon-reload")
 
@@ -1010,7 +1000,7 @@ def _versions(values):
 
 
 def _maintenance(values):
-    """The Maintenance window at maintenance_time (#49), and the timers it replaced taken away.
+    """The Maintenance window at maintenance_time (#49).
     The timer is Persistent: reloaded or restarted while its last run lies before today's new
     time, systemd would catch that run up at once (tried on titan with the Reset timer before
     it). A changed timer is stopped first and started with its stamp set to now, so it waits for
@@ -1033,25 +1023,8 @@ def _maintenance(values):
         programs.systemctl("daemon-reload")
     if service:
         os.remove(_pending("maintenance"))
-    state_files.remove(_pending("versions-timer"), fail=False)      # a marker of a retired timer
     programs.systemctl("enable", "--now", f"{MAINTENANCE}.timer")
-    return _retire() or timer or service
-
-
-def _retire():
-    """The timers of before the Maintenance window disabled and stopped, they and their services
-    deleted, and forgotten by systemd. A run of their service that is under way finishes. Whether
-    there were any."""
-    timers = [t for t in RETIRED_TIMERS if os.path.exists(os.path.join(paths.SYSTEMD, t))]
-    services = [u for u in RETIRED_SERVICES if os.path.exists(os.path.join(paths.SYSTEMD, u))]
-    if not timers and not services:
-        return False
-    if timers:
-        programs.systemctl("disable", "--now", *timers)
-    for name in timers + services:
-        state_files.remove(os.path.join(paths.SYSTEMD, name), fail=False)
-    programs.systemctl("daemon-reload")
-    return True
+    return timer or service
 
 
 # what each VM reaches on the Host's address in its network besides the token service: the

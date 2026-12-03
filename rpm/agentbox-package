@@ -26,13 +26,11 @@ code_before=/run/agentbox-proxy-code
 restart_pending=/run/agentbox-proxy-restart
 units_dir=/etc/systemd/system
 # the unit files agentbox regenerate writes (tests/test_rpm_upgrade.py checks this list against
-# what it writes), and those of the timers it takes away (generate.RETIRED_TIMERS)
+# what it writes)
 generated="agentbox-proxy-*.socket agentbox-proxy-*.service agentbox-ghvm-*.socket agentbox-ghvm-*@.service
            agentbox-claude-*.socket agentbox-claude-*@.service agentbox-gui-*.socket agentbox-gui-*@.service agentbox-maintenance.timer
            agentbox-maintenance.service agentbox-feeds.timer agentbox-feeds.service
-           agentbox-build@.service agentbox-versions.service agentbox-versions-fetch.service
-           agentbox-weekly.timer agentbox-weekly.service agentbox-rebuild.timer agentbox-rebuild.service
-           agentbox-versions.timer"
+           agentbox-build@.service agentbox-versions.service agentbox-versions-fetch.service"
 
 case $1 in
     sudoers-check)

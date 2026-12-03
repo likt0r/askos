@@ -149,7 +149,7 @@ class CheckoutTest(unittest.TestCase):
 
     def test_commands_that_change_the_host_refuse_before_anything_runs(self):
         for args in (["regenerate"], ["set-settings", "maintenance_time=05:00"], ["create", "lab"], ["setup"],
-                     ["weekly-check"], ["maintenance"], ["build", "base"], ["allow", "work", "example.org"],
+                     ["reset-check"], ["maintenance"], ["build", "base"], ["allow", "work", "example.org"],
                      ["pair", "work"]):
             with self.subTest(args=args):
                 self.assertEqual(self.main(*args), (

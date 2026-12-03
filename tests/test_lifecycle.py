@@ -1,4 +1,4 @@
-"""status, start, wake, pause, reset, restart, focus, weekly-check and observe,
+"""status, start, wake, pause, reset, restart, focus, reset-check and observe,
 and what agentbox setup sets up for a Host shutdown.
 
 The real CLI runs with AGENTBOX_ROOT pointing at a temporary root and fake
@@ -615,17 +615,17 @@ class FocusTest(LifecycleTest):
                                            "message": "all VMs wake up again when needed"})
 
 
-class WeeklyCheckTest(LifecycleTest):
+class ResetCheckTest(LifecycleTest):
     def disk(self, ctx, days=0.0, backing=CURRENT_BASE, mtime=None):
         """A System disk on the Image's current Build: only its age makes a Reset due
-        (WeeklyUpdateTest: a newer Build)."""
+        (ResetCheckUpdateTest: a newer Build)."""
         LifecycleTest.disk(self, ctx, days, backing, mtime)
 
     def test_old_and_stopped_is_reset_without_starting(self):
         self.scenario(vms={"work": {"state": "shut off"}})
         self.disk("work", days=8)
         self.disk("priv", days=6)
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "work: fresh System disk (base-20261101.qcow2)\n", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "work: fresh System disk (base-20261101.qcow2)\n", ""))
         self.assertEqual(self.vm_calls(), [("managedsave-remove", "agentbox-work"),
                                            ("qemu-img create", "work-system.qcow2")])
 
@@ -633,7 +633,7 @@ class WeeklyCheckTest(LifecycleTest):
         self.scenario(connections={"10.77.1.2:6801": 1}, orca={"work": {"worktrees": []}})
         self.disk("work", days=7 + 60 / DAY)
         self.observer("work")
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "work: Reset postponed (GUI connected)\n", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "work: Reset postponed (GUI connected)\n", ""))
         self.assertEqual(self.vm_calls(), [])
 
     def test_an_open_ssh_session_postpones(self):
@@ -642,10 +642,10 @@ class WeeklyCheckTest(LifecycleTest):
         self.scenario(connections={"10.77.1.2:22": 1}, orca={"work": {"worktrees": []}})
         self.disk("work", days=8)
         self.observer("work")
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "work: Reset postponed (SSH session open)\n", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "work: Reset postponed (SSH session open)\n", ""))
         self.assertEqual(self.vm_calls(), [])
         self.assertEqual([c["argv"][-1] for c in self.calls("ss")], ["( dst 10.77.1.2:6801 )", "( dst 10.77.1.2:22 )"])
-        _, out, _ = self.run_agentbox("weekly-check", "--json")
+        _, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertEqual([(r["vm"], r["action"], r["reason"]) for r in json.loads(out)],
                          [("work", "postponed", "ssh-connected"), ("priv", "skipped", "no-system-disk")])
 
@@ -653,7 +653,7 @@ class WeeklyCheckTest(LifecycleTest):
         self.scenario(ss_fails=["10.77.1.2:22"], orca={"work": {"worktrees": []}})
         self.disk("work", days=8)
         self.observer("work")
-        code, out, _ = self.run_agentbox("weekly-check", "--json")
+        code, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertEqual((code, json.loads(out)[0]["reason"], json.loads(out)[0]["message"]),
                          (0, "gui-unknown", "work: Reset postponed (SSH sessions unknown)"))
         self.assertEqual(self.vm_calls(), [])
@@ -663,14 +663,14 @@ class WeeklyCheckTest(LifecycleTest):
         self.disk("work", days=10)
         self.disk("priv", days=10)
         self.observer("work", "priv")
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, (
+        self.assertEqual(self.run_agentbox("reset-check"), (0, (
             "work: Reset postponed (agents: waiting=1 working=2)\n"
             "priv: fresh System disk (base-20261101.qcow2)\npriv started\n"), ""))
         self.assertEqual([c for c in self.vm_calls() if c[1].startswith("agentbox-work")], [])
 
     def test_unknown_agents_postpone(self):
         self.disk("work", days=10)                      # no Observer: agents unknown
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "work: Reset postponed (agents: ?)\n", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "work: Reset postponed (agents: ?)\n", ""))
         self.assertEqual(self.vm_calls(), [])
 
     def test_orca_not_answering_postpones(self):
@@ -678,21 +678,21 @@ class WeeklyCheckTest(LifecycleTest):
         self.scenario(orca={"work": {"exit": 1}})
         self.disk("work", days=10)
         self.observer("work")
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "work: Reset postponed (agents: ?)\n", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "work: Reset postponed (agents: ?)\n", ""))
         self.assertEqual(self.vm_calls(), [])
 
     def test_idle_is_reset_and_started(self):
         self.scenario(orca={"priv": {"worktrees": [{"agents": [{"state": "waiting"}]}]}})
         self.disk("priv", days=10)
         self.observer("priv")
-        self.assertEqual(self.run_agentbox("weekly-check"),
+        self.assertEqual(self.run_agentbox("reset-check"),
                          (0, "priv: fresh System disk (base-20261101.qcow2)\npriv started\n", ""))
         self.assertEqual(self.vm_calls(), [("managedsave-remove", "agentbox-priv"), ("shutdown", "agentbox-priv"),
                                            ("qemu-img create", "priv-system.qcow2"), ("start", "agentbox-priv")])
 
     def test_young_or_missing_disks_are_left_alone(self):
         self.disk("work", days=6.9)
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "", ""))
         # only read which Build the System disks came from (auto_update)
         self.assertEqual([c for c in self.calls() if not (c["cmd"] == "qemu-img" and c["argv"][0] == "info")], [])
 
@@ -700,7 +700,7 @@ class WeeklyCheckTest(LifecycleTest):
         self.scenario(vms={"work": {"state": "shut off"}}, connections={"10.77.2.2:6802": 1})
         self.disk("work", days=8)
         self.disk("priv", days=8)
-        code, out, _ = self.run_agentbox("weekly-check", "--json")
+        code, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out), [
             {"vm": "work", "action": "reset", "reason": "stopped", "update": None,
@@ -711,7 +711,7 @@ class WeeklyCheckTest(LifecycleTest):
         os.remove(self.system_disk("work"))
         self.disk("priv", days=1)
         self.scenario()
-        _, out, _ = self.run_agentbox("weekly-check", "--json")
+        _, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertEqual(json.loads(out), [
             {"vm": "work", "action": "skipped", "reason": "no-system-disk", "update": None, "message": None},
             {"vm": "priv", "action": "skipped", "reason": "recent", "update": None, "message": None},
@@ -722,12 +722,12 @@ class WeeklyCheckTest(LifecycleTest):
         self.disk("work", days=8)
         self.disk("priv", days=8)
         self.observer("work")
-        _, out, _ = self.run_agentbox("weekly-check", "--json")
+        _, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertEqual([(r["action"], r["reason"]) for r in json.loads(out)],
                          [("postponed", "agents-working"), ("postponed", "agents-unknown")])
 
 
-class WeeklyUpdateTest(LifecycleTest):
+class ResetCheckUpdateTest(LifecycleTest):
     """With auto_update on (the default, #114), the daily check also resets a VM whose Image has
     a newer current Build than its System disk, however young the disk, by the same idle rules;
     pinned VMs are left alone. With it off, only the age counts, as before."""
@@ -737,7 +737,7 @@ class WeeklyUpdateTest(LifecycleTest):
         self.disk("priv", days=1, backing=CURRENT_BASE)       # on the current Build: nothing to do
 
     def check(self):
-        code, out, err = self.run_agentbox("weekly-check", "--json")
+        code, out, err = self.run_agentbox("reset-check", "--json")
         self.assertEqual(code, 0, err)
         return {r["vm"]: r for r in json.loads(out)}
 
@@ -745,7 +745,7 @@ class WeeklyUpdateTest(LifecycleTest):
         self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": "waiting"}]}]}})
         self.disk("work", days=1, backing=OLD_BASE)
         self.observer("work")
-        self.assertEqual(self.run_agentbox("weekly-check"),
+        self.assertEqual(self.run_agentbox("reset-check"),
                          (0, "work: fresh System disk (base-20261101.qcow2)\nwork started\n", ""))
         self.assertEqual(self.vm_calls(), [("managedsave-remove", "agentbox-work"), ("shutdown", "agentbox-work"),
                                            ("qemu-img create", "work-system.qcow2"), ("start", "agentbox-work")])
@@ -801,7 +801,7 @@ class WeeklyUpdateTest(LifecycleTest):
         self.write("etc/agentbox/settings.json", '{"auto_update": false}')
         self.scenario(vms={"work": {"state": "shut off"}})
         self.disk("work", days=1, backing=OLD_BASE)
-        self.assertEqual(self.run_agentbox("weekly-check"), (0, "", ""))
+        self.assertEqual(self.run_agentbox("reset-check"), (0, "", ""))
         self.disk("work", days=8, backing=OLD_BASE)
         result = self.check()["work"]
         self.assertEqual((result["action"], result["reason"], result["update"]), ("reset", "stopped", None))
@@ -858,11 +858,11 @@ class ObserveTest(LifecycleTest):
             "message": "work: the Host observes Orca in the VM. Agents: waiting=1 working=2"})
 
 
-class WeeklyCheckFailSafeTest(LifecycleTest):
-    """weekly-check postpones when it cannot tell whether a laptop is attached, and
+class ResetCheckFailSafeTest(LifecycleTest):
+    """reset-check postpones when it cannot tell whether a laptop is attached, and
     one failing VM does not stop the check of the others."""
 
-    disk = WeeklyCheckTest.disk
+    disk = ResetCheckTest.disk
 
     def test_unknown_gui_state_postpones(self):
         self.disk("priv", days=8)
@@ -870,7 +870,7 @@ class WeeklyCheckFailSafeTest(LifecycleTest):
         self.observer("priv")
         self.scenario(vms={"priv": {"state": "running"}, "work": {"state": "shut off"}}, ss_fails=True,
                       orca={"priv": {"worktrees": []}})
-        code, out, _ = self.run_agentbox("weekly-check", "--json")
+        code, out, _ = self.run_agentbox("reset-check", "--json")
         result = {r["vm"]: r for r in json.loads(out)}
         self.assertEqual(result["priv"]["action"], "postponed")
         self.assertEqual(result["priv"]["reason"], "gui-unknown")
@@ -881,7 +881,7 @@ class WeeklyCheckFailSafeTest(LifecycleTest):
         self.disk("work", days=8)
         self.disk("priv", days=8)
         self.scenario(state="shut off")
-        code, out, err = self.run_agentbox("weekly-check", "--json")
+        code, out, err = self.run_agentbox("reset-check", "--json")
         self.assertNotEqual(code, 0)
         result = {r["vm"]: r for r in json.loads(out)}
         self.assertEqual(set(result), {"work", "priv"})
@@ -893,7 +893,7 @@ class WeeklyCheckFailSafeTest(LifecycleTest):
         self.write("etc/agentbox/vms/lab.json", '{"name": "lab"')
         self.disk("work", days=1)
         self.disk("priv", days=1)
-        code, out, _ = self.run_agentbox("weekly-check", "--json")
+        code, out, _ = self.run_agentbox("reset-check", "--json")
         self.assertNotEqual(code, 0)
         result = {r["vm"]: r for r in json.loads(out)}
         self.assertEqual((result["work"]["action"], result["priv"]["action"]), ("skipped", "skipped"))
