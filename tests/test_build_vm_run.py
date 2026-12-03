@@ -652,7 +652,8 @@ class NetworkTest(BuildVmTest):
         self.in_vm()
         self.forget_calls()
         import fcntl
-        lock = os.open(self.path("var/lib/agentbox/locks/build-run.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        os.makedirs(self.path("var/lib/agentbox/locks/var/lib/agentbox"), exist_ok=True)
+        lock = os.open(self.path("var/lib/agentbox/locks/var/lib/agentbox/build-run.lock"), os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertNotIn("removed", self.ok("set-settings", "build_vm=false"))
@@ -1470,7 +1471,8 @@ class CountTest(BuildVmTest):
 
     def test_while_a_build_runs_the_count_is_unknown_and_never_waits(self):
         self.counted({"exit": 100, "stdout": self.LIST})
-        lock = os.open(self.path("var/lib/agentbox/locks/build-run.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        os.makedirs(self.path("var/lib/agentbox/locks/var/lib/agentbox"), exist_ok=True)
+        lock = os.open(self.path("var/lib/agentbox/locks/var/lib/agentbox/build-run.lock"), os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, lock)
         import fcntl
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1502,18 +1504,19 @@ class CountTest(BuildVmTest):
         self.assertEqual(self.waiters(), 0)          # the Build let its claim go once it held the lock
 
     def lock(self, name, kind):
-        """agentbox's lock `name` (state_files: var/lib/agentbox/locks/<name>.lock) taken by the
-        test as another process would: the open file, to close."""
+        """agentbox's lock of var/lib/agentbox/`name` (state_files.lock_file:
+        var/lib/agentbox/locks/var/lib/agentbox/<name>.lock) taken by the test as another process
+        would: the open file, to close."""
         import fcntl
-        os.makedirs(self.path("var/lib/agentbox/locks"), exist_ok=True)
-        fd = os.open(self.path(f"var/lib/agentbox/locks/{name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        os.makedirs(self.path("var/lib/agentbox/locks/var/lib/agentbox"), exist_ok=True)
+        fd = os.open(self.path(f"var/lib/agentbox/locks/var/lib/agentbox/{name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(fd, kind)
         return fd
 
     def waiters(self):
         """How many hold the want lock shared (/proc/locks): Build runs waiting for the run lock."""
         try:
-            inode = os.stat(self.path("var/lib/agentbox/locks/build-wanted.lock")).st_ino
+            inode = os.stat(self.path("var/lib/agentbox/locks/var/lib/agentbox/build-wanted.lock")).st_ino
         except FileNotFoundError:
             return 0
         with open("/proc/locks") as f:

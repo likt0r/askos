@@ -368,7 +368,7 @@ class UnsetAndShowTest(EnvTest):
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
                "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
-        for lock, args in (("vms.lock", ("set-env", "work", "A=1")), ("work.json.lock", ("set-env", "work", "B=1")),
+        for lock, args in (("etc/agentbox/vms.lock", ("set-env", "work", "A=1")), ("etc/agentbox/vms/work.json.lock", ("set-env", "work", "B=1")),
                            ("lifecycle-work.lock", ("unset-env", "work", "A"))):
             with self.subTest(lock=lock):
                 before = self.record_env()
