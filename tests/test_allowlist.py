@@ -253,6 +253,16 @@ class ScopeTest(ProxyTest):
         self.store(entry("new.example", "work"))
         self.tunnel("new.example")
 
+    def test_the_text_files_from_before_the_records_allow_nothing(self):
+        # left on a Host from a Release before the records (#252): neither read nor removed
+        write(os.path.join(self.conf, "allowlist"), "# Base list\nold.example\n")
+        write(os.path.join(self.conf, "allowlist-work"), "own.example\n")
+        self.start()
+        for host in ("old.example", "own.example"):
+            with self.subTest(host=host):
+                self.assertTrue(self.refused(host))
+                self.assertIn(f"[work] BLOCKED {host} (not on the Allowlist)\n", self.log())
+
 
 class ExpiryTest(ProxyTest):
     def test_expired_entry_stops_new_connections_but_the_open_tunnel_continues(self):

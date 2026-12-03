@@ -755,6 +755,16 @@ class ProxyTest(unittest.TestCase):
         self.alert("free.example")
         self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
 
+    def test_the_text_files_from_before_the_records_do_not_stand_in_for_them(self):
+        # left on a Host from a Release before the records (#252): neither read nor removed
+        os.remove(os.path.join(self.conf, "watchlist.json"))
+        os.remove(os.path.join(self.conf, "legitimate.json"))
+        write(os.path.join(self.conf, "suspicious-domains"), "free.example    exfil\n")
+        write(os.path.join(self.conf, "legitimate-domains"), "free.example\n")
+        self.open_web()
+        self.alert("free.example")
+        self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
+
 
 # --- the self-test with records ---------------------------------------------------------
 
