@@ -755,15 +755,19 @@ class ProxyTest(unittest.TestCase):
         self.alert("free.example")
         self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
 
-    def test_the_text_files_from_before_the_records_do_not_stand_in_for_them(self):
+    def test_the_watchlist_text_file_from_before_the_records_does_not_stand_in_for_it(self):
         # left on a Host from a Release before the records (#252): neither read nor removed
         os.remove(os.path.join(self.conf, "watchlist.json"))
-        os.remove(os.path.join(self.conf, "legitimate.json"))
         write(os.path.join(self.conf, "suspicious-domains"), "free.example    exfil\n")
-        write(os.path.join(self.conf, "legitimate-domains"), "free.example\n")
         self.open_web()
         self.alert("free.example")
         self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
+
+    def test_the_legitimate_domains_text_file_from_before_the_records_does_not_stand_in_for_them(self):
+        # with the record, registry.example keeps the threat list's hit below it from an Alert
+        os.remove(os.path.join(self.conf, "legitimate.json"))
+        write(os.path.join(self.conf, "legitimate-domains"), "registry.example\n")
+        self.assertEqual(self.alert("cdn.registry.example"), ["threat"])
 
 
 # --- the self-test with records ---------------------------------------------------------

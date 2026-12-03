@@ -263,6 +263,15 @@ class ScopeTest(ProxyTest):
                 self.assertTrue(self.refused(host))
                 self.assertIn(f"[work] BLOCKED {host} (not on the Allowlist)\n", self.log())
 
+    def test_the_watchlist_text_file_from_before_the_records_does_not_stand_in_at_the_start(self):
+        # a proxy started after an update, where a Host from before the records has only it
+        os.remove(os.path.join(self.conf, "watchlist.json"))
+        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil # Test\n")
+        self.open_web()
+        self.start()
+        self.assertTrue(self.refused("free.example"))
+        self.assertIn("[work] BLOCKED free.example (Watchlist unreadable)\n", self.log())
+
 
 class ExpiryTest(ProxyTest):
     def test_expired_entry_stops_new_connections_but_the_open_tunnel_continues(self):

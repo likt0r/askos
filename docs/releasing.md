@@ -115,15 +115,24 @@ and no `agentbox` command runs.
 `rpm/upgrade-test.sh` checks all of this in CI: it updates an older Release on a Host in use to
 the RPM of the pull request, reinstalls it and removes it.
 
-### From a Release before 0.11.0
+### From a Host set up before 0.11.0
 
 Since 0.12.0 a Release no longer carries the state from before the records over (#252). A Host
-on a Release before 0.11.0 updates to 0.11.0 first and runs `sudo agentbox setup` there: it
-turns the text lists, `allowlist-<vm>` and `github/owners-*` into records and stops the timers
-from before the Maintenance window. Then it updates to 0.12.0 or later. A Host that skips this
-while its lists are still text files has no Allowlist and no Watchlist record: its proxies let
-nothing through, and `agentbox setup` does not seed them, since the Host is set up. The text files left over are neither read nor
-removed; they can be deleted by hand.
+whose last `sudo agentbox setup` ran on a Release before 0.11.0 updates to 0.11.0 first and runs
+`sudo agentbox setup` there: it turns the text lists, `allowlist-<vm>` and `github/owners-*`
+into records and stops the timers from before the Maintenance window. Then it updates to 0.12.0
+or later. A Host is ready for that when `/etc/agentbox` holds `allowlist.json`,
+`watchlist.json` and `legitimate.json`, and `systemctl list-timers 'agentbox-*'` shows no
+`agentbox-weekly`, `agentbox-rebuild` or `agentbox-versions` timer.
+
+A Host that skips this while its lists are still text files has no Allowlist and no Watchlist
+record: its proxies let nothing through, its VMs get no GitHub token for the owners of
+`github/owners-*`, and the old `agentbox-weekly.timer` fails, since its command is gone.
+`agentbox setup` does not seed the records, since the Host is set up. Its text files are then its
+only lists and stay as they are: installing 0.11.0 again (`sudo dnf downgrade
+./agentbox-0.11.0-1.fc$(rpm -E %fedora).noarch.rpm`), running `sudo agentbox setup` and
+updating again turns them into records. On a Host that took 0.11.0's setup, what is left over
+(`*.migrated`) is read by nothing and can be deleted by hand.
 
 ### Automatic updates
 
