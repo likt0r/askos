@@ -569,9 +569,9 @@ class TurnTest(unittest.TestCase):
                 # a window two hours after maintenance_time counts for that turn
                 ("02:00", (2026, 11, 17, 4, 0), (2026, 11, 16, 4, 0), False),
                 ("02:00", (2026, 11, 17, 4, 1), (2026, 11, 17, 4, 0), True),
-                ("02:00", (2026, 11, 17, 10, 0), (2026, 11, 17, 4, 0), True),   # regenerate's timer, same turn
+                ("02:00", (2026, 11, 17, 10, 0), (2026, 11, 17, 4, 0), True),   # later the same day: a new turn
                 ("02:00", (2026, 11, 18, 2, 0), (2026, 11, 17, 4, 0), False),
-                ("23:00", (2026, 11, 17, 1, 0), (2026, 11, 16, 1, 0), False),   # reset_time 01:00
+                ("23:00", (2026, 11, 17, 1, 0), (2026, 11, 16, 1, 0), False),   # a window that ran at 01:00
                 ("23:00", (2026, 11, 17, 23, 0), (2026, 11, 17, 1, 0), False),
                 # a window "after now" only a clock set back shows: no reason to skip
                 ("02:00", (2026, 11, 16, 3, 0), (2026, 11, 16, 9, 0), False)):

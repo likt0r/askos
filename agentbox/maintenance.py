@@ -109,8 +109,7 @@ def rebuild_due(now, day, last, changed=None):
     """Whether a window that began at `now` (epoch seconds, local time) starts the weekly rebuild:
     day (of DAYS) is rebuild_day, last the date of the last weekly rebuild a window started (None:
     never), changed the date rebuild_day was last changed (None: unknown). Judged by dates alone,
-    not by the clock time of the window (that is maintenance_time, or until `regenerate` the old
-    reset_time, which may be earlier in the day): due on rebuild_day itself unless a rebuild began
+    not by the clock time of the window (maintenance_time): due on rebuild_day itself unless a rebuild began
     that day; on another day only when the latest rebuild_day was missed, that is, it lies after the
     last rebuild and after the last change of rebuild_day (a day that only became rebuild_day by
     that change was none when its window ran), so a missed one is caught up by the next window,
