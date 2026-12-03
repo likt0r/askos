@@ -633,10 +633,8 @@ flowchart LR
   `agentbox` CLI writes it (`allow`, `disallow`, `extend`, `make-permanent`, `set-note`);
   a broken file, also one with a single broken or second entry (the proxy checks the
   entries as the CLI does, `agentbox/list_records.py`), leaves the proxy with the entries it
-  read before, and a proxy that starts with one allows nothing until it is fixed. `agentbox
-  migrate-allowlist` (run by `agentbox setup`) took over the earlier files
-  `/etc/agentbox/allowlist` and `allowlist-<vm>`, every entry of them, and moved them aside
-  as `*.migrated`; until then the proxy reads those.
+  read before, and a proxy that starts with one allows nothing until it is fixed. A missing
+  file allows nothing; a new Host starts with the Release's (below).
 - **Strong Signals always block**
   ([ADR 0021](docs/adr/0021-strong-signals-always-block.md)): the proxy classifies every
   destination on every connection and blocks one with a strong **Signal** whatever would allow
@@ -819,8 +817,7 @@ Both hand-kept lists are records on the Host, like the Allowlist
   `legitimate-add`, …), and every change is an Activity entry.
 - The classifier re-reads a record when it changes. For the Signals a broken record keeps
   its last good state. A Watchlist that cannot be read (`watchlist.json` broken, also in a
-  single entry such as an unknown category, or missing without the text file from before)
-  makes the proxy let nothing through, Allowlist entries included, also when it still holds an
+  single entry such as an unknown category, or missing) makes the proxy let nothing through, Allowlist entries included, also when it still holds an
   older state: it logs `BLOCKED <host> (Watchlist unreadable)` and closes every tunnel
   ([Network](#network)). The Watchlist commands and `open-web` refuse
   with the reason until it is fixed, and `agentbox watchlist` shows it in place of the
@@ -828,8 +825,9 @@ Both hand-kept lists are records on the Host, like the Allowlist
   connections again, so the Control Room cannot), and `agentbox setup` does not refill it from
   the Release. A broken record of the Legitimate domains, also in a single entry, only adds
   Signals, so the proxy keeps its last good state (without one, only the built-in domains count);
-  the self-test fails on it, `agentbox` refuses the Legitimate-domain commands with the reason,
-  and `migrate-lists` with nothing to migrate only warns.
+  the self-test fails on it, and `agentbox` refuses the Legitimate-domain commands with the
+  reason. A missing one is empty: only the built-in domains count until `legitimate-add` creates
+  it.
 - A change that would make a destination with strong Signals reachable needs `--force`, which
   the Control Room never passes: lifting the Signal is the only way to let such a destination
   through. That covers removing or weakening a strong
@@ -837,18 +835,22 @@ Both hand-kept lists are records on the Host, like the Allowlist
   above it included) or threat-intelligence entries at or below it, also those a Legitimate
   domain of the Host lifts now (that one can go again), or any while the threat-intelligence
   list has not been fetched.
-- `proxy/suspicious-domains` and `proxy/legitimate-domains` in the repository (in the RPM under
-  `/usr/share/agentbox/lists`) only fill a new Host: `agentbox setup` installs
-  them only where there is no record, no text file and no `*.migrated` file, and `agentbox
-  migrate-lists` takes them over into the records. The migration
-  never weakens an entry: a domain listed twice keeps its strongest category, and lines the
-  records cannot take (an unknown category such as `threat`, an invalid name) leave it to
-  `migrate-lists` on the Host, which names them; a change from the Control Room refuses then. A record
-  lost after the migration stays missing, and setup says how to restore it (from a
-  backup, or the state of the migration from the `*.migrated` file): the repository's list
-  would be stale and let the proxy pass connections again. Where neither the Watchlist record
-  nor its text file exists, `migrate-lists` creates no Watchlist, because an empty one would let
-  the proxy pass connections with nothing on it.
+- The Release brings the records a new Host starts with: `proxy/allowlist.json`,
+  `proxy/watchlist.json` and `proxy/legitimate.json` in the repository (in the RPM under
+  `/usr/share/agentbox/lists`), each entry `added_by` `release`. `agentbox setup` writes each one
+  only on a first setup, while there is no Host setup (`/etc/agentbox/host.json`), and only where
+  the Host has no record of that list, with the time of that setup as when its entries were
+  added; it never overwrites a record. After that only `agentbox` changes them, and changes to the
+  Release's lists no longer reach the Host. A record a Host set up already lost stays missing,
+  and setup says so on every run: the Release's list would be stale, and its Watchlist would let
+  the proxy pass connections again. The Release's Allowlist allows every VM the code hosts, AI
+  providers, package registries and distributions the agents need; its Watchlist holds domains
+  used in incidents (exfiltration, C2, phishing, payloads; the incident or report as the entry's
+  source) and common services for those categories; its Legitimate domains are only domains
+  whose operator controls them itself, no hosts for arbitrary user content (`amazonaws.com`,
+  `pages.dev`, `vercel.app`, `jsdelivr.net`, …), and none of the built-in ones. Hosts set up
+  before these records keep the entries they took over from the text lists of that time,
+  `added_by` `migration`.
 
 The feeds come from HaGeZi's repositories on GitHub
 ([ADR 0004](docs/adr/0004-own-security-services.md)): `wildcard/tif-onlydomains.txt` of
@@ -908,16 +910,15 @@ blocked.
 
 `agentbox setup` runs a self-test of the detection before it changes anything
 (`agentbox-suspicious --self-test`): it starts the proxy of the installed Release on a socket
-with the Host's lists plus test entries and small test lists (for each list its record,
-before the migration its text file, on a fresh Host the Release's), sends TLS ClientHellos and checks the Alerts and blocks it logs, without
+with the Host's lists plus test entries and small test lists (for each list its record, on a
+first setup without one the Release's; a record a Host set up already lost, empty), sends TLS ClientHellos and checks the Alerts and blocks it logs, without
 resolving any name. Besides its own test entries it checks one real Watchlist entry of the
 Host, so a list that does not load is noticed, and that a broken Watchlist lets nothing through.
 Its cases use names under `.example` besides the built-in Legitimate domains, and a Host
 entry covering one of them is expected as well, so ordinary entries cannot fail it. One case
 is a Feed hit on a `github.io` subdomain, another on a `claudeusercontent.com` subdomain, both
 counting as user content (above). It covers
-one Regex entry per list, in lists of only its own test entries (the text files from before
-the records have no patterns): a Watchlist pattern raises its Signal, a Legitimate pattern
+one Regex entry per list, in lists of only its own test entries: a Watchlist pattern raises its Signal, a Legitimate pattern
 lifts a weak Signal but not a strong one, a Harmless pattern stops an Alert, and an Allowlist
 pattern lets through neither a destination with strong Signals nor anything while the
 Watchlist cannot be read. Two domain entries on the Allowlist of those cases let through neither
@@ -1973,9 +1974,10 @@ certificate name, owner user) and does the Host steps, in this order
    and is kept in the Host setup. It has to be a person's account (a uid from `UID_MIN` of
    `/etc/login.defs`, a login shell, none of the package's service users): `libvirt` controls
    every VM.
-4. **Lists**, on a new Host only: the Allowlist, Watchlist and Legitimate domains of the
-   Release, only where there is neither the record nor its text file nor that file moved aside
-   (`*.migrated`); an empty list of Harmless marks.
+4. **Lists**: on a first setup (no Host setup yet, also after a first run that stopped before
+   writing it) the Allowlist, Watchlist and Legitimate domains of the Release, each only where
+   the Host has no record of it; on a Host set up already a missing record stays missing, with a
+   warning (see Detection); an empty list of Harmless marks.
 5. **Firewall zone `libvirt`**, which holds the bridges of the VM networks: ports 53
    (resolver), 443 (proxy), 9100 (token service) and 9101 (its Anthropic route) open, the service `ssh` removed.
 6. **VM network rules**: `agentbox-vmnet.service` enabled, so the rules that let a VM reach
@@ -1994,30 +1996,23 @@ certificate name, owner user) and does the Host steps, in this order
     the built-in default, on, and setup changes nothing. A stored value is never changed; a
     stored off is a warning on every run (see [Settings](#settings)). Before `regenerate`, which removes the
     build VMs' network while it is off.
-12. **`agentbox migrate`** and **`agentbox migrate-allowlist`**.
-13. **Certificate and password** of the Control Room: the certificate unless there is one; the
+12. **Certificate and password** of the Control Room: the certificate unless there is one; the
     password, a new one only with `--new-password` (see below).
-14. **Firewall for the home network**: in Network mode the rules of the Control Room's, the
+13. **Firewall for the home network**: in Network mode the rules of the Control Room's, the
     Orca and the SSH ports, before any of them listens on every address; none in Local-only.
     Every rule it adds and every rule of a Host setup `--force` replaces that the new one does
-    not have is noted under `/var/lib/agentbox/pending` for step 21, before the firewall changes.
-15. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
+    not have is noted under `/var/lib/agentbox/pending` for step 18, before the firewall changes.
+14. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
     definitions from the VM registry. It loads the VM network rules before it brings up a VM
     network, so steps 5 and 6 and the rules are in place before any VM can start.
-16. **Proxies**, only while there are text lists to migrate (`suspicious-domains`,
-    `legitimate-domains`): the running proxies restarted onto the installed code and the units
-    `regenerate` loaded. Code from before the records reads only those files and would go on
-    without the Host's Watchlist and Legitimate domains once the next step moves them aside.
-    A restart that fails stops setup before the lists move.
-17. **`agentbox migrate-lists`**.
-18. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
+15. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
     running sockets with group and mode of the drop-in, in place; the proxies and the Control
     Room restart when a socket's group changed, and in the next run when that restart failed
     (see Activity).
-19. **Feeds**: the first fetch started at once, while none has run yet.
-20. **Control Room**: `agentbox-web.service` enabled and started; restarted after a new Host
+16. **Feeds**: the first fetch started at once, while none has run yet.
+17. **Control Room**: `agentbox-web.service` enabled and started; restarted after a new Host
     setup, also by the run that goes on after one that stopped before this step.
-21. **Firewall rules taken back**: every rule step 14 noted that the recorded Host setup does
+18. **Firewall rules taken back**: every rule step 13 noted that the recorded Host setup does
     not need is removed, only now that `regenerate` has moved the Orca and SSH port sockets and
     the Control Room has restarted, so on a switch to Local-only no port listens on every
     address without its rules. A run that stops before leaves them in place, and running setup
@@ -2027,8 +2022,7 @@ certificate name, owner user) and does the Host steps, in this order
     removed while a VM being deleted still has its Orca or SSH port unit, which `regenerate`
     does not rebind: setup stops there and names the `agentbox delete` to finish first.
 
-The migrations run as commands of their own, each with its own Activity entry. Every step
-changes only what differs from how it should be and says what it changed
+Every step changes only what differs from how it should be and says what it changed
 (`--json`: `steps`), so a second run changes nothing; records of the Host (Settings, the VM
 registry, the lists, the certificate, the GitHub App) are never overwritten. On a Host that has
 a Host setup, `agentbox setup` without options keeps it and the password and does the steps
@@ -2116,7 +2110,7 @@ laptops.
 - **Abuse of an allowed service.** The proxy decides by the server name of the TLS handshake and
   passes whatever the connection then carries ([Network](#network)). A domain entry on the
   Allowlist covers every subdomain, a Regex entry every host its pattern matches, and the
-  entries a new Host starts with (`proxy/allowlist`) include GitHub, the AI providers, the
+  entries a new Host starts with (`proxy/allowlist.json`) include GitHub, the AI providers, the
   package registries and the container registries, all of which take uploads from anyone with an
   account: a commit, an issue, a package, an image, a file. Token scope limits only the tokens
   the box issues; a credential an attacker plants in a repository or an issue works from the VM

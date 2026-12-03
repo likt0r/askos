@@ -27,11 +27,6 @@ def lines(data):
     return parts
 
 
-def content_lines(path):
-    """The lines of a list file without comment and empty lines (bytes); [] when missing."""
-    return [l for l in lines(read(path, b"")) if l and not l.startswith(b"#")]
-
-
 _FAIL = object()
 
 

@@ -1,5 +1,4 @@
-"""The registry put to work: the one-time migration of work and priv into it,
-and the Host configuration of every VM generated from it.
+"""The registry put to work: the Host configuration of every VM generated from it.
 
 `agentbox regenerate` writes per VM the libvirt network, the sockets and services of
 the proxy, the token service and its Anthropic route, the Orca port forwarder, the SSH port
@@ -24,18 +23,14 @@ import os
 import re
 import stat
 import sys
-import time
 
 from . import activity, build_vm_run, firewall, footprint, hostsetup, paths, programs, registry, settings, sshkeys
 from . import domain_args, hostfacts, state_files
-from . import states, times, versions, virsh, vmenv
+from . import states, versions, virsh, vmenv
 from .commands import declare
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
-LEGACY = {"work": 1, "priv": 2}      # the fixed VMs before the registry, with their networks
-DEFAULT_MEMORY_MIB = 26624           # what the fixed VMs had before the registry
-DEFAULT_DATA_DISK_GIB = 300
 VCPUS = 24
 VMNET = "agentbox-vmnet.service"     # loads VM_RULES (enabled by agentbox setup)
 VM_RULES = os.path.join(paths.CONF, "vm-input.nft")
@@ -65,66 +60,6 @@ SAID = {"network": "network created or started", "units": "units written",
         "observer": "directory for the Observer created",
         "domain": "VM defined again (applies from the next start)",
         "domain-postponed": "VM definition postponed, the VM is paused"}
-
-
-# --- migrate -----------------------------------------------------------------
-
-def _memory_mib(name):
-    """Memory of the existing domain, or None when libvirt has no such domain."""
-    kib = virsh.max_memory_kib(name)
-    if kib is None:
-        return None
-    return kib // 1024 if kib else DEFAULT_MEMORY_MIB
-
-
-def _disk_gib(path):
-    try:
-        return max(1, programs.disk_info(path)["virtual-size"] // 2**30)
-    except (KeyError, TypeError):            # no answer (None), no size
-        return DEFAULT_DATA_DISK_GIB
-
-
-def _legacy_owners(name):
-    from .credentials import OWNER
-    owners = (line.decode("utf-8", "replace").strip() for line in state_files.content_lines(footprint.legacy_owners_file(name)))
-    return [o for o in owners if OWNER.fullmatch(o)]
-
-
-def _migrate_one(name, network):
-    if os.path.exists(footprint.record_file(name)):
-        return "unchanged"
-    if os.path.exists(footprint.delete_marker(name)):
-        return "absent"                  # being deleted: its leftovers must not bring it back
-    memory = _memory_mib(name)
-    if memory is None and not os.path.exists(footprint.data_disk(name)) and not os.path.exists(footprint.legacy_owners_file(name)):
-        return "absent"
-    registry.save({
-        "name": name, "network": network, "orca_port": registry.ORCA_BASE + network, "image": "base",
-        "build": None, "memory_mib": memory or DEFAULT_MEMORY_MIB,
-        "data_disk_gib": _disk_gib(footprint.data_disk(name)) if os.path.exists(footprint.data_disk(name)) else DEFAULT_DATA_DISK_GIB,
-        "github_owners": _legacy_owners(name),
-        "created": times.iso(time.time()),
-    })
-    return "migrated"
-
-
-def migrate(args):
-    """agentbox migrate [--json]: records for work and priv from the state before
-    the registry. Idempotent; disks, secrets and pairings stay where they are."""
-    results = []
-    for name, network in LEGACY.items():
-        with state_files.locked(footprint.record_file(name)):
-            action = _migrate_one(name, network)
-            # from now on the record holds the owners
-            state_files.remove(footprint.legacy_owners_file(name), fail=False)
-        results.append({"vm": name, "action": action})
-        if "--json" not in args:
-            print(f"{name}: " + {"migrated": f"taken over into the registry (network {network}, "
-                                             f"Orca port {registry.ORCA_BASE + network})",
-                                 "unchanged": "in the registry already",
-                                 "absent": "does not exist, nothing to take over"}[action])
-    if "--json" in args:
-        print(json.dumps(results))
 
 
 # --- regenerate --------------------------------------------------------------
@@ -1187,8 +1122,6 @@ def regenerate(args):
 
 
 DECLARATIONS = {
-    "migrate": declare(migrate, "agentbox migrate [--json]", options={"json": False},
-                       describe=lambda a: activity.said("Take over work and priv into the VM registry")),
     "regenerate": declare(regenerate, "agentbox regenerate [--json]", options={"json": False},
                             describe=lambda a: activity.said("Generate the configuration from the VM registry")),
 }

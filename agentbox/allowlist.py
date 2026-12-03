@@ -23,11 +23,8 @@ connections; tunnels already open keep running. `agentbox expire-allowlist`
 Removing an entry before it expired (disallow) makes the proxy close the
 tunnels that no other entry, and no Open web, still allows.
 
-Before allowlist.json, the Allowlist was <CONF>/allowlist (all VMs) and
-<CONF>/allowlist-<vm>, one domain per line. `agentbox migrate-allowlist`
-(agentbox setup) takes their entries over and moves the files aside
-(<file>.migrated). Until then the proxy and the read-only commands use them,
-and the first change through agentbox migrates them.
+A new Host starts with the Release's allowlist.json (agentbox setup, hoststeps.seed_lists);
+while the file is missing the Allowlist is empty.
 
 Strong Signals (ADR 0021). The proxy blocks a destination with strong Signals whatever
 allows it, checking every connection, so allow, extend and make-permanent refuse such a
@@ -50,7 +47,7 @@ import sys
 import time
 from collections import Counter
 
-from . import activity, classifier, durations, entry_store, footprint, list_records, options, paths, patterns, proxy_log, registry, settings, state_files, times
+from . import activity, classifier, durations, entry_store, list_records, options, paths, patterns, proxy_log, registry, settings, times
 from .commands import declare
 from .errors import Fail, die
 from .network import DOMAIN, done, valid_domain
@@ -160,35 +157,6 @@ def _clipped(text, limit):
     return clean(text, False)[:limit]
 
 
-def legacy_files():
-    """The Allowlist files from before allowlist.json, as (path, scope)."""
-    out = []
-    every, one = list_records.LEGACY_ALLOWLIST
-    prefix = one.format("")
-    for n in state_files.listdir(paths.CONF):
-        vm = n[len(prefix):] if n.startswith(prefix) else None
-        if n == every:
-            out.append((os.path.join(paths.CONF, n), ALL))
-        elif vm and registry.NAME.fullmatch(vm) and not registry.reserved(vm):
-            out.append((os.path.join(paths.CONF, n), vm))
-    return out
-
-
-def _from_legacy(files, now):
-    """(entries, lines that are no domain) of the legacy files, read as the proxy read them."""
-    entries, skipped, seen = [], [], set()
-    for path, scope in files:
-        for domain in list_records.legacy_allowlist(state_files.read(path, b"").decode("utf-8", "replace")):
-            if (domain, scope) in seen:
-                continue
-            if not DOMAIN.fullmatch(domain):
-                skipped.append(clean(domain, False)[:60])
-                continue
-            seen.add((domain, scope))
-            entries.append(entry(domain, scope, None, "", now, "migration"))
-    return entries, skipped
-
-
 def entry(domain, scope, expires, note, added, added_by):
     return {"domain": domain, "scope": scope, "expires": expires, "note": note, "added": added,
             "added_by": added_by}
@@ -200,15 +168,14 @@ def _new(ref, scope, expires, note, added, added_by):
 
 
 def read():
-    """(entries, legacy files they come from): allowlist.json, or while it does
-    not exist the legacy files, which the proxy uses then as well."""
+    """The entries of allowlist.json, none while it does not exist (the proxy then allows
+    nothing either)."""
     path = store_file()
     try:
         with open(path, encoding="utf-8") as f:
-            return list_records.allowlist_entries(f.read()), []
+            return list_records.allowlist_entries(f.read())
     except FileNotFoundError:
-        files = legacy_files()
-        return _from_legacy(files, int(time.time()))[0], files
+        return []
     except OSError as e:
         die(f"{path}: {e.strerror}", error="action_failed")
     except ValueError as e:        # the record's checks and texts, as the proxy has them
@@ -220,9 +187,8 @@ def _order(entries):
     return sorted(entries, key=lambda e: (e["scope"] != ALL, e["scope"], "regex" in e, patterns.value(e)))
 
 
-def _write(entries, legacy=()):
-    """allowlist.json, then the legacy files ((path, scope)) moved aside."""
-    entry_store.write(store_file(), entries, _order, [path for path, _ in legacy])
+def _write(entries):
+    entry_store.write(store_file(), entries, _order)
 
 
 def changing():
@@ -245,12 +211,6 @@ def _existing(entries, ref, scope):
 
 # --- for create and delete (vms.py) -------------------------------------------------
 
-def _remove_legacy(name):
-    """A legacy file of the VM, and its migrated copy, go as well."""
-    for p in (footprint.legacy_allowlist_file(name), footprint.legacy_allowlist_migrated_file(name)):
-        state_files.remove(p)
-
-
 def start_vm(name, source=None):
     """A new VM starts without entries of its own, or with a one-time copy of the
     current entries of `source` (ADR 0001), and without Forbids; nothing of an earlier VM of
@@ -263,7 +223,6 @@ def start_vm(name, source=None):
         copies = [_new(patterns.key(e), name, e["expires"], e["note"], now, activity.actor())
                   for e in entries if e["scope"] == source and (e["expires"] is None or e["expires"] > now)]
         entries.extend(copies)
-    _remove_legacy(name)
     return len(copies)
 
 
@@ -275,9 +234,6 @@ def drop_vm(name):
         before = len(entries)
         entries[:] = [e for e in entries if e["scope"] != name]
         gone = len(entries) != before or dropped
-    legacy = footprint.legacy_allowlist_file(name)
-    gone = gone or os.path.exists(legacy)
-    _remove_legacy(name)
     return gone
 
 
@@ -372,7 +328,7 @@ def show(args):
     if len(positional) > 1:
         die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
     scope = scope_arg(positional[0]) if positional else None
-    entries, _ = read()
+    entries = read()
     if scope == ALL:
         entries = [e for e in entries if e["scope"] == ALL]
     elif scope:
@@ -452,7 +408,7 @@ def disallow(args):
     if e is None:
         activity.unchanged()
         hint = ""
-        if scope != ALL and find(read()[0], ref, ALL):
+        if scope != ALL and find(read(), ref, ALL):
             again = f"--regex {ref[1]}" if ref[0] == "regex" else ref[1]
             hint = f" (applies to all VMs: agentbox disallow all {again})"
         done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} is not on the Allowlist{hint}",
@@ -472,7 +428,7 @@ def extend(args):
         die("extend needs --for 15min, 1h, 8h or 7d", error="invalid_duration")
     seconds = duration_seconds(opts)
     _no_force(ref, opts)
-    if _existing(read()[0], ref, scope)["expires"] is None:
+    if _existing(read(), ref, scope)["expires"] is None:
         die(f"{scope_text(scope)}: {entry_store.label(ref)} is allowed permanently", error="allowlist_entry_permanent",
             scope=scope, **entry_store.param(ref))
     if ref[0] == "domain":
@@ -495,7 +451,7 @@ def make_permanent(args):
     positional, opts = options.parse(args)
     scope, ref = _target(positional, opts)
     _no_force(ref, opts)
-    if _existing(read()[0], ref, scope)["expires"] is not None and ref[0] == "domain":
+    if _existing(read(), ref, scope)["expires"] is not None and ref[0] == "domain":
         _signals(ref[1], opts)
     with changing() as entries:
         e = _existing(entries, ref, scope)
@@ -585,36 +541,6 @@ def check_regex(args):
         print(preview_text(scope, pattern, result["preview"]))
 
 
-def migrate(args):
-    """agentbox migrate-allowlist [--json]: entries of the Allowlist files from
-    before allowlist.json taken over, every one of them; the files are moved
-    aside (<file>.migrated). Running it again changes nothing."""
-    positional, opts = options.parse(args)
-    if positional:
-        die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
-    path = store_file()
-    with state_files.locked(path):
-        files = legacy_files()
-        if os.path.exists(path):
-            entries, _ = read()
-        else:
-            entries = []
-        found, skipped = _from_legacy(files, int(time.time()))
-        added = [e for e in found if not find(entries, patterns.key(e), e["scope"])]
-        if files or not os.path.exists(path):
-            _write(entries + added, files)
-    if not files:
-        activity.unchanged()
-        message = "Allowlist: nothing to take over"
-    else:
-        message = (f"Allowlist: {len(added)} entries taken over from "
-                   f"{', '.join(os.path.basename(p) for p, _ in files)}")
-        if skipped:
-            message += f"; not a domain, skipped: {', '.join(skipped)}"
-    done("json" in opts, message, migrated=len(added), files=[os.path.basename(p) for p, _ in files],
-         skipped=skipped)
-
-
 DECLARATIONS = {
     "allowlist": declare(show, "agentbox allowlist [<vm>|all] [--json]", options={"json": False},
                          read_only=True, control_room=True, option_exit=1),
@@ -639,9 +565,6 @@ DECLARATIONS = {
                         kind="allowlist", describe=activity.listed("Note on the Allowlist entry {}")),
     "expire-allowlist": declare(expire, "agentbox expire-allowlist [--json]", options={"json": False},
                                  own_entries=True, kind="allowlist", option_exit=1),
-    "migrate-allowlist": declare(migrate, "agentbox migrate-allowlist [--json]", options={"json": False},
-                                   kind="allowlist", describe=lambda a: activity.said("Take over the old Allowlist files"),
-                                  option_exit=1),
     "check-regex": declare(check_regex, "agentbox check-regex <list> --regex PATTERN [<host>...] [--scope vm|all] [--json]",
                            options={"regex": True, "scope": True, "json": False}, read_only=True,
                            control_room=True, option_exit=1),

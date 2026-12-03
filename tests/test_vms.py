@@ -246,23 +246,12 @@ class CreateTest(VmsTest):
         self.assertEqual([(e["domain"], e["scope"]) for e in json.loads(self.ok("allowlist", "lab", "--json"))],
                          [("github.com", "all"), ("docs.rs", "lab"), ("pypi.org", "lab")])
 
-    def test_copies_from_the_files_before_the_migration(self):
-        self.write("etc/agentbox/allowlist-priv",
-                   "# Entries only for priv (agentbox allow/disallow)\ndocs.rs\n\n# note\npypi.org\n")
-        self.assertIn("lab: 2 Allowlist entries copied from priv", self.json("create", "lab", "--copy-allowlist-from",
-                                                                          "priv")["message"])
-        self.assertEqual(self.entries("lab"), [("docs.rs", None, ""), ("pypi.org", None, "")])
-        self.assertEqual(self.entries("priv"), [("docs.rs", None, ""), ("pypi.org", None, "")])
-        self.assertFalse(self.exists("etc/agentbox/allowlist-priv"))
-
     def test_without_copy_nothing_of_an_earlier_vm_of_the_name_is_left(self):
         self.store(("evil.example", "lab", None, ""), ("docs.rs", "priv", None, ""))
-        self.write("etc/agentbox/allowlist-lab", "evil.example\n")
         self.write("etc/agentbox/open-lab", "9999999999\n")
         self.ok("create", "lab")
         self.assertEqual(self.entries("lab"), [])
         self.assertEqual(self.entries("priv"), [("docs.rs", None, "")])
-        self.assertFalse(self.exists("etc/agentbox/allowlist-lab"))
         self.assertFalse(self.exists("etc/agentbox/open-lab"))
 
     def test_forbids_of_an_earlier_vm_of_the_name_are_not_taken_over(self):

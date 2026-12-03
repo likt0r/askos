@@ -247,6 +247,15 @@ export interface WatchlistEntry extends Target {
   added_by: string
 }
 
+/**
+ * Whether a Watchlist entry or Legitimate domain was added by someone, so the list shows by whom
+ * and when: not those the Release brought to a new Host (`release`), nor those running Hosts took
+ * over from their text lists before the records (`migration`).
+ */
+export function addedByHand(addedBy: string | null): boolean {
+  return !!addedBy && addedBy !== 'release' && addedBy !== 'migration'
+}
+
 /** Categories of the hand-maintained Watchlist; each becomes the Signal of a hit. All but payload are strong. */
 export const WATCHLIST_CATEGORIES = ['exfil', 'c2', 'tunnel', 'paste', 'phishing', 'blockchain', 'payload'] as const
 

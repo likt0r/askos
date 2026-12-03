@@ -150,12 +150,6 @@ describe('Watchlist view', () => {
       }
     })
 
-    it('migrate-lists loads the Watchlist and the Legitimate domains', async () => {
-      const { es, loads, before } = await open()
-      es.emit('activity', entry('migrate-lists'))
-      await waitFor(() => expect(loads()).toMatchObject({ watchlist: before.watchlist + 1, legitimate: before.legitimate + 1, harmless: before.harmless }))
-    })
-
     it('ignores other entries, and a hello that resumed', async () => {
       const { es, loads, before } = await open()
       es.emit('activity', entry('something-else'))
@@ -372,6 +366,22 @@ describe('Watchlist view', () => {
     expect(nrd.textContent).toContain('updated 3 h ago')
     expect($$('[data-testid="watchlist-entry"]').map(e => e.dataset.domain)).toEqual(['webhook.site', 'jsonkeeper.com'])
     expect(must('[data-testid="watchlist-entry"][data-domain="jsonkeeper.com"]').textContent).toContain('warning only')
+  })
+
+  it('says who added an entry and when, but not for those the Release or a migration brought', async () => {
+    const added = { note: '', added: 1793700000 }
+    await openApp('/watchlist', routes({
+      'GET /watchlist': ok({ ...WATCHLIST, entries: [
+        { ...WATCHLIST.entries[0], added_by: 'release' }, { ...WATCHLIST.entries[1], added_by: 'migration' },
+        { domain: 'catbox.moe', category: 'paste', strong: true, source: '', ...added, added_by: 'bewr' }] }),
+      'GET /watchlist/legitimate': ok([
+        { domain: 'pnpm.io', ...added, added_by: 'release', builtin: false },
+        { domain: 'npmjs.org', ...added, added_by: 'migration', builtin: false },
+        { domain: 'huggingface.co', ...added, added_by: 'bewr', builtin: false }]),
+    }))
+    const said = (selector: string) => $$(selector).map(e => [e.dataset.domain, e.textContent!.includes('added by')])
+    expect(said('[data-testid="watchlist-entry"]')).toEqual([['webhook.site', false], ['jsonkeeper.com', false], ['catbox.moe', true]])
+    expect(said('[data-testid="legitimate-row"]')).toEqual([['huggingface.co', true], ['npmjs.org', false], ['pnpm.io', false]])
   })
 
   it('adds a Watchlist entry and changes a note', async () => {

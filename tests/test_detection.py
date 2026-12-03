@@ -41,8 +41,20 @@ SUSPICIOUS = os.path.join(ROOT, "proxy", "agentbox-suspicious")
 FEEDS = os.path.join(ROOT, "proxy", "agentbox-feeds")
 AGENTBOX = os.path.join(ROOT, "bin", "agentbox")
 
-WATCHLIST = "# Testliste\nexfil.example    exfil    # Testvorfall 2026\n"
-LEGITIMATE = "# legitim\nregistry.example\ncdn.vendor.example\npnpm.io\n"
+WATCHLIST = (("exfil.example", "exfil", "Testvorfall 2026"),)
+LEGITIMATE = ("registry.example", "cdn.vendor.example", "pnpm.io")
+
+
+def watch_record(*entries):
+    """watchlist.json with these (domain, category, source) entries."""
+    return json.dumps({"entries": [{"domain": d, "category": c, "source": s, "note": "", "added": 1793700000,
+                                    "added_by": "bewr"} for d, c, s in entries]})
+
+
+def legit_record(*domains):
+    """legitimate.json with these domains."""
+    return json.dumps({"entries": [{"domain": d, "note": "", "added": 1793700000, "added_by": "bewr"}
+                                   for d in domains]})
 
 
 def write(path, data, mode=0o644):
@@ -68,8 +80,8 @@ class ProxyTest(unittest.TestCase):
         self.dir = tmp.name
         self.conf = os.path.join(self.dir, "conf")
         self.feeds = os.path.join(self.dir, "feeds")
-        write(os.path.join(self.conf, "suspicious-domains"), WATCHLIST)
-        write(os.path.join(self.conf, "legitimate-domains"), LEGITIMATE)
+        write(os.path.join(self.conf, "watchlist.json"), watch_record(*WATCHLIST))
+        write(os.path.join(self.conf, "legitimate.json"), legit_record(*LEGITIMATE))
         write(os.path.join(self.conf, "allowlist.json"), '{"entries": []}\n')     # nothing allowed
         write(os.path.join(self.conf, "settings.json"), '{"hold_seconds": 0}\n')  # refused at once
         self.feed("threat-intelligence", ["bad.example", "registry.example", "cdn.registry.example", "vendor.example"])
@@ -189,7 +201,7 @@ class FeedSignalsTest(ProxyTest):
         # an entry like raw.githubusercontent.com, added before this rule (possible without
         # --force then, because it lifted nothing), must not suppress Feed hits now: on a
         # proper subdomain of a user-content host they always count, also in Open web
-        write(os.path.join(self.conf, "legitimate-domains"), LEGITIMATE + "raw.githubusercontent.com\n")
+        write(os.path.join(self.conf, "legitimate.json"), legit_record(*LEGITIMATE, "raw.githubusercontent.com"))
         self.feed("threat-intelligence", ["bad.example", "registry.example", "cdn.registry.example",
                                           "vendor.example", "raw.githubusercontent.com"])
         self.start()
@@ -332,7 +344,8 @@ class AlertPauseTest(ProxyTest):
         return alert.signals, alert_watch.strong(alert.signals)
 
     def test_a_weak_signal_never_pauses_a_strong_one_does(self):
-        write(os.path.join(self.conf, "suspicious-domains"), WATCHLIST + "payload.example    payload    # test\n")
+        write(os.path.join(self.conf, "watchlist.json"),
+              watch_record(*WATCHLIST, ("payload.example", "payload", "test")))
         self.start()
         weak = {"fresh.example": ("young",), "files.payload.example": ("payload",),
                 "0123456789abcdef0123.example": ("random-label",), "shop.zip": ("tld",),
@@ -382,8 +395,8 @@ class ReasonTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.conf, self.feeds = os.path.join(tmp.name, "conf"), os.path.join(tmp.name, "feeds")
-        write(os.path.join(self.conf, "suspicious-domains"), WATCHLIST + "drop.example paste\n")
-        write(os.path.join(self.conf, "legitimate-domains"), LEGITIMATE)
+        write(os.path.join(self.conf, "watchlist.json"), watch_record(*WATCHLIST, ("drop.example", "paste", "")))
+        write(os.path.join(self.conf, "legitimate.json"), legit_record(*LEGITIMATE))
         write(os.path.join(self.feeds, "threat-intelligence"), feed_list(["bad.example"]))
         write(os.path.join(self.feeds, "newly-registered"), feed_list(["fresh.example"]))
 
@@ -457,10 +470,10 @@ class SelfTest(unittest.TestCase):
 
     def test_fails_without_the_legitimate_domains(self):
         with tempfile.TemporaryDirectory() as conf:
-            shutil.copy(os.path.join(ROOT, "proxy", "suspicious-domains"), conf)
+            shutil.copy(os.path.join(ROOT, "proxy", "watchlist.json"), conf)
             code, out, _ = self.run_self_test(conf)
         self.assertEqual(code, 1)
-        self.assertIn("FAILED  lists of the Host: legitimate.json and legitimate-domains missing", out)
+        self.assertIn("FAILED  lists of the Host: legitimate.json missing", out)
 
     def test_fails_when_detection_regresses(self):
         # a classifier that typo-checks short names again: the proxy next to it now
@@ -503,8 +516,8 @@ class CliTest(unittest.TestCase):
         self.feeds = os.path.join(self.root, "var", "lib", "agentbox", "feeds")
         vm_records.write(self.root)
         write_passwd(self.root)
-        write(os.path.join(self.conf, "suspicious-domains"), WATCHLIST)
-        write(os.path.join(self.conf, "legitimate-domains"), LEGITIMATE)
+        write(os.path.join(self.conf, "watchlist.json"), watch_record(*WATCHLIST))
+        write(os.path.join(self.conf, "legitimate.json"), legit_record(*LEGITIMATE))
         libexec = os.path.join(self.root, "usr", "libexec")
         os.makedirs(libexec)
         os.symlink(SUSPICIOUS, os.path.join(libexec, "agentbox-suspicious"))
@@ -601,8 +614,9 @@ HEADER = b"# Domains with a Harmless mark, with their subdomains (agentbox mark-
 
 class WatchlistCliTest(CliTest):
     def test_json_lists_the_hand_watchlist_and_the_feed_state(self):
-        write(os.path.join(self.conf, "suspicious-domains"),
-              WATCHLIST + "jsonkeeper.example payload # Contagious Interview\nnosource.example tunnel\n")
+        write(os.path.join(self.conf, "watchlist.json"),
+              watch_record(*WATCHLIST, ("jsonkeeper.example", "payload", "Contagious Interview"),
+                           ("nosource.example", "tunnel", "")))
         self.feed("threat-intelligence", ["bad.example"])
         self.status(**{"threat-intelligence": {"entries": 1, "updated": 1793700000, "attempted": 1793710000,
                                                "error": "tif-onlydomains.txt: HTTP 503"}})
@@ -612,11 +626,11 @@ class WatchlistCliTest(CliTest):
         self.assertEqual([{k: e[k] for k in ("domain", "category", "strong", "source", "note", "added_by")}
                           for e in result["entries"]], [
             {"domain": "exfil.example", "category": "exfil", "strong": True, "source": "Testvorfall 2026",
-             "note": "", "added_by": "migration"},
+             "note": "", "added_by": "bewr"},
             {"domain": "jsonkeeper.example", "category": "payload", "strong": False,
-             "source": "Contagious Interview", "note": "", "added_by": "migration"},
+             "source": "Contagious Interview", "note": "", "added_by": "bewr"},
             {"domain": "nosource.example", "category": "tunnel", "strong": True, "source": "", "note": "",
-             "added_by": "migration"}])
+             "added_by": "bewr"}])
         self.assertEqual(result["feeds"], {
             "threat-intelligence": {"present": True, "entries": 1, "updated": 1793700000, "attempted": 1793710000,
                                     "error": "tif-onlydomains.txt: HTTP 503", "days": None},
@@ -849,7 +863,7 @@ class FetchTest(unittest.TestCase):
         self.conf = os.path.join(self.dir, "conf")
         self.feeds = os.path.join(self.dir, "feeds")
         os.makedirs(self.feeds)
-        write(os.path.join(self.conf, "legitimate-domains"), LEGITIMATE)
+        write(os.path.join(self.conf, "legitimate.json"), legit_record(*LEGITIMATE))
         self.server.requests = []
         self.server.files = {
             TIF: (200, hagezi(TIF_TITLE, ["zz.example", "bad.example", "registry.example", "a.cdn.registry.example",

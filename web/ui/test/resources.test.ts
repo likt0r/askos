@@ -888,7 +888,6 @@ describe('the stale table for the Watchlist page', () => {
     ['watch-add', ['watchlist', 'check']], ['watch-remove', ['watchlist', 'check']], ['watch-set-note', ['watchlist', 'check']],
     ['maintenance.feeds', ['watchlist', 'check']],
     ['legitimate-add', ['legitimate', 'check']], ['legitimate-remove', ['legitimate', 'check']], ['legitimate-set-note', ['legitimate', 'check']],
-    ['migrate-lists', ['watchlist', 'legitimate', 'check']],
     ['mark-harmless', ['harmless', 'check', 'work', 'priv']], ['unmark-harmless', ['harmless', 'check', 'work', 'priv']],
   ])('%s marks %j stale', (code, names) => {
     live.emit('activity', { ...entry(code as string), vm: null })

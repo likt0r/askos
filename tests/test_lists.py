@@ -35,14 +35,6 @@ SUSPICIOUS = os.path.join(ROOT, "proxy", "agentbox-suspicious")
 AGENTBOX = os.path.join(ROOT, "bin", "agentbox")
 FIREFOX = "Firefox/Linux (192.0.2.23)"
 
-LEGACY_WATCHLIST = ("# Testliste\nexfil.example    exfil    # Testvorfall 2026\n"
-                    "jsonkeeper.example payload # Contagious Interview\nnocategory.example\n"
-                    "Bad_Name.example exfil\nodd.example spam # unbekannte Kategorie\n")
-LEGACY_LEGITIMATE = "# legitimate\nregistry.example   # package source\ngithub.com\n\ncdn.vendor.example\n"
-# every line can be carried over into the record
-CLEAN_WATCHLIST = ("# Testliste\nexfil.example    exfil    # Testvorfall 2026\n"
-                   "jsonkeeper.example payload # Contagious Interview\nnocategory.example\n")
-
 
 def write(path, data, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -240,7 +232,7 @@ class WatchlistTest(CliTest):
         self.assertIn("threat-intelligence", lines[1])
         write(path, '{"entries": {}}')
         self.assertEqual(self.json("watchlist")["unreadable"], f"{path}: no list entries")
-        # missing, and no text file from before either
+        # missing
         os.remove(path)
         self.assertEqual(self.json("watchlist")["unreadable"], f"{path} missing")
         self.assertEqual(self.refused("watch-remove", "a.example"), f"{closed}{path} missing")
@@ -287,14 +279,9 @@ class WatchlistTest(CliTest):
         self.assertEqual(self.refused("open-web", "work", "30"),
                          f"Watchlist unreadable, the proxy lets nothing through: {path} missing")
         self.assertFalse(os.path.exists(open_file))
-        # the text file from before is a readable Watchlist as well
-        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil\n")
-        self.ok("open-web", "work", "30")
-        self.assertTrue(os.path.exists(open_file))
-        self.ok("close-web", "work")
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
         write(path, record())
         self.ok("open-web", "work", "30")
+        self.assertTrue(os.path.exists(open_file))
 
     def test_without_a_readable_watchlist_the_allowlist_takes_entries_only_unchecked_with_force(self):
         # which Signals are strong is unknown then: the proxy lets nothing through, and an entry
@@ -561,163 +548,14 @@ class LegitimateTest(CliTest):
         self.assertEqual(self.stored("legitimate.json"), [legit("registry.example", "neu")])
 
 
-class MigrationTest(CliTest):
-    """Hosts from before the records: their text files, which a new Host also starts with."""
-
-    def setUp(self):
-        super().setUp()
-        write(os.path.join(self.conf, "suspicious-domains"), LEGACY_WATCHLIST)
-        write(os.path.join(self.conf, "legitimate-domains"), LEGACY_LEGITIMATE)
-
-    def test_read_only_commands_and_the_classifier_use_the_text_files(self):
-        self.assertEqual([(e["domain"], e["category"], e["source"]) for e in self.json("watchlist")["entries"]],
-                         [("exfil.example", "exfil", "Testvorfall 2026"),
-                          ("jsonkeeper.example", "payload", "Contagious Interview")])
-        self.assertIn("registry.example", [r["domain"] for r in self.json("legitimate") if not r["builtin"]])
-        self.assertEqual(self.check("cdn.registry.example")["legitimate"], "registry.example")
-        self.assertFalse(os.path.exists(os.path.join(self.conf, "watchlist.json")))
-
-    def test_migration_takes_every_entry_over_once(self):
-        result = self.json("migrate-lists")
-        self.assertEqual(result["watchlist"], {"migrated": 2, "file": "suspicious-domains",
-                                               "skipped": ["Bad_Name.example exfil", "odd.example spam"]})
-        self.assertEqual(result["legitimate"], {"migrated": 2, "file": "legitimate-domains", "skipped": []})
-        watched = self.stored("watchlist.json")
-        self.assertEqual([(e["domain"], e["category"], e["source"], e["note"], e["added_by"]) for e in watched],
-                         [("exfil.example", "exfil", "Testvorfall 2026", "", "migration"),
-                          ("jsonkeeper.example", "payload", "Contagious Interview", "", "migration")])
-        # github.com is built in and not taken over
-        self.assertEqual([(e["domain"], e["note"], e["added_by"]) for e in self.stored("legitimate.json")],
-                         [("cdn.vendor.example", "", "migration"), ("registry.example", "package source", "migration")])
-        names = os.listdir(self.conf)
-        self.assertIn("suspicious-domains.migrated", names)
-        self.assertNotIn("suspicious-domains", names)
-        self.assertNotIn("legitimate-domains", names)
-        self.assertEqual(self.check("cdn.registry.example")["legitimate"], "registry.example")
-        self.assertEqual(self.activity(), [
-            ("migrate-lists", "ok", "Watchlist: 2 entries taken over from suspicious-domains, 2 lines skipped"),
-            ("migrate-lists", "ok", "Legitimate domains: 2 entries taken over from legitimate-domains, no line "
-                                    "skipped"),
-        ])
-        self.assertEqual([{k: v for k, v in e.items() if k.startswith("AGENTBOX_PARAM_")}
-                          for e in self.journald.entries()], [
-            {"AGENTBOX_PARAM_LIST": "watchlist", "AGENTBOX_PARAM_LEGACY": "suspicious-domains",
-             "AGENTBOX_PARAM_MIGRATED": "2", "AGENTBOX_PARAM_SKIPPED": "2"},
-            {"AGENTBOX_PARAM_LIST": "legitimate", "AGENTBOX_PARAM_LEGACY": "legitimate-domains",
-             "AGENTBOX_PARAM_MIGRATED": "2", "AGENTBOX_PARAM_SKIPPED": "0"}])
-        # again: nothing changes, no Activity
-        before = self.files()
-        self.forget_activity()
-        self.assertEqual(self.ok("migrate-lists"), "Watchlist and Legitimate domains: nothing to take over\n")
-        self.assertEqual(self.files(), before)
-        self.assertEqual(self.activity(), [])
-
-    def test_the_first_change_migrates(self):
-        write(os.path.join(self.conf, "suspicious-domains"), CLEAN_WATCHLIST)
-        self.ok("--actor", FIREFOX, "watch-add", "drop.example", "--category", "c2")
-        self.assertEqual([e["domain"] for e in self.stored("watchlist.json")],
-                         ["drop.example", "exfil.example", "jsonkeeper.example"])
-        self.assertTrue(os.path.exists(os.path.join(self.conf, "suspicious-domains.migrated")))
-        self.assertTrue(os.path.exists(os.path.join(self.conf, "legitimate-domains")))
-        self.assertEqual(self.activity(), [
-            ("migrate-lists", "ok", "Watchlist: 2 entries taken over from suspicious-domains, no line skipped"),
-            ("watch-add", "ok", "Watchlist: add drop.example (c2)"),
-        ])
-        self.assertEqual({e["AGENTBOX_ACTOR"] for e in self.journald.entries()}, {FIREFOX})
-
-    def test_a_change_that_changes_nothing_still_records_the_migration(self):
-        write(os.path.join(self.conf, "suspicious-domains"), CLEAN_WATCHLIST)
-        self.assertEqual(self.ok("watch-remove", "missing.example"), "missing.example is not on the Watchlist\n")
-        self.assertEqual(self.ok("legitimate-add", "registry.example"), "registry.example is legitimate already\n")
-        self.assertEqual(self.activity(), [
-            ("migrate-lists", "ok", "Watchlist: 2 entries taken over from suspicious-domains, no line skipped"),
-            ("migrate-lists", "ok", "Legitimate domains: 2 entries taken over from legitimate-domains, no line "
-                                    "skipped"),
-        ])
-        self.assertEqual({"suspicious-domains.migrated", "legitimate-domains.migrated"} - set(os.listdir(self.conf)),
-                         set())
-
-    def test_a_change_never_migrates_lines_it_cannot_carry_over(self):
-        # the classifier read "threat" as a strong category and an odd name as an entry; left
-        # out, a change from the Control Room would weaken them without --force
-        legacy = os.path.join(self.conf, "suspicious-domains")
-        refusal = (f"{legacy}: 3 lines cannot be taken over (Bad_Name.example exfil, odd.example spam, x.example "
-                   f"threat); run agentbox migrate-lists on the Host first")
-        write(legacy, LEGACY_WATCHLIST + "x.example threat\n")
-        self.assertEqual(self.refused("--actor", FIREFOX, "watch-add", "drop.example", "--category", "c2"), refusal)
-        self.assertEqual(self.refused("watch-remove", "missing.example"), refusal)
-        self.assertFalse(os.path.exists(os.path.join(self.conf, "watchlist.json")))
-        # the same for the Legitimate domains
-        write(os.path.join(self.conf, "legitimate-domains"), LEGACY_LEGITIMATE + "Bad_Name.example\n")
-        self.assertEqual(self.refused("legitimate-add", "mirror.example"),
-                         f"{self.conf}/legitimate-domains: 1 line cannot be taken over (Bad_Name.example); run agentbox "
-                         f"migrate-lists on the Host first")
-        # migrate-lists on the Host takes the rest over and names what it left out
-        result = self.json("migrate-lists")
-        self.assertEqual(result["watchlist"]["skipped"], ["Bad_Name.example exfil", "odd.example spam", "x.example threat"])
-        self.assertEqual(result["legitimate"]["skipped"], ["Bad_Name.example"])
-        self.assertIn("Watchlist: 2 entries taken over from suspicious-domains, 3 lines skipped",
-                      [a[2] for a in self.activity()])
-
-    def test_a_domain_listed_twice_keeps_its_strongest_category(self):
-        # the classifier took the last line; the migration never weakens an entry
-        write(os.path.join(self.conf, "suspicious-domains"),
-              "first.example exfil # A\nfirst.example payload # B\nlast.example payload\nlast.example c2 # C\n"
-              "both.example payload\nboth.example payload # D\n")
-        self.ok("watch-add", "drop.example", "--category", "c2")
-        self.assertEqual([(e["domain"], e["category"], e["source"]) for e in self.stored("watchlist.json")],
-                         [("both.example", "payload", "D"), ("drop.example", "c2", ""), ("first.example", "exfil", "A"),
-                          ("last.example", "c2", "C")])
-
-    def test_a_leftover_text_file_is_merged_into_the_record(self):
-        # a record already, and the text file again (put back by hand): its new entries are
-        # added, the record's own stay as they are
-        write(os.path.join(self.conf, "watchlist.json"), record(watch("exfil.example", "c2", "Host", "own note")))
-        result = self.json("migrate-lists")
-        self.assertEqual(result["watchlist"], {"migrated": 1, "file": "suspicious-domains",
-                                               "skipped": ["Bad_Name.example exfil", "odd.example spam"]})
-        self.assertEqual([(e["domain"], e["category"], e["source"], e["note"], e["added_by"])
-                          for e in self.stored("watchlist.json")],
-                         [("exfil.example", "c2", "Host", "own note", "bewr"),
-                          ("jsonkeeper.example", "payload", "Contagious Interview", "", "migration")])
-        names = os.listdir(self.conf)
-        self.assertIn("suspicious-domains.migrated", names)
-        self.assertNotIn("suspicious-domains", names)
-        self.assertEqual(self.activity()[-1][0:2], ("migrate-lists", "ok"))
-
-    def test_with_nothing_to_migrate_a_broken_record_is_a_warning(self):
-        # agentbox setup runs migrate-lists late: the Activity journal, the first Feeds and the
-        # Control Room come after it
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
-        os.remove(os.path.join(self.conf, "legitimate-domains"))
-        write(os.path.join(self.conf, "watchlist.json"), record(watch("exfil.example")))
-        path = os.path.join(self.conf, "legitimate.json")
-        write(path, record(legit("a.example"), legit("a.example")))
-        self.assertEqual(self.ok("migrate-lists"),
-                         f"WARNING: Legitimate domains unreadable: {path}: a.example listed twice\n")
-        self.assertEqual(self.activity(), [])
-        # with a text file to merge into it, it fails
-        write(os.path.join(self.conf, "legitimate-domains"), "mirror.example\n")
-        self.assertEqual(self.refused("migrate-lists"), f"Legitimate domains unreadable: {path}: a.example listed twice")
+class MissingRecordTest(CliTest):
+    """A Host without a record of the Watchlist or of the Legitimate domains (one a Host set up
+    already lost: agentbox setup writes the Release's only on a first setup)."""
 
     def test_a_host_without_lists_lets_nothing_through_until_the_first_watch_add(self):
         # an empty Watchlist would let the proxy pass connections with nothing on it
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
-        os.remove(os.path.join(self.conf, "legitimate-domains"))
         path = os.path.join(self.conf, "watchlist.json")
-        said = ("Watchlist: neither watchlist.json nor suspicious-domains, nothing created "
-                "(the proxy lets nothing through until the first agentbox watch-add --force)")
-        created = "Legitimate domains: legitimate.json created empty, no legitimate-domains"
-        self.assertEqual(self.ok("migrate-lists"), f"{said}; {created}\n")
         self.assertFalse(os.path.exists(path))
-        # a missing record of the Legitimate domains only adds Signals: it may start empty,
-        # and Activity says so
-        self.assertEqual(self.stored("legitimate.json"), [])
-        self.assertEqual(self.activity(), [("migrate-lists", "ok", created)])
-        self.forget_activity()
-        self.assertEqual(self.json("migrate-lists")["message"], said)
-        self.assertFalse(os.path.exists(path))
-        self.assertEqual(self.activity(), [])
         closed = f"Watchlist unreadable, the proxy lets nothing through: {path} missing"
         self.assertEqual(self.refused("open-web", "work", "30"), closed)
         self.assertEqual(self.json("watchlist")["unreadable"], f"{path} missing")
@@ -742,21 +580,16 @@ class MigrationTest(CliTest):
             ("watch-add", "ok", "Watchlist: add drop.example (c2) with --force"),
         ])
         self.ok("open-web", "work", "30")
-        self.assertEqual(self.ok("migrate-lists"), "Watchlist and Legitimate domains: nothing to take over\n")
 
-    def test_the_repository_seed_migrates_completely(self):
-        shutil.copy(os.path.join(ROOT, "proxy", "suspicious-domains"), self.conf)
-        shutil.copy(os.path.join(ROOT, "proxy", "legitimate-domains"), self.conf)
-        result = self.json("migrate-lists")
-        self.assertEqual((result["watchlist"]["skipped"], result["legitimate"]["skipped"]), ([], []))
-        domains = [e["domain"] for e in self.stored("watchlist.json")]
-        self.assertIn("webhook.site", domains)
-        self.assertEqual(len(domains), result["watchlist"]["migrated"])
-        legitimate = [e["domain"] for e in self.stored("legitimate.json")]
-        self.assertEqual(len(legitimate), result["legitimate"]["migrated"])
-        self.assertIn("huggingface.co", legitimate)
-        # built-in ones in the seed are not taken over, claudeusercontent.com among them
-        self.assertFalse({"github.com", "githubusercontent.com", "github.io", "claudeusercontent.com"} & set(legitimate))
+    def test_a_missing_record_of_the_legitimate_domains_is_empty_until_the_first_legitimate_add(self):
+        # it only adds Signals: the built-in ones count, nothing else changes
+        path = os.path.join(self.conf, "legitimate.json")
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual([r for r in self.json("legitimate") if not r["builtin"]], [])
+        self.assertIsNone(self.check("cdn.registry.example")["legitimate"])
+        self.assertEqual(self.check("github.com")["legitimate"], "github.com")
+        self.ok("legitimate-add", "registry.example", "--note", "first")
+        self.assertEqual([e["domain"] for e in self.stored("legitimate.json")], ["registry.example"])
 
 
 # --- Seam C: the proxy with records ---------------------------------------------------
@@ -775,9 +608,6 @@ class ProxyTest(unittest.TestCase):
         os.symlink(SUSPICIOUS, os.path.join(libexec, "agentbox-suspicious"))
         write(os.path.join(self.conf, "watchlist.json"), record(watch("exfil.example", source="Test")))
         write(os.path.join(self.conf, "legitimate.json"), record(legit("registry.example")))
-        # the text files from before are ignored once the records exist
-        write(os.path.join(self.conf, "suspicious-domains"), "old.example exfil\n")
-        write(os.path.join(self.conf, "legitimate-domains"), "npm-old.example\n")
         write(os.path.join(self.conf, "allowlist.json"), '{"entries": []}\n')
         write(os.path.join(self.conf, "settings.json"), '{"hold_seconds": 0}\n')     # refused at once
         write(os.path.join(self.feeds, "threat-intelligence"), b"bad.example\ncdn.registry.example\n")
@@ -867,7 +697,6 @@ class ProxyTest(unittest.TestCase):
     def test_a_deleted_watchlist_keeps_the_last_good_state_for_alerts(self):
         self.assertEqual(self.alert("a.exfil.example"), ["exfil"])
         os.remove(os.path.join(self.conf, "watchlist.json"))
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
         self.assertEqual(self.alert("b.exfil.example"), ["exfil"])
         self.open_web()
         self.alert("free.example")
@@ -902,9 +731,9 @@ class ProxyTest(unittest.TestCase):
         self.alert("free.example")
         self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
         os.rename(path, path + ".away")
-        # meanwhile the text file from before stands in for it
-        self.alert("x.old.example")
-        self.assertEqual(self.blocked_reason("x.old.example"), "suspicious: exfil")
+        # meanwhile it is missing, which lets nothing through as well
+        self.alert("x.away.example")
+        self.assertEqual(self.blocked_reason("x.away.example"), "Watchlist unreadable")
         os.rename(path + ".away", path)
         self.alert("back.example")
         self.assertEqual(self.blocked_reason("back.example"), "Watchlist unreadable")
@@ -920,13 +749,9 @@ class ProxyTest(unittest.TestCase):
         self.alert("listed.example")
         self.assertEqual(self.blocked_reason("listed.example"), "Watchlist unreadable")
 
-    def test_a_missing_watchlist_lets_nothing_through_unless_the_text_file_is_there(self):
+    def test_a_missing_watchlist_lets_nothing_through_from_the_start(self):
         os.remove(os.path.join(self.conf, "watchlist.json"))
         self.open_web()
-        # the text file from before stands in for it
-        self.assertEqual(self.alert("x.old.example"), ["exfil"])
-        self.assertEqual(self.blocked_reason("x.old.example"), "suspicious: exfil")
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
         self.alert("free.example")
         self.assertEqual(self.blocked_reason("free.example"), "Watchlist unreadable")
 
@@ -1014,7 +839,7 @@ class SelfTest(unittest.TestCase):
             write(os.path.join(conf, "watchlist.json"), record())
             code, out, _ = self.run_self_test(conf)
         self.assertEqual(code, 1)
-        self.assertIn("legitimate.json and legitimate-domains missing", out)
+        self.assertIn("legitimate.json missing", out)
 
 
 class ClassifierConstantsTest(unittest.TestCase):
@@ -1024,8 +849,8 @@ class ClassifierConstantsTest(unittest.TestCase):
         c = json.loads(r.stdout)
         self.assertEqual(c["categories"], {"exfil": True, "c2": True, "tunnel": True, "paste": True,
                                            "phishing": True, "blockchain": True, "payload": False})
-        with open(os.path.join(ROOT, "proxy", "suspicious-domains")) as f:
-            used = {line.split()[1] for line in f if line.split() and not line.startswith("#")}
+        with open(os.path.join(ROOT, "proxy", "watchlist.json")) as f:
+            used = {e["category"] for e in json.load(f)["entries"]}
         self.assertLessEqual(used, set(c["categories"]))
         self.assertIn("github.com", c["genuine"])
 

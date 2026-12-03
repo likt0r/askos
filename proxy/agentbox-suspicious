@@ -49,9 +49,6 @@ nothing through, Allowlist entries included, and closes every tunnel):
                                      subdomains of the user-content domains (USER_CONTENT:
                                      github.io, githubusercontent.com, claudeusercontent.com),
                                      where any user can publish: their hits count
-                                     Until agentbox migrate-lists creates it, the text files
-                                     suspicious-domains and legitimate-domains (one domain
-                                     per line) apply in its place.
   /etc/agentbox/harmless             marked harmless (agentbox mark-harmless): raises
                                      no more Alerts, but is otherwise unchanged
                                      (strong Signals keep blocking it);
@@ -94,11 +91,9 @@ from agentbox.list_records import (CATEGORIES, PATTERN_HOST, STRONG, compile_pat
                                    pattern_matches, pattern_problem, printable, refused_entry)
 
 CONF_DIR = os.environ.get("AGENTBOX_CONF_DIR", "/etc/agentbox")
-# Host records (only agentbox writes them) and the text files from before
+# Host records (only agentbox writes them)
 WATCHLIST = os.path.join(CONF_DIR, records.WATCHLIST)
 LEGITIMATE = os.path.join(CONF_DIR, records.LEGITIMATE)
-LEGACY_WATCHLIST = os.path.join(CONF_DIR, records.LEGACY_WATCHLIST)
-LEGACY_LEGITIMATE = os.path.join(CONF_DIR, records.LEGACY_LEGITIMATE)
 HARMLESS = os.path.join(CONF_DIR, records.HARMLESS)
 FEEDS_DIR = os.environ.get("AGENTBOX_FEEDS_DIR", "/var/lib/agentbox/feeds")
 # File names of the HaGeZi lists in FEEDS_DIR (agentbox-feeds writes them)
@@ -128,7 +123,7 @@ BRANDS = ("npm", "npmjs", "pypi", "pythonhosted", "crates", "github", "ghcr", "a
 # subdomains count: anyone can publish content there.
 # No entry of the Legitimate domains lifts them, not even one of the Host below them,
 # however specific (explain); nor claudeusercontent.com, which the list of a new
-# Host (legitimate-domains) used to bring as an entry of the Host. Built in,
+# Host used to bring as an entry of the Host. Built in,
 # so that no Host can switch it off.
 USER_CONTENT = frozenset({"github.io", "githubusercontent.com", "claudeusercontent.com"})
 # Shorter names are too often real words or abbreviations (pypa): no typo check,
@@ -243,17 +238,6 @@ def _watchlist_record(text):
     return listed
 
 
-def _watchlist_text(text):
-    """<domain> <category> # source  ->  Listed of (category, source)"""
-    return Listed({records.legacy_domain(parts[0]): (parts[1], source.strip())
-                   for parts, source in ((body.split(), source) for body, source in records.legacy_lines(text))
-                   if len(parts) >= 2})
-
-
-def _legitimate_text(text):
-    return Listed(dict.fromkeys(records.legacy_domains(text)))
-
-
 def _marks(text):
     """The Harmless marks (list_records.harmless_marks). A pattern that breaks a rule counts as
     nothing, which only means more Alerts."""
@@ -271,28 +255,24 @@ def _legitimate_record(text):
 
 
 def _hand_watchlist():
-    """(the Watchlist, why it cannot be read right now or None). If
-    watchlist.json and the text file from before are both missing, its last good state stays, as for
-    a broken one."""
+    """(the Watchlist, why it cannot be read right now or None). If watchlist.json is
+    missing, its last good state stays, as for a broken one."""
     found, why = _read(WATCHLIST, _watchlist_record, EMPTY)
     if found is not None:
         return found, why and f"{WATCHLIST}: {why}"
-    found, why = _read(LEGACY_WATCHLIST, _watchlist_text, EMPTY)
-    if found is None:
-        hit = _cache.get(WATCHLIST)
-        return (hit[1] if hit else EMPTY), f"{WATCHLIST} missing"
-    return found, why and f"{LEGACY_WATCHLIST}: {why}"
+    hit = _cache.get(WATCHLIST)
+    return (hit[1] if hit else EMPTY), f"{WATCHLIST} missing"
 
 
 def hand_watchlist():
-    """The Watchlist, Listed of (category, source): watchlist.json, until it
-    exists the text file from before; when it is broken, its last good state."""
+    """The Watchlist, Listed of (category, source): watchlist.json; when it is broken or
+    missing, its last good state."""
     return _hand_watchlist()[0]
 
 
 def watchlist_unreadable():
     """Why the Watchlist cannot be read right now, else None: watchlist.json
-    is broken or unreadable, or it is missing and the text file from before too. The proxy then
+    is broken, unreadable or missing. The proxy then
     lets nothing through, Allowlist entries included, and closes every tunnel, also with a last
     good state in memory: which Signals are strong is unknown (ADR 0021). agentbox (lists.py)
     judges alike."""
@@ -300,13 +280,12 @@ def watchlist_unreadable():
 
 
 def signals_key():
-    """The state of every file the Signals come from (the Watchlist and the Legitimate domains,
-    each also as the text file from before, and the Feeds; not the Harmless marks, which only
+    """The state of every file the Signals come from (the Watchlist, the Legitimate domains
+    and the Feeds; not the Harmless marks, which only
     silence Alerts), as a value that changes whenever one of them changes: the proxy classifies
     its open tunnels again only then (ADR 0021). Costs one stat per file."""
     out = []
-    for path in (WATCHLIST, LEGACY_WATCHLIST, LEGITIMATE, LEGACY_LEGITIMATE,
-                 *(os.path.join(FEEDS_DIR, name) for name in FEEDS)):
+    for path in (WATCHLIST, LEGITIMATE, *(os.path.join(FEEDS_DIR, name) for name in FEEDS)):
         try:
             st = os.stat(path)
         except OSError as e:
@@ -330,17 +309,14 @@ _legitimate = (None, GENUINE, ())
 def _legitimate_lists():
     """(the Legitimate domains with the built-in ones, the Host's Regex entries)"""
     global _legitimate
-    found = _read(LEGITIMATE, _legitimate_record, EMPTY)[0]
-    if found is None:
-        found = _read(LEGACY_LEGITIMATE, _legitimate_text, EMPTY)[0] or EMPTY
+    found = _read(LEGITIMATE, _legitimate_record, EMPTY)[0] or EMPTY
     if _legitimate[0] is not found:
         _legitimate = (found, frozenset(found.domains) | GENUINE, tuple(found.patterns))
     return _legitimate[1:]
 
 
 def legitimate_domains():
-    """Known Legitimate domains: the built-in ones and the Host's (legitimate.json, until
-    it exists the text file from before). HaGeZi list hits for them and their
+    """Known Legitimate domains: the built-in ones and the Host's (legitimate.json). HaGeZi list hits for them and their
     subdomains do not count (explain), except on subdomains of the user-content domains
     (USER_CONTENT); the lists are unfiltered."""
     return _legitimate_lists()[0]
@@ -772,7 +748,7 @@ SELFTEST_OPEN = [("x.exfil-selftest.example", "exfil"), ("api.evil-selftest.exam
 # after that, with a broken Watchlist: Open web lets not even unremarkable ones through
 SELFTEST_UNREADABLE = ("free-selftest.example", proxy_log.WATCHLIST_UNREADABLE)
 # One Regex entry per list (ADR 0013), in lists of only the test entries, which replace the
-# Host's for the cases after the first ones (the text files from before have no patterns)
+# Host's for the cases after the first ones
 SELFTEST_REGEX = {"watchlist": r"^c2-[0-9]+-selftest\.example$", "legitimate": r"^mirror[0-9]+-selftest\.example$",
                   "harmless": r"^pypi-[0-9]+-selftest\.example$",
                   "allowlist": (r"^[a-z]+\.exfil-selftest\.example$", r"^free[0-9]+-selftest\.example$")}
@@ -826,28 +802,20 @@ def _connect(path, host):
 REFUSED = "alert 49"
 
 
-def _selftest_list(conf, record, legacy, add, parse):
-    """A list of the Host (the record, until it exists the text file from before) copied
-    to conf with a test entry. add(data, is_record) appends it; a
+def _selftest_list(conf, record, add, parse):
+    """A record of the Host copied to conf with test entries: add(entries) appends them; a
     record that parse (like the proxy) calls broken is returned as a ValueError."""
-    for path, is_record in ((record, True), (legacy, False)):
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = f.read()
-        except FileNotFoundError:
-            continue
-        if is_record:
-            try:
-                parse(data)
-            except ValueError as e:
-                raise ValueError(f"{path}: {e}") from None
-            data = json.dumps({"entries": add(records.entries(data), True)})
-        else:
-            data = add(data, False)
-        with open(os.path.join(conf, os.path.basename(path)), "w", encoding="utf-8") as f:
-            f.write(data)
-        return
-    raise OSError(f"{os.path.basename(record)} and {os.path.basename(legacy)} missing in {CONF_DIR}")
+    try:
+        with open(record, encoding="utf-8") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise OSError(f"{os.path.basename(record)} missing in {CONF_DIR}") from None
+    try:
+        parse(data)
+    except ValueError as e:
+        raise ValueError(f"{record}: {e}") from None
+    with open(os.path.join(conf, os.path.basename(record)), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"entries": add(records.entries(data))}))
 
 
 def _put(path, text):
@@ -890,12 +858,12 @@ def self_test():
         os.mkdir(feeds)
         domain, category, source = SELFTEST_WATCHLIST
         try:
-            _selftest_list(conf, WATCHLIST, LEGACY_WATCHLIST, lambda d, rec: d + [
+            _selftest_list(conf, WATCHLIST, lambda d: d + [
                 {"domain": domain, "category": category, "source": source, "note": "", "added": 0,
-                 "added_by": "selftest"}] if rec else f"{d}\n{domain} {category} # {source}\n", _watchlist_record)
-            _selftest_list(conf, LEGITIMATE, LEGACY_LEGITIMATE, lambda d, rec: d + [
-                {"domain": legit, "note": "", "added": 0, "added_by": "selftest"} for legit in SELFTEST_LEGITIMATE] if rec
-                else d + "".join(f"\n{legit}" for legit in SELFTEST_LEGITIMATE) + "\n", _legitimate_record)
+                 "added_by": "selftest"}], _watchlist_record)
+            _selftest_list(conf, LEGITIMATE, lambda d: d + [
+                {"domain": legit, "note": "", "added": 0, "added_by": "selftest"} for legit in SELFTEST_LEGITIMATE],
+                _legitimate_record)
         except (OSError, ValueError) as e:
             print(f"FAILED  lists of the Host: {getattr(e, 'strerror', None) or e}")
             return 1

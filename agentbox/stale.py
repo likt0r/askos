@@ -54,7 +54,6 @@ ACTIONS = {
     # the Watchlist, the Legitimate domains, the Harmless marks, a VM's Alerts marked seen
     "watch-add": _WATCHLIST, "watch-remove": _WATCHLIST, "watch-set-note": _WATCHLIST,
     "legitimate-add": _LEGITIMATE, "legitimate-remove": _LEGITIMATE, "legitimate-set-note": _LEGITIMATE,
-    "migrate-lists": ("watchlist", "legitimate", "domainCheck"),
     "mark-harmless": _HARMLESS, "unmark-harmless": _HARMLESS,
     "mark-seen": ("alerts",),
     # GitHub Apps, owners and credentials
@@ -65,7 +64,7 @@ ACTIONS = {
     # the Settings
     "set-settings": ("settings",),
     # the Host
-    "setup": (), "regenerate": (), "migrate": (),
+    "setup": (), "regenerate": (),
     # sign-ins, Alerts (their `alert` event marks the VM's lists), GitHub tokens (their
     # `github-token` event), the Anthropic route
     "signin": (), "signin.failed": (), "signin.link": (), "signin.link-refused": (), "signin.locked": (),

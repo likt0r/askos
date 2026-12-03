@@ -25,8 +25,8 @@ Controls the agent VMs on this Host.
                                                      Image and Build, connected devices
   agentbox setup [--mode local|network] [--bind A --home-network N] [--web-port P] [--cert-name N] [--owner-user U] [--password-file F|--password-stdin] [--new-password] [--force] [--json]
                                                      set up the Host: Host setup, Control Room password,
-                                                     certificate, Host steps (groups, lists, firewall, units,
-                                                     migrations), service; local: this machine only,
+                                                     certificate, Host steps (groups, lists, firewall,
+                                                     units), service; local: this machine only,
                                                      network: also home network N; without options on a
                                                      Host that is set up, only the Host steps
   agentbox watch                                     (Control Room) events as JSON lines until stdin ends
@@ -123,7 +123,6 @@ Controls the agent VMs on this Host.
                 extend a temporary one
   agentbox forbid-make-permanent <vm> <domain> [--json]
   agentbox forbid-set-note <vm> <domain> --note TEXT [--json]
-  agentbox migrate-allowlist [--json]                take over the old Allowlist files once
   agentbox open-web <vm> <minutes> [--json]          allow every public domain for a while (Open web)
   agentbox close-web <vm> [--json]
   agentbox mark-seen <vm> [<domain>] [--json]        mark Alerts (all, or one domain's) as seen
@@ -145,8 +144,6 @@ Controls the agent VMs on this Host.
   agentbox legitimate-remove <domain>|--regex PATTERN [--json]
                 remove an added one (built-in ones stay)
   agentbox legitimate-set-note <domain>|--regex PATTERN --note TEXT [--json]
-  agentbox migrate-lists [--json]                    take over the Watchlist and Legitimate domains from
-                                                     the old text files once
   agentbox harmless [--json]                         domains with a Harmless mark (no Alerts)
   agentbox mark-harmless <domain> [--regex PATTERN] [--json]
                 no more Alerts (blocks stay)
@@ -161,7 +158,6 @@ Controls the agent VMs on this Host.
   agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]
                                                      repositories the VM got tokens for, and refusals
   agentbox observe <vm> [--json]                     pair the Host with Orca in the VM (for agent status)
-  agentbox migrate [--json]                          take over work and priv into the VM registry once
   agentbox regenerate [--json]                       networks, units, disks and VM definitions from the registry,
                                                      the VMs' ports in the firewalld zone libvirt and, in
                                                      network mode, the firewall rules of the SSH ports

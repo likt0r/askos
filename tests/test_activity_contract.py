@@ -87,7 +87,6 @@ RUNS = [
     ("set-claude-token", "work", "--no-prompt"), ("remove-claude-token", "work"),
     ("set-github-app", "123", "--no-prompt"), ("remove-github-app", "123"), ("sign-in-link",),
     ("set-settings", "builds_kept=3"), ("regenerate",), ("setup", "--mode", "nowhere"),
-    ("migrate",), ("migrate-allowlist",), ("migrate-lists",),
 ]
 
 # Tests that make the real CLI or backend record the events (module -> Class.test).
@@ -169,8 +168,7 @@ HARVESTED = {
         "LegitimateTest.test_built_in_domains_stay",
         "LegitimateTest.test_feed_entries_below_a_legitimate_domain_of_the_host_still_count",
         "LegitimateTest.test_remove_and_notes",
-        "MigrationTest.test_a_host_without_lists_lets_nothing_through_until_the_first_watch_add",
-        "MigrationTest.test_with_nothing_to_migrate_a_broken_record_is_a_warning",
+        "MissingRecordTest.test_a_host_without_lists_lets_nothing_through_until_the_first_watch_add",
         "WatchlistTest.test_a_broken_entry_makes_the_record_unreadable_for_the_cli_and_the_classifier",
         "WatchlistTest.test_activity_of_each_command",
         "WatchlistTest.test_strong_entries_go_or_get_weaker_only_with_force",

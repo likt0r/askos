@@ -7,7 +7,7 @@
 // While the list cannot be read (`unreadable`, the reason from the Host) the proxy keeps Open
 // web closed: the alert says so. The Feeds still show (Feeds.vue).
 import type { RegexCheck, Target, Watchlist, WatchlistEntry } from '~/utils/access'
-import { WATCHLIST_CATEGORIES } from '~/utils/access'
+import { WATCHLIST_CATEGORIES, addedByHand } from '~/utils/access'
 
 // the resource `watchlist` (its Feeds show in Feeds.vue, from the same copy)
 const list = useResource('watchlist')
@@ -177,7 +177,7 @@ function remove() {
           <p v-if="e.note" class="text-sm text-default" data-testid="watch-note">
             {{ e.note }}
           </p>
-          <p v-if="e.added_by !== 'migration'" class="text-dimmed">
+          <p v-if="addedByHand(e.added_by)" class="text-dimmed">
             {{ t('watchlist.hand.addedBy', { who: e.added_by, when: when.at(e.added) }) }}
           </p>
         </div>

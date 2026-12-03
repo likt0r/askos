@@ -365,8 +365,6 @@ def setup(args):
     steps.run("Pause on Alerts", hoststeps.alert_watch)
     # before regenerate, which removes the build VMs' network while build_vm is off
     steps.run("Build VMs", hoststeps.build_vms, steps.warn)
-    steps.run("migrate", hoststeps.migrate)
-    steps.run("migrate-allowlist", hoststeps.migrate_allowlist)
 
     created = False
 
@@ -411,9 +409,6 @@ def setup(args):
     steps.run("Certificate and password", certificate_and_password)
     steps.run("Firewall for the home network", _firewall, new, old)
     steps.run("regenerate", host_setup_and_regenerate)
-    # proxies with code from before the records read only the text lists migrate-lists moves aside
-    steps.run("Proxies", hoststeps.proxies_before_lists)
-    steps.run("migrate-lists", hoststeps.migrate_lists)
     steps.run("Activity journal", hoststeps.journal_sockets)
     steps.run("Feeds", hoststeps.first_feeds)
     steps.run("Control Room", control_room)

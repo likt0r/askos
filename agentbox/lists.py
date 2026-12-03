@@ -4,9 +4,8 @@
 Storage. Two root-owned files that the classifier (agentbox-suspicious, which the
 proxy loads) reads directly and re-reads whenever they change; for the Signals a
 broken file leaves its last good state in effect there. A Watchlist that cannot be
-read (the record broken, also in a single entry, or missing without the legacy file)
-makes the proxy let nothing through, Allowlist entries included, whatever state it holds
-(ADR 0021); the commands here and `open-web` refuse then with UNREADABLE and the reason
+read (the record broken, also in a single entry, or missing) makes the proxy let nothing
+through, Allowlist entries included, whatever state it holds (ADR 0021); the commands here and `open-web` refuse then with UNREADABLE and the reason
 (`watchlist` shows it in place of the entries), except that watch-add --force creates a
 missing record (which lets the proxy pass connections again, so the Control Room cannot):
 
@@ -25,22 +24,15 @@ A Regex entry (ADR 0013, patterns.py) has a pattern, "regex", in place of the do
 given with --regex PATTERN; a domain and a pattern of the same text are two entries.
 Watchlist patterns skip the breadth check (a broad one only raises false Alerts). A
 regex Legitimate domain lifts only weak Signals: which strong ones a pattern would
-lift cannot be checked, so it needs no --force and takes none. The repository's proxy/suspicious-domains and proxy/legitimate-domains only
-fill a new Host; later changes to them do not reach it.
+lift cannot be checked, so it needs no --force and takes none. The Release's records
+(proxy/watchlist.json and proxy/legitimate.json in the repository, added_by "release") only fill
+a new Host (agentbox setup, hoststeps.seed_lists); later changes to them do not reach it. A
+missing record of the Legitimate domains reads as empty, which only adds Signals; the first
+legitimate-add creates it.
 
 Built in. The classifier's GENUINE domains (registries and vendors) are
 Legitimate domains in code: they are listed as built in, cannot be removed, and
 adding one changes nothing.
-
-Before these records, both lists were text files (<CONF>/suspicious-domains,
-<CONF>/legitimate-domains), and a new Host still starts with them, from the Release.
-`agentbox migrate-lists` (agentbox setup) takes their entries over (added_by
-"migration") and moves the files aside (<file>.migrated). Until then the
-classifier and the read-only commands use them, and the first change through
-agentbox migrates them, recorded in Activity as a migration of its own. Where
-neither watchlist.json nor its text file exists, migrate-lists creates no
-Watchlist, so the proxy lets nothing through until the first watch-add --force creates it;
-an empty record of the Legitimate domains is safe, it only adds Signals.
 
 Strong Signals. A destination with strong Signals is blocked whatever allows it, an
 Allowlist entry or Open web (ADR 0021); lifting the Signal is the only way to let it
@@ -58,22 +50,20 @@ import json
 import os
 import time
 
-from . import activity, classifier, entry_store, list_records, options, paths, patterns, proxy_log, settings, state_files
+from . import activity, classifier, entry_store, list_records, options, paths, patterns, proxy_log, settings
 from .commands import declare
 from .allowlist import MAX_NOTE
 from .detection import domain_arg, feed_line
 from .errors import Fail, die
-from .network import DOMAIN, done
+from .network import done
 from .sanitize import clean
 
 MAX_SOURCE = list_records.MAX_TEXT
 # the files, the fields of an entry besides domain or regex, and its checks (list_records.py)
-WATCHLIST = {"title": "Watchlist", "file": list_records.WATCHLIST, "legacy": list_records.LEGACY_WATCHLIST,
+WATCHLIST = {"title": "Watchlist", "file": list_records.WATCHLIST,
              "fields": list_records.WATCH_FIELDS, "problem": list_records.watch_problem}
-LEGITIMATE = {"title": "Legitimate domains", "file": list_records.LEGITIMATE, "legacy": list_records.LEGACY_LEGITIMATE,
+LEGITIMATE = {"title": "Legitimate domains", "file": list_records.LEGITIMATE,
               "fields": list_records.LEGITIMATE_FIELDS, "problem": list_records.legitimate_problem}
-# what migrate-lists says when there is nothing to take over
-NOTHING_TO_MIGRATE = "Watchlist and Legitimate domains: nothing to take over"
 # what an unreadable Watchlist means (the Control Room answers watchlist_unreadable): the proxy's
 # reason for what it then blocks, and that this is everything
 UNREADABLE = f"{proxy_log.WATCHLIST_UNREADABLE}, the proxy lets nothing through"
@@ -94,10 +84,6 @@ class Unreadable(Fail):
 
 def record_file(kind):
     return os.path.join(paths.CONF, kind["file"])
-
-
-def legacy_file(kind):
-    return os.path.join(paths.CONF, kind["legacy"])
 
 
 def categories():
@@ -148,78 +134,20 @@ def _sorted(entries):
     return sorted(entries, key=patterns.key)
 
 
-def _lines(n):
-    return "no line" if n == 0 else "1 line" if n == 1 else f"{n} lines"
-
-
-def _from_legacy(kind, path, now):
-    """(entries, the lines that cannot be carried over) of a text list from before the
-    records, read as the classifier read it; built-in Legitimate domains are not taken
-    over. A Watchlist domain listed twice keeps its strongest category (of equals the
-    last line, which the classifier took), so the migration never weakens an entry."""
-    lines = entry_store.legacy_lines(path)
-    if lines is None:
-        return [], []
-    entries, skipped, at = [], [], {}
-    builtin = genuine() if kind is LEGITIMATE else set()
-    strong = categories() if kind is WATCHLIST else {}
-    for body, comment in lines:
-        parts = body.split()
-        if not parts:
-            continue
-        domain = list_records.legacy_domain(parts[0])
-        comment = " ".join(comment.split())[:MAX_SOURCE]
-        if domain in builtin:
-            continue
-        if kind is WATCHLIST and len(parts) < 2:
-            continue            # the classifier ignored lines without a category
-        if not DOMAIN.fullmatch(domain) or kind is WATCHLIST and parts[1] not in strong:
-            skipped.append(clean(" ".join(parts[:2]), False)[:60])
-            continue
-        if kind is WATCHLIST:
-            e = _entry(kind, domain, now, "migration", category=parts[1], source=comment)
-        else:
-            e = _entry(kind, domain, now, "migration", note=comment[:MAX_NOTE])
-        if domain not in at:
-            at[domain] = len(entries)
-            entries.append(e)
-        elif kind is WATCHLIST and not (strong[entries[at[domain]]["category"]] and not strong[e["category"]]):
-            entries[at[domain]] = e
-    return entries, skipped
-
-
-def _migrated(kind, n, skipped):
-    """What a migration did, as an Activity entry of migrate-lists: the description and the
-    parameters list (watchlist, legitimate), legacy (the old file), migrated and skipped."""
-    lines = {0: "no line", 1: "1 line"}.get(len(skipped), f"{len(skipped)} lines")
-    return {"description": f"{kind['title']}: {n} {'entry' if n == 1 else 'entries'} taken over from "
-                           f"{kind['legacy']}, {lines} skipped",
-            "params": {"list": _list_name(kind), "legacy": kind["legacy"], "migrated": n, "skipped": len(skipped)}}
-
-
-def _list_name(kind):
-    return "watchlist" if kind is WATCHLIST else "legitimate"
-
-
 def _load(kind, create=False):
-    """(the record's entries as stored, None), or while there is no record (None, the
-    legacy file or None when that is missing too). Ends the command when the record
-    cannot be read. For the Watchlist that, and a missing record without a legacy file,
-    is what the classifier calls unreadable (watchlist_unreadable): the proxy lets
-    nothing through then, and the message says so. Only a command that
-    creates the record (create, watch-add) goes on without one. The reasons are the
-    classifier's (list_records)."""
+    """The record's entries as stored, [] while there is none. Ends the command when the
+    record cannot be read. For the Watchlist that, and a missing record, is what the
+    classifier calls unreadable (watchlist_unreadable): the proxy lets nothing through then,
+    and the message says so. Only a command that creates the record (create, watch-add) goes
+    on without one. The reasons are the classifier's (list_records)."""
     path = record_file(kind)
     try:
         with open(path, encoding="utf-8") as f:
-            return list_records.entries(f.read()), None
+            return list_records.entries(f.read())
     except FileNotFoundError:
-        legacy = legacy_file(kind)
-        if os.path.exists(legacy):
-            return None, legacy
         if kind is WATCHLIST and not create:
             raise Unreadable(f"{path} missing")
-        return None, None
+        return []
     except OSError as e:
         why = f"{path}: {e.strerror}"
     except ValueError as e:
@@ -230,13 +158,9 @@ def _load(kind, create=False):
 
 
 def read(kind, create=False):
-    """(entries, the legacy file they come from or None): the record, or while it
-    does not exist the text list from before, which the classifier uses then as well
-    (none at all, with create, when that is missing too)."""
-    entries, legacy = _load(kind, create)
-    if entries is not None:
-        return _valid(kind, entries, record_file(kind)), None
-    return (_from_legacy(kind, legacy, int(time.time()))[0] if legacy else []), legacy
+    """The entries of the record (none while a record of the Legitimate domains, or with
+    create the Watchlist, does not exist)."""
+    return _valid(kind, _load(kind, create), record_file(kind))
 
 
 def _refused(kind, e):
@@ -257,41 +181,17 @@ def refused_watchlist(entries):
 def readable_watchlist():
     """Ends the command while the proxy lets nothing through for an unreadable Watchlist
     (agentbox open-web), also for a broken entry or a Regex entry the rules refuse."""
-    why = refused_watchlist(read(WATCHLIST)[0])
+    why = refused_watchlist(read(WATCHLIST))
     if why:
         raise Unreadable(why)
 
 
-def _write(kind, entries, legacy=None):
-    """The record (readable by the proxy's and the Feeds' users), then the legacy file moved aside."""
-    entry_store.write(record_file(kind), entries, _sorted, [legacy] if legacy else ())
-
-
 def changing(kind, create=False):
     """Read-modify-write of a record under its lock (entry_store.changing). The list may be
-    changed in place; it is written when it changed or still came from the legacy file. Such a
-    migration is an Activity entry of its own, also when the command changes nothing.
-    A legacy file with lines that cannot be carried over is left to migrate-lists on the
-    Host, which names them: a change from the Control Room must not drop them unseen.
-    With create a missing Watchlist without a legacy file starts empty (watch-add)."""
-    migrated = []
-
-    def read_migrating():
-        entries, legacy = read(kind, create)
-        if legacy:
-            skipped = _from_legacy(kind, legacy, 0)[1]
-            if skipped:
-                die(f"{legacy}: {_lines(len(skipped))} cannot be taken over ({', '.join(skipped)}); "
-                    f"run agentbox migrate-lists on the Host first", error="migration_required")
-            migrated.append(len(entries))
-        return entries, legacy
-
-    def write(entries, legacy):
-        _write(kind, entries, legacy)
-        if legacy:
-            activity.record("action", "migrate-lists", **_migrated(kind, migrated[0], []))
-
-    return entry_store.changing(record_file(kind), read_migrating, write, _sorted)
+    changed in place; it is written (readable by the proxy's and the Feeds' users) when it
+    changed. With create a missing Watchlist starts empty (watch-add)."""
+    return entry_store.changing(record_file(kind), lambda: read(kind, create),
+                                lambda entries: entry_store.write(record_file(kind), entries, _sorted), _sorted)
 
 
 def find(entries, ref):
@@ -317,7 +217,7 @@ def watchlist(args):
     if positional:
         die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
     try:
-        stored = read(WATCHLIST)[0]
+        stored = read(WATCHLIST)
         entries, unreadable = [_shown(e) for e in _sorted(stored)], refused_watchlist(stored)
     except Unreadable as e:
         entries, unreadable = [], e.why
@@ -339,8 +239,7 @@ def watchlist(args):
 def watch_add(args):
     """agentbox watch-add <domain>|--regex PATTERN --category C [--source S] [--note N] [--force]
     [--json]: a new Watchlist entry, or an existing one changed (lowering a strong category to a
-    weak one only with --force). On a Host without any Watchlist (no record, no text
-    file from before) it creates the record, which lets the proxy pass connections again: only with
+    weak one only with --force). On a Host without a Watchlist it creates the record, which lets the proxy pass connections again: only with
     --force, so the Control Room can never recreate a deleted Watchlist. A pattern needs
     no breadth check here."""
     positional, opts = options.parse(args)
@@ -355,7 +254,7 @@ def watch_add(args):
     strong = categories()
     with changing(WATCHLIST, create=True) as entries:
         path = record_file(WATCHLIST)
-        if "force" not in opts and not os.path.exists(path) and not os.path.exists(legacy_file(WATCHLIST)):
+        if "force" not in opts and not os.path.exists(path):
             raise Unreadable(f"{path} is missing; agentbox watch-add with --force on the Host creates it again "
                              f"and so lets the proxy pass connections again. Creating it again only with --force",
                              error="watchlist_recreate_force_required")
@@ -427,7 +326,7 @@ def legitimate(args):
     positional, opts = options.parse(args)
     if positional:
         die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
-    own = read(LEGITIMATE)[0]
+    own = read(LEGITIMATE)
     builtin = genuine()
     rows = [{**patterns.both(e), "builtin": False, "refused": _refused(LEGITIMATE, e)} for e in own
             if e.get("domain") not in builtin]
@@ -537,56 +436,6 @@ def legitimate_set_note(args):
     done("json" in opts, f"Note on {entry_store.label(ref)} saved", **patterns.both(e), builtin=False)
 
 
-# --- migration ------------------------------------------------------------------------
-
-def migrate(args):
-    """agentbox migrate-lists [--json]: the Watchlist and the Legitimate domains from
-    the text files of before the records, every entry; the files are moved aside
-    (<file>.migrated), and the lines that cannot be carried over are named. Running it
-    again changes nothing. Without a text file and a record of the Watchlist it creates
-    none and says so: the proxy lets nothing through. Each migration, and an empty record of the
-    Legitimate domains it creates, is an Activity entry of its own. With nothing to
-    migrate, a record that cannot be read is a warning (agentbox setup goes on)."""
-    positional, opts = options.parse(args)
-    if positional:
-        die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
-    result, said, notes = {}, [], []
-    for name, kind in (("watchlist", WATCHLIST), ("legitimate", LEGITIMATE)):
-        path, legacy = record_file(kind), legacy_file(kind)
-        with state_files.locked(path):
-            exists, had_legacy = os.path.exists(path), os.path.exists(legacy)
-            if exists and not had_legacy:
-                try:
-                    read(kind)
-                except Fail as e:
-                    notes.append(f"WARNING: {e.message}")
-                result[name] = {"migrated": 0, "skipped": [], "file": None}
-                continue
-            entries = read(kind)[0] if exists else []
-            found, skipped = _from_legacy(kind, legacy, int(time.time()))
-            added = [e for e in found if not find(entries, patterns.key(e))]
-            # without a source an empty Watchlist would let the proxy pass connections with nothing
-            # on it: it stays missing, and the proxy closed, until watch-add creates it
-            if kind is WATCHLIST and not exists and not had_legacy:
-                notes.append(f"{kind['title']}: neither {kind['file']} nor {kind['legacy']}, nothing created "
-                             f"(the proxy lets nothing through until the first agentbox watch-add --force)")
-            elif had_legacy or not exists:
-                _write(kind, entries + added, legacy if had_legacy else None)
-                if not had_legacy:
-                    # only the Legitimate domains: an empty record, which only adds Signals
-                    notes.append(f"{kind['title']}: {kind['file']} created empty, no {kind['legacy']}")
-                    activity.record("action", "migrate-lists", notes[-1],
-                                    params={"list": _list_name(kind), "legacy": kind["legacy"], "created": True})
-        result[name] = {"migrated": len(added), "skipped": skipped, "file": kind["legacy"] if had_legacy else None}
-        if had_legacy:
-            activity.record("action", "migrate-lists", **_migrated(kind, len(added), skipped))
-            said.append(f"{kind['title']}: {len(added)} entries taken over from {kind['legacy']}"
-                        + (f"; skipped: {', '.join(skipped)}" if skipped else ""))
-    # every migration is an entry of its own (above), the command none besides
-    activity.unchanged()
-    done("json" in opts, "; ".join(said + notes) or NOTHING_TO_MIGRATE, **result)
-
-
 DECLARATIONS = {
     "watchlist": declare(watchlist, "agentbox watchlist [--json]", options={"json": False}, read_only=True,
                           control_room=True, option_exit=1),
@@ -612,7 +461,4 @@ DECLARATIONS = {
     "legitimate-set-note": declare(legitimate_set_note, "agentbox legitimate-set-note <domain>|--regex PATTERN --note TEXT [--json]",
                                    options={"regex": True, "note": True, "json": False}, option_exit=1,
                                    control_room=True, describe=activity.describe_domain("Note on the Legitimate domain {}")),
-    "migrate-lists": declare(migrate, "agentbox migrate-lists [--json]", options={"json": False},
-                              describe=lambda a: activity.said("Take over the Watchlist and the Legitimate domains from the text files"),
-                              option_exit=1),
 }

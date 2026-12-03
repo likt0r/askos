@@ -80,8 +80,8 @@ class ProxyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
         self.conf = os.path.join(self.dir, "conf")
-        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil # Test\n")
-        write(os.path.join(self.conf, "legitimate-domains"), "# leer\n")
+        write(os.path.join(self.conf, "watchlist.json"), watch_record(("exfil.example", "exfil")))
+        write(os.path.join(self.conf, "legitimate.json"), '{"entries": []}\n')
         self.hold(0)             # refused at once, as without a hold; HoldTest holds
         self.sock = os.path.join(self.dir, "proxy.sock")
         self.log_path = os.path.join(self.dir, "proxy.log")
@@ -247,19 +247,10 @@ class ScopeTest(ProxyTest):
         self.assertTrue(self.alive(t))
         self.assertIn("[work] ERROR ", self.log())
 
-    def test_legacy_files_apply_until_the_store_exists(self):
-        write(os.path.join(self.conf, "allowlist"), "# all\nall.example  # comment\nUPPER.Example.\n")
-        write(os.path.join(self.conf, "allowlist-work"), "work.example\n")
-        write(os.path.join(self.conf, "allowlist-priv"), "priv.example\n")
+    def test_without_the_store_nothing_is_allowed_until_it_exists(self):
         self.start()
-        self.tunnel("all.example")
-        self.tunnel("upper.example")
-        self.tunnel("work.example")
-        self.assertTrue(self.refused("priv.example"))
-        self.assertIn("ALLOWED work.example (allowlist work.example work)\n", self.log())
-        # once allowlist.json exists, the old files count no more
+        self.assertTrue(self.refused("new.example"))
         self.store(entry("new.example", "work"))
-        self.assertTrue(self.refused("all.example"))
         self.tunnel("new.example")
 
 
@@ -342,7 +333,7 @@ class RemovalTest(ProxyTest):
 class HoldTest(ProxyTest):
     """A destination that is not allowed is held for up to hold_seconds, so the owner can allow it
     meanwhile (#39); destinations with strong Signals or on the Watchlist never are. The
-    Watchlist here is the text file from before: exfil.example (exfil)."""
+    Watchlist here: exfil.example (exfil)."""
 
     def setUp(self):
         super().setUp()
@@ -663,14 +654,14 @@ class OpenWebTest(ProxyTest):
         self.assertNotIn("ALLOWED upload.exfil.example", self.log())
 
     def test_an_unreadable_watchlist_closes_open_web(self):
-        # the Watchlist is missing (no record, no text file from before): what Open web would
-        # keep blocked is unknown, so it lets nothing through; back, it does again
-        os.remove(os.path.join(self.conf, "suspicious-domains"))
+        # the Watchlist is missing: what Open web would keep blocked is unknown, so it lets
+        # nothing through; back, it does again
+        os.remove(os.path.join(self.conf, "watchlist.json"))
         self.open_web()
         self.start()
         self.assertTrue(self.refused("free.example"))
         self.assertIn("[work] BLOCKED free.example (Watchlist unreadable)\n", self.log())
-        write(os.path.join(self.conf, "suspicious-domains"), "exfil.example exfil # Test\n")
+        write(os.path.join(self.conf, "watchlist.json"), watch_record(("exfil.example", "exfil")))
         self.tunnel("free.example")
 
 
@@ -691,7 +682,7 @@ def unreadable(path):
 
 class StrongSignalsTest(ProxyTest):
     """Strong Signals always block, also a destination on the Allowlist (#59, ADR 0021). The
-    Watchlist here is the text file from before: exfil.example (exfil)."""
+    Watchlist here: exfil.example (exfil)."""
 
     def feed(self, *entries):
         write(os.path.join(self.dir, "feeds", "threat-intelligence"), "".join(e + "\n" for e in sorted(entries)))
@@ -1295,59 +1286,6 @@ class ExpireTest(CliTest):
             self.assertIn("ExecStart=/usr/bin/agentbox --actor=timer expire-allowlist\n", f.read())
         with open(os.path.join(REPO, "rpm", "units", "agentbox-allowlist-expire.timer")) as f:
             self.assertIn("OnUnitActiveSec=1min\n", f.read())
-
-
-class MigrateTest(CliTest):
-    def legacy(self):
-        """The files of the Allowlist before allowlist.json, as on the Host."""
-        write(os.path.join(self.conf, "allowlist"),
-              "# Domains for all\n\n# GitHub\ngithub.com\nGitHubUserContent.com.  # comment\n*.wildcard.example\n"
-              "github.com\n")
-        write(os.path.join(self.conf, "allowlist-priv"), "# Entries only for priv (agentbox allow/disallow)\ndocs.rs\n")
-        write(os.path.join(self.conf, "allowlist-work"), "")
-
-    def test_keeps_every_entry_and_moves_the_files_aside(self):
-        self.legacy()
-        code, out, err = self.run_agentbox("migrate-allowlist")
-        self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, "Allowlist: 3 entries taken over from allowlist, allowlist-priv, allowlist-work; "
-                              "not a domain, skipped: *.wildcard.example\n")
-        self.assertEqual([(e["domain"], e["scope"], e["expires"], e["added_by"]) for e in self.stored()],
-                         [("github.com", "all", None, "migration"), ("githubusercontent.com", "all", None, "migration"),
-                          ("docs.rs", "priv", None, "migration")])
-        self.assertEqual(sorted(self.files()), ["allowlist-priv.migrated", "allowlist-work.migrated",
-                                                "allowlist.json", "allowlist.migrated"])
-        self.assertEqual([a[:2] for a in self.activity()], [("allowlist", "migrate-allowlist")])
-
-    def test_is_idempotent(self):
-        self.legacy()
-        self.ok("migrate-allowlist")
-        before = self.files()
-        self.assertEqual(self.json("migrate-allowlist"),
-                         {"migrated": 0, "files": [], "skipped": [], "message": "Allowlist: nothing to take over"})
-        self.assertEqual(self.files(), before)
-        self.assertEqual(len(self.activity()), 1)
-
-    def test_a_file_left_over_is_merged_without_duplicates(self):
-        self.store(entry("github.com", "all", note="behalten"))
-        write(os.path.join(self.conf, "allowlist"), "github.com\nnpmjs.org\n")
-        self.assertEqual(self.json("migrate-allowlist")["migrated"], 1)
-        self.assertEqual([(e["domain"], e["note"]) for e in self.stored()], [("github.com", "behalten"), ("npmjs.org", "")])
-
-    def test_a_fresh_host_gets_an_empty_store(self):
-        self.assertEqual(self.ok("migrate-allowlist"), "Allowlist: nothing to take over\n")
-        self.assertEqual(self.stored(), [])
-
-    def test_before_it_the_old_files_are_shown_and_the_first_change_migrates(self):
-        self.legacy()
-        self.assertEqual([(r["domain"], r["scope"]) for r in self.json("allowlist", "priv")],
-                         [("github.com", "all"), ("githubusercontent.com", "all"), ("docs.rs", "priv")])
-        self.assertNotIn("allowlist.json", self.files())
-        self.ok("allow", "work", "crates.io")
-        self.assertEqual([(e["domain"], e["scope"]) for e in self.stored()],
-                         [("github.com", "all"), ("githubusercontent.com", "all"), ("docs.rs", "priv"),
-                          ("crates.io", "work")])
-        self.assertNotIn("allowlist", self.files())
 
 
 if __name__ == "__main__":

@@ -343,7 +343,7 @@ parent, at the same domain one VM's over all VMs'. So `forbid priv gist.github.c
 from it although `github.com` is allowed for all VMs, and an entry `api.gist.github.com` would let
 that one host through again. Forbidding replaces the VM's own entry of the same domain, and
 allowing a domain for one VM lifts its Forbid of that domain. A new Host starts with entries for all VMs
-(`proxy/allowlist`), among them `claudeusercontent.com`, so claude.ai artifacts load in every VM
+(`proxy/allowlist.json`), among them `claudeusercontent.com`, so claude.ai artifacts load in every VM
 without Open web; a subdomain the threat-intelligence Feed lists there stays blocked, with an
 Alert.
 
@@ -411,21 +411,19 @@ built-in user-content host: a false positive there stays blocked in every VM unt
 it ([ARCHITECTURE.md](ARCHITECTURE.md#what-it-does-not-protect-against)).
 
 The built-in Legitimate domains (registries and vendors such as `github.com`) cannot be
-removed. `proxy/suspicious-domains` and `proxy/legitimate-domains` only fill a new Host:
-`agentbox setup` installs them where there is no record, no text file and no `*.migrated` file,
-and `agentbox migrate-lists` takes them over once (a domain listed twice keeps its strongest
-category; lines it cannot take it names, and until then a change from the Control Room refuses
-to migrate). Later changes to them do not reach an
-existing Host, and a record lost after the migration is not refilled from them: `agentbox setup`
-says how to restore it.
+removed. The Release's `proxy/allowlist.json`, `proxy/watchlist.json` and
+`proxy/legitimate.json` only fill a new Host: the first `agentbox setup` writes each one where
+the Host has no record of that list. Later changes to them do not reach an existing Host, and a
+record a Host set up already lost is not refilled from them: `agentbox setup` warns about it on
+every run (restore it from a backup).
 
-While the Watchlist cannot be read (`watchlist.json` broken, also in a single entry, or missing
-without the text file from before, `suspicious-domains`), the proxy lets nothing through,
+While the Watchlist cannot be read (`watchlist.json` broken, also in a single entry, or
+missing), the proxy lets nothing through,
 Allowlist entries included, closes every tunnel, and `open-web` is refused: every VM stands
 still until the file is fixed, and then works again without a restart. `agentbox watchlist` and
 the Control Room's Watchlist view say why. A missing `watchlist.json` is created again only by
 `watch-add --force` on the Host, the admin's repair path: it lets the proxy pass connections
-again, so the Control Room cannot. `migrate-lists` creates none without the text file.
+again, so the Control Room cannot.
 
 `agentbox create <name>` takes `--image` (an Image with a Build, `base` by default), `--memory-mib` (default
 26624, at most the Host's memory), `--data-disk-gib` (default 300), `--owner` (repeatable)

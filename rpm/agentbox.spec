@@ -122,9 +122,9 @@ cp -R vm/. %{buildroot}%{_datadir}/agentbox/vm/vm/
 install -m 0755 github-app/agentbox-gh-token github-app/git-credential-agentbox github-app/gh \
     %{buildroot}%{_datadir}/agentbox/vm/github-app/
 
-# the Allowlist, Watchlist and Legitimate domains a new Host starts with
+# the records of the Allowlist, Watchlist and Legitimate domains a new Host starts with
 install -d -m 0755 %{buildroot}%{_datadir}/agentbox/lists
-install -m 0644 proxy/allowlist proxy/suspicious-domains proxy/legitimate-domains \
+install -m 0644 proxy/allowlist.json proxy/watchlist.json proxy/legitimate.json \
     %{buildroot}%{_datadir}/agentbox/lists/
 
 # only directories and files, root's, readable by all, executable where git says so: links
@@ -160,7 +160,7 @@ visudo -cqf rpm/agentbox-web.sudoers
 # The detection self-test agentbox setup runs before it changes anything, with the lists a
 # new Host starts with: the proxy and the classifier of this Release, on a Unix socket.
 lists=$(mktemp -d)
-cp proxy/suspicious-domains proxy/legitimate-domains "$lists/"
+cp proxy/watchlist.json proxy/legitimate.json "$lists/"
 AGENTBOX_CONF_DIR="$lists" %{python3} -I -B proxy/agentbox-suspicious --self-test
 rm -rf "$lists"
 

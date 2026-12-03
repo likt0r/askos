@@ -105,16 +105,6 @@ def domain_uuid(name):
     return r.stdout.strip()
 
 
-def max_memory_kib(name):
-    """The VM's memory limit in KiB, None when virsh has no answer (no such domain), 0 when
-    its answer has no number."""
-    r = run("dominfo", dom(name))
-    if r.returncode != 0:
-        return None
-    m = re.search(r"^Max memory:\s+(\d+) KiB", r.stdout, re.MULTILINE)
-    return int(m.group(1)) if m else 0
-
-
 def memory_rss_kib(name):
     """The resident memory of the VM's QEMU process in KiB, as the text of each rss line of
     `virsh dommemstat` ("" for a line without a number); empty when virsh has no answer."""

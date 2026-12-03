@@ -1056,8 +1056,6 @@ AGENTBOX_ERRORS = {
     "invalid_source": (400, "Invalid source (one line of printable characters)"),
     "legitimate_unreadable": (409, "The record of the Legitimate domains on the Host cannot be read; "
                                    "fix it there"),
-    "migration_required": (409, "The lists from before cannot be taken over completely; run "
-                                "agentbox migrate-lists on the Host first"),
     "watchlist_unreadable": (409, "The Watchlist on the Host cannot be read; the proxy lets nothing through "
                                   "until it is fixed there"),
     "invalid_domain": (400, "Invalid domain"),

@@ -227,7 +227,6 @@ export const SENTENCES: Record<string, Sentence> = {
   'forbid-extend': listed('forbidExtend', 'by'),
   'forbid-make-permanent': listed('forbidMakePermanent'),
   'forbid-set-note': listed('forbidSetNote'),
-  'migrate-allowlist': plain('migrateAllowlist'),
   'open-web': (p, tr) => (has(p, 'minutes') ? say(tr, 'openWeb', { minutes: p.minutes }) : null),
   'close-web': plain('closeWeb'),
   'mark-seen': either('domain', 'markSeenDomain', 'markSeen'),
@@ -241,14 +240,6 @@ export const SENTENCES: Record<string, Sentence> = {
   'legitimate-add': domain('legitimateAdd'),
   'legitimate-remove': domain('legitimateRemove'),
   'legitimate-set-note': domain('legitimateSetNote'),
-  // the command, or one list taken over (lists.py: list, legacy, migrated, skipped or created)
-  'migrate-lists': (p, tr) => {
-    if (!has(p, 'list')) return say(tr, 'migrateLists')
-    const key = `activity.lists.${p.list}`
-    if (!tr.te(key) || !has(p, 'legacy')) return null
-    if (flag(p, 'created')) return say(tr, 'listCreated', { list: tr.t(key), legacy: p.legacy })
-    return has(p, 'migrated', 'skipped') ? say(tr, 'listMigrated', { list: tr.t(key), legacy: p.legacy, migrated: p.migrated, skipped: p.skipped }) : null
-  },
   'set-owners': (p, tr) => (has(p, 'owners') ? say(tr, 'setOwners', { owners: p.owners }) : null),
   'set-claude-token': plain('setClaudeToken'),
   'remove-claude-token': plain('removeClaudeToken'),
@@ -259,7 +250,6 @@ export const SENTENCES: Record<string, Sentence> = {
   'observe': plain('observe'),
   'unpair': plain('unpair'),
   'revoke-pairings': plain('revokePairings'),
-  'migrate': plain('migrate'),
   'regenerate': plain('regenerate'),
   'setup': plain('setup'),
   'set-settings': either('settings', 'setSettings', 'setSettingsAny'),
