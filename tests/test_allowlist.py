@@ -263,6 +263,21 @@ class ScopeTest(ProxyTest):
                 self.assertTrue(self.refused(host))
                 self.assertIn(f"[work] BLOCKED {host} (not on the Allowlist)\n", self.log())
 
+    def test_the_text_files_from_before_the_records_do_not_stand_in_for_a_lost_store(self):
+        self.store(entry("a.example", "work"))
+        self.start()
+        self.tunnel("a.example")
+        os.remove(os.path.join(self.conf, "allowlist.json"))
+        write(os.path.join(self.conf, "allowlist"), "old.example\n")
+        write(os.path.join(self.conf, "allowlist-work"), "own.example\n")
+        time.sleep(SETTLE)
+        for host in ("old.example", "own.example"):
+            with self.subTest(host=host):
+                self.assertTrue(self.refused(host))
+        # neither read nor removed
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "allowlist")))
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "allowlist-work")))
+
     def test_the_watchlist_text_file_from_before_the_records_does_not_stand_in_at_the_start(self):
         # a proxy started after an update, where a Host from before the records has only it
         os.remove(os.path.join(self.conf, "watchlist.json"))

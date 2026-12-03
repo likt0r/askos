@@ -125,13 +125,17 @@ or later. A Host is ready for that when `/etc/agentbox` holds `allowlist.json`,
 `watchlist.json` and `legitimate.json`, and `systemctl list-timers 'agentbox-*'` shows no
 `agentbox-weekly`, `agentbox-rebuild` or `agentbox-versions` timer.
 
-A Host that skips this while its lists are still text files has no Allowlist and no Watchlist
-record: its proxies let nothing through, its VMs get no GitHub token for the owners of
-`github/owners-*`, and the old `agentbox-weekly.timer` fails, since its command is gone.
-`agentbox setup` does not seed the records, since the Host is set up. Its text files are then its
+Every Release's setup since 0.3.0 turned the text lists and `github/owners-*` into records, and
+since 0.7.0 it also stopped the old timers; 0.12.0 does neither. A Host whose last setup ran
+before 0.7.0 keeps `agentbox-weekly.timer`, which fails, since its command is gone; one that goes
+straight to 0.12.0 from a Release before 0.7.0 also keeps `agentbox-rebuild.timer` and
+`agentbox-versions.timer` running beside the Maintenance window, so Builds and version checks
+run twice (the updates of 0.7.0 to 0.11.0 removed those two). A Host whose lists are still text files (no setup ran since
+they were written) has no Allowlist and no Watchlist record: its proxies let nothing through,
+and `agentbox setup` does not seed them, since the Host is set up. Its text files are then its
 only lists and stay as they are: installing 0.11.0 again (`sudo dnf downgrade
 ./agentbox-0.11.0-1.fc$(rpm -E %fedora).noarch.rpm`), running `sudo agentbox setup` and
-updating again turns them into records. On a Host that took 0.11.0's setup, what is left over
+updating again turns them into records. On a Host that took a setup since, what is left over
 (`*.migrated`) is read by nothing and can be deleted by hand.
 
 ### Automatic updates
