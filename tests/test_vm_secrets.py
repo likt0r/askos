@@ -298,7 +298,7 @@ class UnsetSecretTest(SecretTest):
         self.assertEqual(self.failure("unset-secret", "work", "A-B")["error"], "invalid_secret_name")
 
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):
-        for lock, args in (("vms.lock", ("set-secret", "work", "A")), ("work.json.lock", ("set-secret", "work", "B")),
+        for lock, args in (("etc/agentbox/vms.lock", ("set-secret", "work", "A")), ("etc/agentbox/vms/work.json.lock", ("set-secret", "work", "B")),
                            ("lifecycle-work.lock", ("unset-secret", "work", "A"))):
             with self.subTest(lock=lock):
                 before = self.record().get("secrets")

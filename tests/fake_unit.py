@@ -68,8 +68,9 @@ if a.start:
     subprocess.run(["systemctl", "start", "--no-block", a.start], check=True)
 time.sleep(a.delay)
 if a.hold is not None:
-    os.makedirs(os.path.join(STATE, "locks"), exist_ok=True)
-    with open(os.path.join(STATE, "locks", "build-run.lock"), "a") as lock:
+    # state_files.lock_file of the run lock (/var/lib/agentbox/build-run)
+    os.makedirs(os.path.join(STATE, "locks", "var", "lib", "agentbox"), exist_ok=True)
+    with open(os.path.join(STATE, "locks", "var", "lib", "agentbox", "build-run.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         time.sleep(a.hold)
         if a.build:

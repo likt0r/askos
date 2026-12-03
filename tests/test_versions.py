@@ -167,7 +167,7 @@ class VersionsTest(ImagesTest):
 
     def run_lock(self):
         """Hold the run lock of the Builds (as a running Build does) until the file is closed."""
-        lock = self.path("var/lib/agentbox/locks/build-run.lock")
+        lock = self.path("var/lib/agentbox/locks/var/lib/agentbox/build-run.lock")
         os.makedirs(os.path.dirname(lock), exist_ok=True)
         f = open(lock, "a")
         self.addCleanup(f.close)

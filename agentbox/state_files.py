@@ -151,11 +151,32 @@ def group_id(name, missing):
         die(f"the group {name} is missing ({missing})", error="action_failed", group=name)
 
 
+def lock_file(path):
+    """The file whose flock is the lock of `path` (locked()): locks/<path>.lock, where <path> is
+    the whole path below AGENTBOX_ROOT without its leading /, so two paths never share a lock
+    (#254); a name without a /, a VM's lifecycle lock (vm_lock), is locks/<name>.lock."""
+    if "/" in path:
+        path = os.path.abspath(path)
+        root = os.path.abspath(paths.ROOT) if paths.ROOT else ""
+        if root and path.startswith(root + "/"):
+            path = path[len(root):]
+        path = path.lstrip("/")
+    elif path in ("", ".", ".."):
+        raise ValueError(f"a lock is a path or a name: {path!r}")
+    return os.path.join(paths.STATE, "locks", f"{path}.lock")
+
+
 def _lock_fd(path):
     locks = os.path.join(paths.STATE, "locks")
-    lock = os.path.join(locks, f"{os.path.basename(path)}.lock")
+    lock = lock_file(path)
     try:
+        # each directory as the locks directory, readable by root only
         os.makedirs(locks, mode=0o700, exist_ok=True)
+        below = locks
+        for part in os.path.relpath(os.path.dirname(lock), locks).split(os.sep):
+            if part != ".":
+                below = os.path.join(below, part)
+                os.makedirs(below, mode=0o700, exist_ok=True)
         return os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as e:
         die(f"{lock}: {e.strerror}", error="action_failed")

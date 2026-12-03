@@ -290,8 +290,8 @@ class FailingStepTest(MaintenanceTest):
 
     def test_two_windows_never_run_at_once(self):
         self.units()
-        os.makedirs(self.path("var/lib/agentbox/locks"), exist_ok=True)
-        with open(self.path("var/lib/agentbox/locks/maintenance.lock"), "a") as lock:
+        os.makedirs(self.path("var/lib/agentbox/locks/var/lib/agentbox"), exist_ok=True)
+        with open(self.path("var/lib/agentbox/locks/var/lib/agentbox/maintenance.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             _, err = self.window(1)
         self.assertIn("a Maintenance window is running already", err)

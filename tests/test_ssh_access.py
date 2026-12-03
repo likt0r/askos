@@ -660,8 +660,8 @@ class SetSshTest(SshTest):
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
                "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
-        for lock, args, field in (("vms.lock", ("set-ssh", "work", "on"), "ssh_access"),
-                                  ("work.json.lock", ("add-ssh-key", "work"), "ssh_keys"),
+        for lock, args, field in (("etc/agentbox/vms.lock", ("set-ssh", "work", "on"), "ssh_access"),
+                                  ("etc/agentbox/vms/work.json.lock", ("add-ssh-key", "work"), "ssh_keys"),
                                   ("lifecycle-work.lock", ("set-ssh", "work", "off"), "ssh_access")):
             with self.subTest(lock=lock):
                 before = self.record().get(field)

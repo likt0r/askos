@@ -11,7 +11,9 @@ command names, always in this one order, so two commands never wait on each othe
 4. the Images' lock (paths.IMAGES): no prune between a check of a Build and the save.
 
 The same order holds outside this module: a Reset takes the Images' lock while it holds the
-lifecycle lock (lifecycle._reset), recipe-remove the registry lock before the Images'.
+lifecycle lock (lifecycle._reset), recipe-remove the registry lock before the Images'. Each
+lock is its path's own (state_files.lock_file): a VM named like a file of the Host (versions,
+maintenance) shares no lock with that file.
 The record's lock is always taken; create, delete and regenerate take the registry lock first
 as well. Inside, the command changes the record (Change.save), puts the change to work (write
 what the VM reads, define it again) within Change.applying, which ends a step that fails after

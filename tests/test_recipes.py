@@ -394,7 +394,7 @@ class StorageTest(RecipeTest):
     def test_remove_waits_for_a_set_image_between_its_check_and_its_save(self):
         self.set_recipe()
         # set-image holds the lock of the Images directory from its check to its save
-        lock = self.path("var/lib/agentbox/locks/images.lock")
+        lock = self.path("var/lib/agentbox/locks/var/lib/agentbox/images.lock")
         os.makedirs(os.path.dirname(lock), exist_ok=True)
         held = open(lock, "a")
         self.addCleanup(held.close)
@@ -416,7 +416,7 @@ class StorageTest(RecipeTest):
     def test_remove_refused_while_any_build_run_holds_the_run_lock(self):
         # build --all or an Update takes every Recipe at its start, before this Image's record exists
         self.set_recipe()
-        lock = self.path("var/lib/agentbox/locks/build-run.lock")
+        lock = self.path("var/lib/agentbox/locks/var/lib/agentbox/build-run.lock")
         os.makedirs(os.path.dirname(lock), exist_ok=True)
         held = open(lock, "a")
         self.addCleanup(held.close)
@@ -431,7 +431,7 @@ class StorageTest(RecipeTest):
     def test_remove_waits_for_a_create_between_its_check_and_its_save(self):
         self.set_recipe()
         # create checks and saves a new VM's record holding the registry lock
-        lock = self.path("var/lib/agentbox/locks/vms.lock")
+        lock = self.path("var/lib/agentbox/locks/etc/agentbox/vms.lock")
         os.makedirs(os.path.dirname(lock), exist_ok=True)
         held = open(lock, "a")
         self.addCleanup(held.close)
@@ -480,6 +480,17 @@ class StorageTest(RecipeTest):
         [entry] = self.activity("recipe.remove")
         self.assertEqual((entry["AGENTBOX_ACTOR"], entry["AGENTBOX_PARAM_SHA256"]),
                          (ACTOR, result["sha256"]))
+
+    def test_a_recipe_named_like_the_registry_or_the_images_is_removed(self):
+        # its folder's lock is not the registry's or the Images' lock it takes too (#254)
+        for name in ("vms", "images"):
+            with self.subTest(name=name):
+                self.set_recipe(name)
+                try:
+                    self.assertTrue(self.raw_json("recipe-remove", name)["removed"])
+                except subprocess.TimeoutExpired:
+                    self.fail(f"recipe-remove {name} waits on a lock it holds")
+                self.assertFalse(os.path.exists(self.path(f"etc/agentbox/recipes/{name}")))
 
     def test_bad_names_and_release_image_names_are_refused(self):
         for name, expected in (("Base", "invalid_argument"), ("base", "invalid_argument"),

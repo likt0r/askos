@@ -192,6 +192,62 @@ class FilesTest(unittest.TestCase):
                               {"group": "agentbox-web"}))
 
 
+class LockFileTest(unittest.TestCase):
+    """A lock is named by the whole path it locks (#254)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        for name, value in (("ROOT", self.root), ("STATE", self.root + "/var/lib/agentbox")):
+            patcher = mock.patch.object(state_files.paths, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.locks = os.path.join(self.root, "var/lib/agentbox/locks")
+
+    def test_the_whole_path_below_the_root_names_it(self):
+        for path, wanted in (("/etc/agentbox/vms", "etc/agentbox/vms.lock"),
+                             ("/etc/agentbox/vms/versions.json", "etc/agentbox/vms/versions.json.lock"),
+                             ("/etc/agentbox/recipes/vms", "etc/agentbox/recipes/vms.lock"),
+                             ("lifecycle-work", "lifecycle-work.lock")):
+            with self.subTest(path=path):
+                lock = path if not path.startswith("/") else self.root + path
+                self.assertEqual(state_files.lock_file(lock), os.path.join(self.locks, wanted))
+
+    def test_two_paths_with_one_file_name_are_two_locks(self):
+        # a VM named versions and the record of the version check; a Recipe named vms and the registry
+        for one, other in (("/etc/agentbox/vms/versions.json", "/var/lib/agentbox/versions.json"),
+                           ("/etc/agentbox/recipes/vms", "/etc/agentbox/vms"),
+                           ("/etc/agentbox/recipes/images", "/var/lib/agentbox/images")):
+            with self.subTest(one=one):
+                with state_files.locked(self.root + one):
+                    self.assertTrue(state_files.held(self.root + one))
+                    self.assertFalse(state_files.held(self.root + other))
+
+    def test_every_directory_of_the_locks_is_roots_alone(self):
+        with state_files.locked(self.root + "/etc/agentbox/recipes/vms"):
+            pass
+        below = self.locks
+        for part in ("", "etc", "agentbox", "recipes"):
+            below = os.path.join(below, part) if part else below
+            with self.subTest(directory=below):
+                self.assertEqual(stat.S_IMODE(os.stat(below).st_mode), 0o700)
+
+    def test_on_a_host_the_whole_path_names_it(self):
+        with mock.patch.object(state_files.paths, "ROOT", ""):
+            self.assertEqual(state_files.lock_file("/etc/agentbox/vms"),
+                             os.path.join(self.locks, "etc/agentbox/vms.lock"))
+
+    def test_a_relative_root_is_taken_from_where_it_is(self):
+        with mock.patch.object(state_files.paths, "ROOT", os.path.relpath(self.root)):
+            self.assertEqual(state_files.lock_file(os.path.relpath(self.root) + "/etc/agentbox/vms"),
+                             os.path.join(self.locks, "etc/agentbox/vms.lock"))
+
+    def test_a_name_that_is_neither_a_path_nor_a_name_is_refused(self):
+        for name in ("", "..", "."):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                state_files.lock_file(name)
+
+
 class DiskInfoTest(unittest.TestCase):
     def answer(self, stdout):
         return subprocess.CompletedProcess([], 0, stdout, "")
