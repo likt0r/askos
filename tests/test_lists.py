@@ -854,6 +854,16 @@ class ClassifierConstantsTest(unittest.TestCase):
         self.assertLessEqual(used, set(c["categories"]))
         self.assertIn("github.com", c["genuine"])
 
+    def test_the_legitimate_seed_holds_none_of_the_built_in_domains(self):
+        # they count without an entry, and a user-content host among them must keep its subdomains' hits
+        r = subprocess.run([sys.executable, "-I", SUSPICIOUS, "--constants"], capture_output=True, text=True,
+                           timeout=30)
+        genuine = set(json.loads(r.stdout)["genuine"])
+        with open(os.path.join(ROOT, "proxy", "legitimate.json")) as f:
+            seeded = {e.get("domain") for e in json.load(f)["entries"]}
+        self.assertTrue(seeded)
+        self.assertEqual(sorted(seeded & genuine), [])
+
     def test_activity_knows_the_same_categories(self):
         # it names only a known category in a description and cannot ask the classifier for them
         r = subprocess.run([sys.executable, "-I", SUSPICIOUS, "--constants"], capture_output=True, text=True,

@@ -311,7 +311,11 @@ def _seed(name, now):
     except ValueError as e:
         die(f"{source}: {'not valid JSON' if isinstance(e, UnicodeDecodeError) else e}", error="action_failed",
             path=source)
-    state_files.write_json(_conf(name), {"entries": [{**e, "added": now} for e in entries]}, ensure_ascii=False)
+    # under the record's lock, as every writer of it: a record an agentbox command made meanwhile stays
+    with state_files.locked(_conf(name)):
+        if os.path.lexists(_conf(name)):
+            return f"{name}: kept, it was made meanwhile"
+        state_files.write_json(_conf(name), {"entries": [{**e, "added": now} for e in entries]}, ensure_ascii=False)
     n = len(entries)
     return f"{name}: {n} {'entry' if n == 1 else 'entries'} from {paths.SEED_LISTS}"
 
