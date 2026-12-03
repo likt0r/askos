@@ -481,20 +481,15 @@ class StorageTest(RecipeTest):
         self.assertEqual((entry["AGENTBOX_ACTOR"], entry["AGENTBOX_PARAM_SHA256"]),
                          (ACTOR, result["sha256"]))
 
-    def test_a_recipe_named_like_the_registry_or_the_images_is_set_and_removed(self):
+    def test_a_recipe_named_like_the_registry_or_the_images_is_removed(self):
         # its folder's lock is not the registry's or the Images' lock it takes too (#254)
-        env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
-               "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
         for name in ("vms", "images"):
             with self.subTest(name=name):
-                for args, data in (((f"--actor={ACTOR}", "recipe-set", name), archive()),
-                                   (("recipe-remove", name), b"")):
-                    try:
-                        r = subprocess.run([AGENTBOX, *args, "--json"], input=data, capture_output=True, env=env,
-                                           timeout=20)
-                    except subprocess.TimeoutExpired:
-                        self.fail(f"{' '.join(args)} waits on a lock it holds")
-                    self.assertEqual(r.returncode, 0, r.stderr)
+                self.set_recipe(name)
+                try:
+                    self.assertTrue(self.raw_json("recipe-remove", name)["removed"])
+                except subprocess.TimeoutExpired:
+                    self.fail(f"recipe-remove {name} waits on a lock it holds")
                 self.assertFalse(os.path.exists(self.path(f"etc/agentbox/recipes/{name}")))
 
     def test_bad_names_and_release_image_names_are_refused(self):

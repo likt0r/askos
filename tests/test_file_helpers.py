@@ -232,8 +232,18 @@ class LockFileTest(unittest.TestCase):
             with self.subTest(directory=below):
                 self.assertEqual(stat.S_IMODE(os.stat(below).st_mode), 0o700)
 
-    def test_a_name_with_a_slash_that_is_no_path_is_refused(self):
-        for name in ("a/b", "", "..", "."):
+    def test_on_a_host_the_whole_path_names_it(self):
+        with mock.patch.object(state_files.paths, "ROOT", ""):
+            self.assertEqual(state_files.lock_file("/etc/agentbox/vms"),
+                             os.path.join(self.locks, "etc/agentbox/vms.lock"))
+
+    def test_a_relative_root_is_taken_from_where_it_is(self):
+        with mock.patch.object(state_files.paths, "ROOT", os.path.relpath(self.root)):
+            self.assertEqual(state_files.lock_file(os.path.relpath(self.root) + "/etc/agentbox/vms"),
+                             os.path.join(self.locks, "etc/agentbox/vms.lock"))
+
+    def test_a_name_that_is_neither_a_path_nor_a_name_is_refused(self):
+        for name in ("", "..", "."):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 state_files.lock_file(name)
 
