@@ -26,8 +26,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-from real_cli import AGENTBOX  # noqa: E402
-from test_vm_env import ENV_FILE, FWCFG_ENV, GUEST_SETUP, EnvTest, fw_cfg_line  # noqa: E402
+from real_cli import AGENTBOX, fw_cfg_line  # noqa: E402
+from test_vm_env import ENV_FILE, FWCFG_ENV, GUEST_SETUP, EnvTest  # noqa: E402
 
 SECRETS_FILE = "etc/agentbox/secrets/env-{}"
 # a value searched for everywhere: a comma (virt-install splits --sysinfo there), quotes and $

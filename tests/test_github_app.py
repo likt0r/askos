@@ -23,7 +23,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from journal_writers import write_passwd, writer  # noqa: E402
+from journal_writers import write_passwd  # noqa: E402
+from real_cli import (app_key, github_knows, installation, journal_entry, key_lines, openssl, public,  # noqa: E402
+                      store_github_apps)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
@@ -37,17 +39,12 @@ APP = {"id": 12345, "slug": "agentbox-test", "name": "Agent Box Test", "owner": 
 keys = None     # TemporaryDirectory with the keys of setUpModule
 
 
-def openssl(*args, data=None):
-    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
-
-
 def setUpModule():
     """The App's key as GitHub hands it out (PKCS#1), a second RSA key, an EC key and
     the App's key with a passphrase."""
     global keys, KEY, OTHER, EC, ENCRYPTED
     keys = tempfile.TemporaryDirectory()
-    KEY = openssl("pkey", "-traditional", data=openssl("genpkey", "-algorithm", "RSA",
-                                                         "-pkeyopt", "rsa_keygen_bits:2048"))
+    KEY = app_key()
     OTHER = openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048")
     EC = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256")
     ENCRYPTED = openssl("pkey", "-aes256", "-passout", "pass:geheim", data=KEY)
@@ -58,22 +55,6 @@ def setUpModule():
 
 def tearDownModule():
     keys.cleanup()
-
-
-def public(pem):
-    return openssl("pkey", "-pubout", data=pem)
-
-
-def key_lines(pem):
-    """The base64 lines of a key: none of them may show up anywhere."""
-    return [l.strip() for l in pem.decode("utf-8", "replace").splitlines()
-            if len(l.strip()) >= 16 and not l.startswith("-----")]
-
-
-def installation(id, login, kind="Organization", selection="all", suspended=False):
-    return {"id": id, "account": {"login": login, "type": kind}, "repository_selection": selection,
-            "suspended_at": "2026-10-01T00:00:00Z" if suspended else None,
-            "html_url": f"https://github.com/organizations/{login}/settings/installations/{id}"}
 
 
 def fake(path, program):
@@ -107,18 +88,7 @@ class GitHubTest(unittest.TestCase):
 
     def store(self, *apps, conf=None):
         """These Apps, (App ID, key) each, and only these; app.conf as given or naming them."""
-        for name in os.listdir(self.github_dir):
-            os.chmod(os.path.join(self.github_dir, name), 0o600)
-            os.remove(os.path.join(self.github_dir, name))
-        conf = conf or "".join(f"APP_ID={app_id}\n" for app_id, _ in apps).encode()
-        for name, data, mode in (("app.conf", conf, 0o640),
-                                 *((f"app-{app_id}.pem", key, 0o400) for app_id, key in apps)):
-            f = os.path.join(self.github_dir, name)
-            if os.path.exists(f):
-                os.chmod(f, 0o600)
-            with open(f, "wb") as fh:
-                fh.write(data)
-            os.chmod(f, mode)
+        store_github_apps(self.github_dir, *apps, conf=conf)
 
     def stored(self, name):
         with open(os.path.join(self.github_dir, name), "rb") as f:
@@ -128,8 +98,7 @@ class GitHubTest(unittest.TestCase):
         return stat.S_IMODE(os.stat(os.path.join(self.github_dir, name)).st_mode)
 
     def github(self, app_id=12345, key="key", **scenario):
-        with open(os.path.join(self.dir, "github.json"), "w") as f:
-            json.dump({"app_id": app_id, "public_key": os.path.join(keys.name, f"{key}.pub"), **scenario}, f)
+        github_knows(self.dir, app_id, os.path.join(keys.name, f"{key}.pub"), **scenario)
 
     def run_agentbox(self, *args, stdin=b""):
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_DIR": self.dir,
@@ -575,11 +544,6 @@ class InstallationsTest(GitHubTest):
         self.assertEqual(self.run_agentbox("github-app", "--bogus"),
                          (2, "", "agentbox: usage: agentbox github-app [--json]\n"))
         self.assertEqual(self.journald.entries(), [])
-
-
-def journal_entry(ident, message, age):
-    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c-{age}", "_BOOT_ID": "b1",
-            "PRIORITY": "5", "SYSLOG_IDENTIFIER": ident, "MESSAGE": message, **writer(ident)}
 
 
 HOUR = 3600

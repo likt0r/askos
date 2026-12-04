@@ -27,7 +27,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-from real_cli import AGENTBOX, REPO  # noqa: E402
+from real_cli import AGENTBOX, REPO, fw_cfg_line  # noqa: E402
 from test_vms import VmsTest  # noqa: E402
 
 sys.path.insert(0, REPO)
@@ -72,10 +72,6 @@ ALLOWED = ["npm_config_foo", "npm_config_registry", "uid", "JAVA_OPTS", "UV_PYTH
 ODD = {"QUOTES": 'say "hi" and \'bye\'', "BACKSLASH": "C:\\path\\n \\\\ end\\", "DOLLAR": "$HOME ${X} $(id) `id`",
        "HASH": "# no comment", "EQUALS": "a=b==c", "SPACES": "  lead and trail  ", "UNICODE": "Grüße ✓ 日本",
        "TAB": "col\tcol", "COMMA": "a,b,entry9.name=x", "EMPTY": ""}
-
-
-def fw_cfg_line(name, value):
-    return f"{name}={base64.b64encode(value.encode()).decode()}"
 
 
 class EnvTest(VmsTest):
