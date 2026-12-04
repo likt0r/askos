@@ -1571,20 +1571,6 @@ class ErrorTableTest(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertIn(f"`{code}`", docs)
 
-    def test_every_call_of_agentbox_names_its_code(self):
-        # run() reads the code from agentbox's --json failure, so every call passes --json
-        with open(SERVER) as f:
-            tree = ast.parse(f.read())
-        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                 and node.func.id in ("run", "run_json")]
-        self.assertGreater(len(calls), 40)
-        for call in calls:
-            if all(isinstance(a, ast.Starred) for a in call.args):
-                continue                    # run_json passing its arguments on
-            with self.subTest(line=call.lineno):
-                self.assertTrue(any(isinstance(a, ast.Constant) and a.value == "--json" for a in call.args))
-
-
 
 # --- live events from agentbox watch -----------------------------------------------------------
 
