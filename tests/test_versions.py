@@ -30,7 +30,7 @@ from vm_records import record  # noqa: E402
 from test_images import (BUILDER_DIGEST, BUILDER_REF, DERIVED, DIGESTS, FEDORA_DIGEST, FEDORA_REF, OLD,  # noqa: E402
                          REPO, RUN_EFFECTS, ImagesTest)
 from test_orca_release import RELEASES, release  # noqa: E402
-from test_registry import AGENTBOX, fake  # noqa: E402
+from real_cli import AGENTBOX, fake  # noqa: E402
 
 VERSIONS = "var/lib/agentbox/versions.json"
 AVAILABLE = "var/lib/agentbox/available/available.json"

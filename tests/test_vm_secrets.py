@@ -26,7 +26,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-from test_registry import AGENTBOX  # noqa: E402
+from real_cli import AGENTBOX  # noqa: E402
 from test_vm_env import ENV_FILE, FWCFG_ENV, GUEST_SETUP, EnvTest, fw_cfg_line  # noqa: E402
 
 SECRETS_FILE = "etc/agentbox/secrets/env-{}"

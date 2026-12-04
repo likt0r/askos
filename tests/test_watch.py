@@ -27,10 +27,10 @@ import fake_virsh  # noqa: E402
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import CONTROL_ROOM, FORGED, proxy, token_service, write_passwd, writer  # noqa: E402
+from real_cli import fake  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
-TESTS = os.path.join(REPO, "tests")
 DAY = 86400
 WAIT = 60                            # seconds a test waits for what has to come: reached only when it does not
 TOKEN = "ghs_" + "A" * 36
@@ -52,13 +52,6 @@ UNITS = [
     ["agentbox-feeds.timer", "loaded", "active", "waiting", "HaGeZi-Listen"],
     ["ollama.service", "loaded", "failed", "failed", "Ollama Service"],
 ]
-
-
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
 
 
 def usec(t):

@@ -34,7 +34,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_images import BUILDER_DIGEST, BUILDER_REF, FEDORA_REF, IMAGES, OLD, ImagesTest  # noqa: E402
 from test_recipes import RecipeTest, archive, file  # noqa: E402
-from test_registry import AGENTBOX, REPO, fake  # noqa: E402
+from real_cli import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
 from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_take, generate, images, virsh  # noqa: E402

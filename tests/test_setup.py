@@ -23,7 +23,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from test_registry import AGENTBOX, PRIV_UUID, REPO, RegistryTest, fake  # noqa: E402
+from real_cli import AGENTBOX, REPO, fake  # noqa: E402
+from test_registry import PRIV_UUID, RegistryTest  # noqa: E402
 
 PASSWORD = "correct horse battery staple"
 # alice runs `sudo agentbox setup` (SUDO_USER) and becomes the owner user

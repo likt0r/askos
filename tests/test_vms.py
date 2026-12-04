@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import vm_records  # noqa: E402
 from agentbox import footprint  # noqa: E402
-from test_registry import AGENTBOX, UNITS, RegistryTest  # noqa: E402
+from real_cli import AGENTBOX  # noqa: E402
+from test_registry import UNITS, RegistryTest  # noqa: E402
 from vm_records import record  # noqa: E402
 
 # VMs the tests create: libvirt does not know them beforehand
@@ -32,10 +33,7 @@ ARCHIVED = re.compile(r"lab-data-\d{8}T\d{6}Z(-\d+)?\.qcow2")
 class VmsTest(RegistryTest):
     def setUp(self):
         super().setUp()
-        os.makedirs(self.path("var/lib/agentbox/images"))
-        self.write("var/lib/agentbox/images/base-20261101.qcow2", "")
-        os.symlink("base-20261101.qcow2", self.path("var/lib/agentbox/images/base.qcow2"))
-        vm_records.write(self.root)
+        self.add_vms()
 
     def scenario(self, **s):
         vms = {name: {"defined": False} for name in NEW}

@@ -9,7 +9,6 @@ Run from the repo root: python3 -m unittest discover -s tests
 import grp
 import json
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -17,45 +16,24 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
+from real_cli import REPO, Host  # noqa: E402
 from vm_records import record  # noqa: E402
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AGENTBOX = os.path.join(REPO, "bin", "agentbox")
 TOKEND = os.path.join(REPO, "github-app", "agentbox-gh-tokend")
-TESTS = os.path.join(REPO, "tests")
 PRIV_UUID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
 
 
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
+class RegistryTest(Host, unittest.TestCase):
+    """The Host of real_cli.py, before its first VM."""
 
-
-class RegistryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = os.path.realpath(self.tmp.name)
         self.root = os.path.join(self.dir, "root")
-        for sub in ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/agentbox/secrets", "etc/systemd/system"):
-            os.makedirs(self.path(sub))
-        fake(os.path.join(self.dir, "bin", "virsh"), "fake_virsh.py")
-        fake(os.path.join(self.dir, "bin", "qemu-img"), "fake_qemu_img.py")
-        fake(os.path.join(self.dir, "bin", "systemctl"), "fake_systemctl.py")
-        fake(os.path.join(self.dir, "bin", "virt-install"), "fake_virt_install.py")
-        fake(os.path.join(self.dir, "bin", "firewall-cmd"), "fake_firewall_cmd.py")
-        self.scenario()
+        self.lay_out()
 
     def tearDown(self):
         self.tmp.cleanup()
-
-    def path(self, rel):
-        return os.path.join(self.root, rel)
-
-    def scenario(self, **s):
-        with open(os.path.join(self.dir, "scenario.json"), "w") as f:
-            json.dump(s, f)
 
     def listening(self, **tables):
         """/proc/net/<table> of the Host with these rows (local address, state) after the header."""
@@ -66,56 +44,16 @@ class RegistryTest(unittest.TestCase):
                 f"00000000     0        0 {1000 + i} 1 0000000000000000 100 0 0 10 0\n"
                 for i, (local, state) in enumerate(rows)))
 
-    def write(self, rel, content, mode=0o644):
-        with open(self.path(rel), "w") as f:
-            f.write(content)
-        os.chmod(self.path(rel), mode)
-
-    def read(self, rel):
-        with open(self.path(rel)) as f:
-            return f.read()
-
-    def mode(self, rel):
-        return stat.S_IMODE(os.stat(self.path(rel)).st_mode)
-
-    def run_agentbox(self, *args):
-        env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
-               "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
-        r = subprocess.run([AGENTBOX, *args], capture_output=True, text=True, env=env, timeout=60)
-        return r.returncode, r.stdout, r.stderr
-
     def json(self, *args):
         code, out, err = self.run_agentbox(*args, "--json")
         self.assertEqual(code, 0, err)
         return json.loads(out)
-
-    def calls(self, cmd=None):
-        try:
-            with open(os.path.join(self.dir, "calls.jsonl")) as f:
-                calls = [json.loads(line) for line in f]
-        except FileNotFoundError:
-            return []
-        return [c for c in calls if cmd is None or c["cmd"] == cmd]
-
-    def forget_calls(self):
-        if os.path.exists(os.path.join(self.dir, "calls.jsonl")):
-            os.remove(os.path.join(self.dir, "calls.jsonl"))
 
     def registry(self):
         try:
             return sorted(os.listdir(self.path("etc/agentbox/vms")))
         except FileNotFoundError:
             return []
-
-    def snapshot(self):
-        """Every file under the root with its content and mode."""
-        files = {}
-        for top, _, names in os.walk(self.root):
-            for n in names:
-                p = os.path.join(top, n)
-                with open(p, "rb") as f:
-                    files[os.path.relpath(p, self.root)] = (f.read(), stat.S_IMODE(os.stat(p).st_mode))
-        return files
 
 
 PROXY_SOCKET = """[Unit]

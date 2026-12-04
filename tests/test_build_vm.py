@@ -25,7 +25,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_gpgv import EXPIRED, TWICE, sign  # noqa: E402
-from test_registry import fake  # noqa: E402
+from real_cli import fake  # noqa: E402
 from test_versions import AGENTBOX, NOTHING_NEW, REGISTRY, REPO, VERSIONS, VersionsTest  # noqa: E402
 
 KEY = {"44": b"\x99\x02\x0dfedora-44-primary", "43": b"\x99\x02\x0dfedora-43-primary"}
