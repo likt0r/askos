@@ -1,13 +1,18 @@
 """Control Room backend (`web/agentbox-web`): the logs of a VM, Activity (the actor on every
-agentbox call, sign-ins, the timeline), against a fake `agentbox` (see fake_agentbox.py).
-Its harness, ControlRoomTest, also serves the other test_control_room_* modules; RealCliTest
-runs the server with the real CLI as its agentbox instead (#264).
+agentbox call, sign-ins, the timeline). Its harness, ControlRoomTest, runs the server with a fake
+`agentbox` (fake_agentbox.py) and serves the other test_control_room_* modules; RealCliTest runs it
+with the real CLI as its agentbox instead (#264), as every test here that calls agentbox does.
+The sign-ins (SignInActivityTest) are the server's own: no agentbox runs for them.
 
 The real server runs on 127.0.0.1 with a throwaway certificate and password and no UI
 build; the tests only look at HTTP responses of the API (/api/v1, docs/control-room-api.md),
-the argv agentbox received, the server's stderr (which goes to the Host journal in
-production) and the entries it sends to a stand-in for journald's socket
-(fake_journald.py), never to the Host's journal.
+what the CLI did (the VM's journal it read, the Activity it recorded with the actor, the timeline
+it reads back), the server's stderr (which goes to the Host journal in production) and the entries
+it sends to a stand-in for journald's socket (fake_journald.py), never to the Host's journal. The
+arguments of the agentbox calls are checked where nothing else shows them: the command first (the
+sudoers rule) and the actor of a read, which records no Activity; and nothing runs for a request
+the server refuses itself. That the server reports an answer that is no JSON without its content is
+tested with an injected answer (respond): the real CLI never gives one.
 
 Note: without the X-Agentbox header the server answers 403 without reading the request
 body and closes the connection; with a non-empty body the client may then see a TCP reset
@@ -30,6 +35,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import real_cli  # noqa: E402
 import served_port  # noqa: E402
 from fake_journald import Journald  # noqa: E402
+from journal_writers import write_passwd  # noqa: E402
+from real_cli import NewVms, read_back, vm_log_entry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
@@ -57,14 +64,6 @@ def setUpModule():
 
 def tearDownModule():
     conf.cleanup()
-
-
-def canned(*messages, vm="priv"):
-    entries = [{"time": "2025-10-29T10:00:00.123456Z", "unit": "agentbox-orca.service", "identifier": "orca",
-                "priority": 6, "message": m, "boot": "b1", "cursor": f"s=1a;i={i};b=b1"}
-               for i, m in enumerate(messages)]
-    return {"vm": vm, "entries": entries, "cursor": entries[-1]["cursor"] if entries else None,
-            "truncated": False}
 
 
 def failure(error, message, **params):
@@ -294,103 +293,152 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
         self.activity.datagrams.clear()
 
 
-class LogsTest(ControlRoomTest):
-    """#8: GET /api/v1/vms/<vm>/logs maps its query onto `agentbox logs`, always with --json;
-    the answer is agentbox's JSON, and nothing of it reaches the Host journal."""
+class LogsTest(NewVms, RealCliTest):
+    """#8: GET /api/v1/vms/<vm>/logs maps its query onto `agentbox logs`, always with --json, which
+    reads the VM's journal through the guest agent (fake_virsh.py: what journalctl in the VM prints,
+    and the arguments it got); the answer is agentbox's JSON, and nothing of it reaches the server's
+    log."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_vms()
 
     def setUp(self):
         super().setUp()
         self.login()
 
+    def in_the_vm(self, *messages, **response):
+        """The VM's journal: journalctl in it prints a record per message, with the cursor c<n>."""
+        self.scenario(responses=[{"entries": [vm_log_entry(m, __CURSOR=f"c{i}") for i, m in enumerate(messages)],
+                                  **response}])
+
     def logs(self, query="", vm="priv"):
         return self.get(f"/api/v1/vms/{vm}/logs" + (f"?{query}" if query else ""))
 
-    def logs_argv(self, **params):
-        """argv agentbox received for one request with these query parameters."""
-        self.respond(canned())
+    def query_in_vm(self, **params):
+        """What journalctl in the VM got for a request with these query parameters, which succeeded."""
         status, obj = self.logs(urlencode(params))
         self.assertEqual(status, 200, obj)
-        return self.calls()[-1]
+        return self.journalctl_in_vm()
 
-    def test_without_filters_asks_for_json_logs_of_the_vm(self):
-        self.assertEqual(self.logs_argv(), ["logs", "priv", "--json"])
+    def assert_refused(self, param, value, option, shown=None):
+        """agentbox refuses the value of one option, whole as it was given (shown: as agentbox
+        names it, without control characters): nothing runs in the VM."""
+        before = len(self.calls("guest-exec"))
+        answer = self.request("GET", "/api/v1/vms/priv/logs?" + urlencode({param: value}))
+        self.assertError(answer, 400, "invalid_argument")
+        self.assertEqual(answer[1]["error"]["detail"], f"priv: invalid value for {option}: {shown or value}")
+        self.assertEqual(len(self.calls("guest-exec")), before)
 
-    def test_each_filter_maps_to_its_option(self):
+    def test_without_filters_the_latest_lines_of_the_current_boot(self):
+        self.in_the_vm("Orca ready")
+        self.assertEqual(self.logs(), (200, {
+            "vm": "priv", "entries": [{"time": "2025-10-29T10:00:00.123456Z", "unit": "agentbox-orca.service",
+                                       "identifier": "orca", "priority": 6, "message": "Orca ready", "boot": "b1",
+                                       "cursor": "c0"}],
+            "cursor": "c0", "truncated": False}))
+        args = self.journalctl_in_vm()
+        self.assertIn("--boot=0", args)
+        self.assertIn("--lines=200", args)
+
+    def test_each_filter_reaches_journalctl_in_the_vm(self):
         cases = {
             "unit": ("agentbox-orca.service", "--unit=agentbox-orca.service"),
             "priority": ("warning", "--priority=warning"),
             "since": ("-1h", "--since=-1h"),
-            "until": ("2025-10-29 10:00", "--until=2025-10-29 10:00"),
-            "boot": ("all", "--boot=all"),
+            "until": ("2025-10-29 10:00", "--until=2025-10-29 10:00:00 UTC"),
             "grep": ("Orca ready", "--grep=Orca ready"),
             "lines": ("50", "--lines=50"),
             "after_cursor": ("s=1a;i=7;b=b1", "--after-cursor=s=1a;i=7;b=b1"),
         }
-        for param, (value, option) in cases.items():
+        for param, (value, arg) in cases.items():
             with self.subTest(param=param):
-                self.assertEqual(self.logs_argv(**{param: value}), ["logs", "priv", option, "--json"])
+                self.assertIn(arg, self.query_in_vm(**{param: value}))
+        # every boot: journalctl is not limited to one; after a cursor, every newer line
+        self.assertFalse([a for a in self.query_in_vm(boot="all") if a.startswith("--boot")])
+        self.assertFalse([a for a in self.query_in_vm(after_cursor="c3") if a.startswith("--lines")])
 
     def test_empty_and_blank_filters_are_dropped(self):
-        self.assertEqual(self.logs_argv(unit="", grep="   ", since=""), ["logs", "priv", "--json"])
+        # agentbox refuses an empty --unit, --grep or --since
+        self.assertEqual(self.query_in_vm(unit="", grep="   ", since=""), self.query_in_vm())
 
     def test_values_are_forwarded_stripped(self):
-        argv = self.logs_argv(unit="  agentbox-orca.service  ", grep=" error ")
-        self.assertEqual(argv, ["logs", "priv", "--unit=agentbox-orca.service", "--grep=error", "--json"])
+        # agentbox refuses a unit with spaces
+        args = self.query_in_vm(unit="  agentbox-orca.service  ", grep=" error ")
+        self.assertIn("--unit=agentbox-orca.service", args)
+        self.assertIn("--grep=error", args)
 
     def test_unknown_parameters_are_not_forwarded(self):
-        argv = self.logs_argv(**{"search": "x", "output": "verbose", "--output": "cat", "after-cursor": "c",
-                                 "json": "0", "ctx": "work", "D": "/var/log"})
-        self.assertEqual(argv, ["logs", "priv", "--json"])
+        # agentbox would refuse any of these as an option
+        args = self.query_in_vm(**{"search": "x", "output": "verbose", "--output": "cat", "after-cursor": "c",
+                                   "json": "0", "ctx": "work", "D": "/var/log"})
+        self.assertEqual(args, self.query_in_vm())
 
     def test_value_starting_with_dash_stays_a_value(self):
-        argv = self.logs_argv(grep="--output=cat", unit="-x", since="-1d")
-        self.assertCountEqual(argv[2:-1], ["--grep=--output=cat", "--unit=-x", "--since=-1d"])
-        self.assertNotIn("--output=cat", argv)
-        self.assertNotIn("-x", argv)
+        args = self.query_in_vm(grep="--output=cat", since="-1d")
+        self.assertIn("--grep=--output=cat", args)
+        self.assertIn("--since=-1d", args)
+        self.assertEqual([a for a in args if a.startswith("--output")], ["--output=json"])
+        # refused as the unit's value, not taken for an option -x
+        self.assert_refused("unit", "-x", "--unit")
 
     def test_control_characters_in_values_stay_inside_one_argument(self):
-        argv = self.logs_argv(since="1\n--output=cat", priority="3 --all", after_cursor="a --b")
-        self.assertIn("--since=1\n--output=cat", argv)
-        self.assertIn("--priority=3 --all", argv)
-        self.assertIn("--after-cursor=a --b", argv)
+        # agentbox refuses each as the value of its option; split up, it would name an unknown option
+        for param, value, option, shown in (("since", "1\n--output=cat", "--since", "1--output=cat"),
+                                            ("priority", "3 --all", "--priority", None),
+                                            ("after_cursor", "a --b", "--after-cursor", None)):
+            with self.subTest(option=option):
+                self.assert_refused(param, value, option, shown)
 
     def test_a_repeated_filter_is_refused(self):
         self.assertError(self.request("GET", "/api/v1/vms/priv/logs?unit=a&unit=b"), 400, "invalid_query")
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.cli_calls(), [])
 
     def test_any_vm_name_goes_to_agentbox_which_knows_the_registry(self):
-        self.respond(canned(vm="research-lab"))
-        self.assertEqual(self.logs(vm="research-lab")[0], 200)
-        self.assertEqual(self.calls(), [["logs", "research-lab", "--json"]])
-        self.respond(stdout="", stderr=failure("vm_not_found", "No such VM: other", vm="other"), exitcode=1)
-        self.assertError(self.request("GET", "/api/v1/vms/other/logs"), 404, "vm_not_found")
+        # a VM created after the server started
+        code, _, err = self.run_agentbox("create", "lab")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.run_agentbox("start", "lab")[0], 0)
+        self.in_the_vm("Orca ready")
+        status, obj = self.logs(vm="lab")
+        self.assertEqual((status, obj["vm"], [e["message"] for e in obj["entries"]]), (200, "lab", ["Orca ready"]))
+        answer = self.request("GET", "/api/v1/vms/other/logs")
+        self.assertError(answer, 404, "vm_not_found")
+        self.assertEqual(answer[1]["error"]["detail"], "No such VM: other")
 
     def test_response_body_is_the_json_from_agentbox(self):
-        answer = canned("Orca ready", "second line")
-        answer["truncated"] = True
-        self.respond(answer)
-        self.assertEqual(self.logs("lines=2"), (200, answer))
+        self.in_the_vm("Orca ready", "second line", "third line")
+        status, obj = self.logs("lines=2")
+        self.assertEqual(status, 200, obj)
+        code, out, err = self.run_agentbox("logs", "priv", "--lines=2", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj, json.loads(out))
+        self.assertEqual(([e["message"] for e in obj["entries"]], obj["cursor"], obj["truncated"]),
+                         (["Orca ready", "second line"], "c1", True))
 
-    def test_log_content_and_pairing_code_are_not_written_to_the_journal(self):
-        self.respond(canned("Orca ready", f"Pairing: {CODE}", "secret log line"),
-                     stderr="agentbox: Ausgabe gekuerzt, Filter enger fassen")
+    def test_log_content_and_pairing_code_are_not_written_to_the_server_log(self):
+        # truncated: agentbox says so on stderr as well
+        self.in_the_vm("Orca ready", f"Pairing: {CODE}", "secret log line", truncated=True)
         status, obj = self.logs("grep=Pairing")
-        self.assertEqual(status, 200)
-        self.assertIn(CODE, json.dumps(obj))
+        self.assertEqual(status, 200, obj)
+        self.assertIn("secret log line", json.dumps(obj))
+        # agentbox hides the code itself
+        self.assertIn("Pairing: orca://pair?[hidden]", [e["message"] for e in obj["entries"]])
+        self.assertNotIn("SECRET", json.dumps(obj))
         log = self.server_log()
-        for secret in (CODE, "SECRET", "Orca ready", "secret log line", "s=1a;i=", "entries"):
+        for secret in (CODE, "SECRET", "Orca ready", "secret log line", "Pairing", "entries", "truncated"):
             self.assertNotIn(secret, log)
 
     def test_invalid_json_from_agentbox_is_an_error_without_its_content(self):
+        # injected: the real CLI always answers --json with JSON
         self.respond(f"no JSON {CODE}")
         answer = self.request("GET", "/api/v1/vms/priv/logs")
         self.assertError(answer, 502, "bad_agentbox_answer")
         self.assertNotIn("SECRET", json.dumps(answer[1]))
         self.assertNotIn("SECRET", self.server_log())
 
-    def test_failure_text_of_logs_is_not_written_to_the_journal(self):
-        self.respond("", stderr=failure("vm_journal_failed", "priv: journalctl fails in the VM: secret text from "
-                                        "the VM", vm="priv"), exitcode=6)
+    def test_failure_text_of_logs_is_not_written_to_the_server_log(self):
+        self.scenario(responses=[{"stdout": "", "exitcode": 1, "stderr": "secret text from the VM"}])
         answer = self.request("GET", "/api/v1/vms/priv/logs")
         self.assertError(answer, 502, "vm_journal_failed")
         self.assertIn("secret text", answer[1]["error"]["detail"])
@@ -408,9 +456,14 @@ CHROME_ANDROID = ("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (
                   "Chrome/130.0.0.0 Mobile Safari/537.36")
 
 
-class ActorTest(ControlRoomTest):
+class ActorTest(RealCliTest):
     """#15: every agentbox call names the browser's device and address with --actor, right after
-    the command (which comes first for the sudoers rule, #50)."""
+    the command (which comes first for the sudoers rule, #50); agentbox records it in the
+    Activity of each action."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_vms()
 
     def setUp(self):
         super().setUp()
@@ -418,40 +471,42 @@ class ActorTest(ControlRoomTest):
 
     def test_actions_pass_device_and_address_after_the_command(self):
         self.user_agent = FIREFOX_LINUX
-        self.respond({"vm": "priv", "state": "paused"})
-        self.assertEqual(self.request("POST", "/api/v1/vms/priv/pause", {})[:2],
-                         (200, {"vm": "priv", "state": "paused"}))
-        self.assertEqual(self.raw_calls(), [["pause", "--actor=Firefox/Linux (127.0.0.1)", "priv", "--json"]])
+        status, obj = self.request("POST", "/api/v1/vms/priv/pause", {})[:2]
+        self.assertEqual((status, obj["vm"], obj["state"]), (200, "priv", "paused"), obj)
+        self.assertEqual(self.actions(), [("pause", "ok", "Firefox/Linux (127.0.0.1)")])
+        # the sudoers rule takes agentbox only with the command first
+        self.assertEqual([c[0] for c in self.cli_calls()], ["pause"])
 
     def test_reading_calls_pass_it_too(self):
+        """A read records no Activity: only its arguments show the actor."""
         self.user_agent = EDGE_WINDOWS
-        self.respond({"vms": [], "problems": []})
-        self.assertEqual(self.get("/api/v1/vms"), (200, {"vms": [], "problems": []}))
-        self.respond(canned())
-        self.get("/api/v1/vms/priv/logs")
-        self.assertEqual([c[1] for c in self.raw_calls()], ["--actor=Edge/Windows (127.0.0.1)"] * 2)
+        status, obj = self.get("/api/v1/vms")
+        self.assertEqual((status, [vm["name"] for vm in obj["vms"]]), (200, ["work", "priv"]), obj)
+        self.assertEqual(self.get("/api/v1/vms/priv/logs")[0], 200)
+        self.assertEqual(self.actions(), [])
+        self.assertEqual([c[:2] for c in self.cli_calls()], [["describe", "--actor=Edge/Windows (127.0.0.1)"],
+                                                             ["logs", "--actor=Edge/Windows (127.0.0.1)"]])
 
     def test_device_from_the_user_agent(self):
-        for agent, device in ((FIREFOX_LINUX, "Firefox/Linux"), (SAFARI_IPHONE, "Safari/iPhone"),
-                              (EDGE_WINDOWS, "Edge/Windows"), (CHROME_ANDROID, "Chrome/Android"),
-                              ("curl/8.11.1", "curl"), (None, "unknown device"),
-                              ("--json\x1b[31m; rm -rf /", "unknown device")):
+        devices = ((FIREFOX_LINUX, "Firefox/Linux"), (SAFARI_IPHONE, "Safari/iPhone"), (EDGE_WINDOWS, "Edge/Windows"),
+                   (CHROME_ANDROID, "Chrome/Android"), ("curl/8.11.1", "curl"), (None, "unknown device"),
+                   ("--json\x1b[31m; rm -rf /", "unknown device"))
+        for agent, _ in devices:
             with self.subTest(agent=agent):
                 self.user_agent = agent
-                self.respond({"vm": "priv"})
-                self.request("DELETE", "/api/v1/vms/priv/open-web")
-                self.assertEqual(self.raw_calls()[-1], ["close-web", f"--actor={device} (127.0.0.1)", "priv", "--json"])
+                self.assertEqual(self.request("DELETE", "/api/v1/vms/priv/open-web")[0], 200)
+        self.assertEqual(self.actions(), [("close-web", "ok", f"{device} (127.0.0.1)") for _, device in devices])
 
-    def test_secret_actions_carry_the_actor_but_not_the_secret_in_argv(self):
-        self.respond({"vm": "priv", "stored": True})
-        self.request("PUT", "/api/v1/vms/priv/claude-token", {"token": "sk-ant-oat01-geheim"})
-        argv = self.raw_calls()[-1]
-        self.assertEqual(argv, ["set-claude-token", "--actor=unknown device (127.0.0.1)", "priv", "--no-prompt",
-                                "--json"])
+    def test_actions_are_recorded_by_agentbox_not_here(self):
+        self.assertEqual(self.request("POST", "/api/v1/vms/priv/pause", {})[0], 200)
+        self.assertEqual(self.actions(), [("pause", "ok", ACTOR)])
+        # the server's own journal entries: the sign-in only
+        self.assertEqual([e["AGENTBOX_ACTION"] for e in self.journald.entries()], ["signin"])
 
 
 class SignInActivityTest(ControlRoomTest):
-    """#15: sign-ins are Activity entries in the journal, with address and device, never the password."""
+    """#15: sign-ins are Activity entries in the journal, with address and device, never the
+    password. The server records them itself: no agentbox runs here."""
 
     def entries(self, action=None):
         return [e for e in self.journald.entries() if action is None or e.get("AGENTBOX_ACTION") == action]
@@ -506,61 +561,103 @@ class SignInActivityTest(ControlRoomTest):
         self.request("DELETE", "/api/v1/session")
         self.assertEqual(len(self.entries()), 2)
 
-    def test_actions_are_recorded_by_agentbox_not_here(self):
+
+HOUR = 3600
+
+
+class ActivityEndpointTest(RealCliTest):
+    """#15: GET /api/v1/activity maps its query onto `agentbox activity` and returns its JSON. The
+    timeline agentbox reads (the Host's journal, fake_journalctl.py) holds what the server and the
+    CLI recorded for the test's own requests (recorded())."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_vms()
+        write_passwd(self.root)     # agentbox-web: whose sign-ins count
+
+    def recorded(self):
+        """Signed in 3 hours ago, priv paused 2 hours ago and work's Open web closed an hour ago,
+        through the Control Room, in the Host's journal."""
         self.login()
-        self.respond({"vm": "priv"})
-        self.request("POST", "/api/v1/vms/priv/pause", {})
-        self.assertEqual([e["AGENTBOX_ACTION"] for e in self.entries()], ["signin"])
+        self.assertEqual(self.request("POST", "/api/v1/vms/priv/pause", {})[0], 200)
+        self.assertEqual(self.request("DELETE", "/api/v1/vms/work/open-web")[0], 200)
+        entries = self.journald.entries() + self.activity.entries()
+        self.assertEqual([e["AGENTBOX_ACTION"] for e in entries], ["signin", "pause", "close-web"])
+        self.journal([read_back(e, (3 - i) * HOUR, f"c{i}") for i, e in enumerate(entries)])
 
+    def timeline(self, query=""):
+        """(status, answer) of GET /activity with this query."""
+        return self.get("/api/v1/activity" + (f"?{query}" if query else ""))
 
-class ActivityEndpointTest(ControlRoomTest):
-    """#15: GET /api/v1/activity maps its query onto `agentbox activity` and returns its JSON."""
+    def at_the_host(self, *args):
+        """What agentbox activity --json says at the Host to these options."""
+        code, out, err = self.run_agentbox("activity", *args, "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
 
-    TIMELINE = {"entries": [{"time": "2026-11-03T10:00:00.000000Z", "vm": "priv", "actor": "timer", "kind": "reset",
-                             "action": "reset.automatic", "outcome": "ok",
-                             "description": "Automatic Reset (idle)", "code": "reset.automatic",
-                             "params": {"reason": "idle"}, "reason": "idle"}],
-                "truncated": False, "retention_days": 90}
+    @staticmethod
+    def actions_in(answer):
+        return [e["action"] for e in answer["entries"]]
 
     def test_requires_a_session(self):
         self.assertError(self.request("GET", "/api/v1/activity"), 401, "unauthenticated")
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.cli_calls(), [])
 
     def test_without_filters(self):
-        self.login()
-        self.respond(self.TIMELINE)
-        self.assertEqual(self.get("/api/v1/activity"), (200, self.TIMELINE))
-        self.assertEqual(self.calls()[-1], ["activity", "--json"])
+        self.recorded()
+        status, obj = self.timeline()
+        self.assertEqual(status, 200, obj)
+        self.assertEqual(obj, self.at_the_host())
+        self.assertEqual([(e["kind"], e["action"], e["outcome"], e["vm"], e["actor"]) for e in obj["entries"]],
+                         [("allowlist", "close-web", "ok", "work", ACTOR), ("action", "pause", "ok", "priv", ACTOR),
+                          ("signin", "signin", "ok", None, ACTOR)])
+        self.assertEqual((obj["truncated"], obj["retention_days"]), (False, 90))
 
     def test_each_filter_maps_to_its_option(self):
-        self.login()
-        self.respond(self.TIMELINE)
-        status, _ = self.get("/api/v1/activity?kind=allowlist,alert&vm=priv&since=-7d&until=2026-11-03%2010:00"
-                             "&search=%20Firefox%20Linux&lines=50&json=0&actor=me")
-        self.assertEqual(status, 200)
-        self.assertEqual(self.calls()[-1], ["activity", "--kind=allowlist,alert", "--vm=priv", "--since=-7d",
-                                            "--until=2026-11-03 10:00", "--search= Firefox Linux", "--lines=50",
-                                            "--json"])
+        self.recorded()
+        cases = {
+            "kind": ("allowlist,signin", ["close-web", "signin"]),
+            "vm": ("priv", ["pause"]),
+            "since": ("-150min", ["close-web", "pause"]),
+            "until": ("-90min", ["pause", "signin"]),
+            # as given, spaces too
+            "search": (" Open web", ["close-web"]),
+            "lines": ("1", ["close-web"]),
+        }
+        for param, (value, actions) in cases.items():
+            with self.subTest(param=param):
+                status, obj = self.timeline(urlencode({param: value}))
+                self.assertEqual((status, self.actions_in(obj)), (200, actions), obj)
+                self.assertEqual(obj, self.at_the_host(f"--{param}={value}"))
+        self.assertTrue(self.timeline("lines=1")[1]["truncated"])
+        # the search as given: the sign-in's text ends with its description, without a space
+        self.assertEqual(self.actions_in(self.timeline(urlencode({"search": "Signed in"}))[1]), ["signin"])
+        self.assertEqual(self.actions_in(self.timeline(urlencode({"search": "Signed in "}))[1]), [])
+        # all at once; other parameters do not count
+        status, obj = self.timeline("kind=allowlist,action&vm=priv&since=-7d&until=-1min&search=%20pause&lines=50"
+                                    "&json=0&actor=me")
+        self.assertEqual((status, self.actions_in(obj)), (200, ["pause"]), obj)
 
     def test_values_stay_values(self):
-        self.login()
-        self.respond(self.TIMELINE)
-        self.get("/api/v1/activity?kind=--json&vm=&search=--actor=x")
-        self.assertEqual(self.calls()[-1], ["activity", "--kind=--json", "--search=--actor=x", "--json"])
-        self.assertTrue(self.raw_calls()[-1][1].startswith("--actor=unknown device"))
+        self.recorded()
+        answer = self.request("GET", "/api/v1/activity?kind=--json")
+        self.assertError(answer, 400, "invalid_argument")
+        self.assertTrue(answer[1]["error"]["detail"].startswith("invalid value for --kind"), answer[1])
+        # a search, not a second --actor (agentbox would refuse that); an empty vm is no filter
+        status, obj = self.timeline("vm=&search=--actor=x")
+        self.assertEqual((status, obj), (200, self.at_the_host("--search=--actor=x")))
+        self.assertEqual(obj["entries"], [])
 
     def test_repeated_parameter_is_refused(self):
         self.login()
         self.assertError(self.request("GET", "/api/v1/activity?kind=alert&kind=signin"), 400, "invalid_query")
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.cli_calls(), [])
 
     def test_agentbox_refusing_a_filter(self):
         self.login()
-        self.respond("", stderr=failure("invalid_argument", "invalid value for --kind: x", option="--kind"),
-                     exitcode=2)
         answer = self.request("GET", "/api/v1/activity?kind=x")
         self.assertError(answer, 400, "invalid_argument")
-        self.assertEqual(answer[1]["error"]["detail"], "invalid value for --kind: x")
+        self.assertTrue(answer[1]["error"]["detail"].startswith("invalid value for --kind"), answer[1])
 
 
 if __name__ == "__main__":
