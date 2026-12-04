@@ -8,8 +8,8 @@ A Build runs in its unit (agentbox-build@<image>), which `agentbox build` only s
 check that start, never run a Build. Builds and their logs are laid out as build-run leaves them
 (real_cli.Host.add_build, build_line).
 
-The arguments of the calls are checked only where nothing ran: a request the backend refuses
-itself.
+The arguments of the agentbox calls are checked only where nothing ran: a request the backend
+refuses itself. What the CLI ran in turn (the fake systemctl's calls) is part of the outcome.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
