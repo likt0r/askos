@@ -431,7 +431,8 @@ class RoutesTest(NewVms, RealCliTest):
         self.assertEqual(answer[0], status, answer[1])
         return answer[1]
 
-    def record(self, vm="work"):
+    def vm_record(self, vm="work"):
+        """A VM's record in the registry (record(), from real_cli, is a list file's text)."""
         return vm_records.read(self.root, vm)
 
     def entries(self, rel):
@@ -526,12 +527,12 @@ class VmSettingsRouteTest(RoutesTest):
     """The memory limit, the Container image cleanup, the VM variables and Open web of a VM."""
 
     def cleanup(self, vm="work"):
-        return {k: v for k, v in self.record(vm).items() if k.startswith("container_image_cleanup")}
+        return {k: v for k, v in self.vm_record(vm).items() if k.startswith("container_image_cleanup")}
 
     def test_memory_limit(self):
         answer = self.ok("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
         self.assertEqual((answer["memory_mib"], answer["previous_mib"]), (16384, 26624))
-        self.assertEqual((self.record()["memory_mib"], self.record("priv")["memory_mib"]), (16384, 26624))
+        self.assertEqual((self.vm_record()["memory_mib"], self.vm_record("priv")["memory_mib"]), (16384, 26624))
         self.assertEqual(self.actions(), [("set-memory", "ok", ACTOR)])
 
     def test_container_image_cleanup_on_off_and_days(self):
@@ -550,9 +551,9 @@ class VmSettingsRouteTest(RoutesTest):
         # a value stays the value of its name, whatever it looks like
         env = {"DATABASE_URL": "postgres://db/x", "FLAG": "--json", "E": ""}
         self.assertEqual(self.ok("PUT", "/api/v1/vms/work/env", {"env": env})["env"], env)
-        self.assertEqual(self.record()["env"], env)
+        self.assertEqual(self.vm_record()["env"], env)
         self.assertEqual(self.ok("PUT", "/api/v1/vms/work/env", {"env": {}})["env"], {})
-        self.assertFalse(self.record().get("env"))
+        self.assertFalse(self.vm_record().get("env"))
         self.assertEqual(self.actions(), [("set-env", "ok", ACTOR)] * 2)
 
     def test_open_web_for_a_while_and_closed(self):
@@ -572,7 +573,7 @@ class SshKeyRouteTest(RoutesTest):
     removing one."""
 
     def keys(self, vm="work"):
-        return [(k["fingerprint"], k["name"]) for k in self.record(vm).get("ssh_keys", [])]
+        return [(k["fingerprint"], k["name"]) for k in self.vm_record(vm).get("ssh_keys", [])]
 
     def test_a_key_is_named_by_its_comment_or_by_a_name_whatever_it_looks_like(self):
         self.assertEqual(self.ok("POST", "/api/v1/vms/work/ssh-keys", {"key": LAPTOP, "name": ""}, 201)["name"],
@@ -580,8 +581,10 @@ class SshKeyRouteTest(RoutesTest):
         self.assertEqual(self.ok("POST", "/api/v1/vms/work/ssh-keys", {"key": PHONE, "name": " --mine "}, 201)["name"],
                          "--mine")
         self.assertEqual(self.keys(), [(LAPTOP_FP, "laptop"), (fingerprint(PHONE), "--mine")])
-        # the keys only on stdin
+        # the keys only on stdin, in no argument
         self.assertEqual(self.cli_stdins(), [LAPTOP, PHONE])
+        for argv in self.cli_calls():
+            self.assertFalse(any(k.split()[1] in a for k in (LAPTOP, PHONE) for a in argv), argv)
         self.assertEqual(self.actions(), [("ssh.key-added", "ok", ACTOR)] * 2)
 
     def test_a_key_is_removed_by_its_fingerprint(self):
@@ -1273,7 +1276,7 @@ class RefusalTest(RoutesTest):
         answer = self.request("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
         self.assertError(answer, 500, "memory_not_applied")
         self.assertIn("agentbox regenerate finishes it", answer[1]["error"]["detail"])
-        self.assertEqual(self.record()["memory_mib"], 16384)
+        self.assertEqual(self.vm_record()["memory_mib"], 16384)
 
     def test_container_image_cleanup_refusals(self):
         path = "/api/v1/vms/work/container-image-cleanup"
@@ -1297,7 +1300,7 @@ class RefusalTest(RoutesTest):
                 answer = self.refused("PUT", "/api/v1/vms/work/env", {"env": env})
                 self.assertError(answer, 400, error)
                 self.assertEqual((answer[1]["error"]["field"], answer[1]["error"].get("params")), ("env", params))
-        self.assertFalse(self.record().get("env"))
+        self.assertFalse(self.vm_record().get("env"))
 
     def test_ssh_access_refusals_pass_through(self):
         self.root_runs("add-ssh-key", "work", stdin=LAPTOP + "\n")
@@ -1310,7 +1313,7 @@ class RefusalTest(RoutesTest):
                 self.assertError(answer, status, error)
         answer = self.refused("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": fingerprint(PHONE)})
         self.assertError(answer, 404, "ssh_key_not_found")
-        self.assertEqual([k["fingerprint"] for k in self.record()["ssh_keys"]], [LAPTOP_FP])
+        self.assertEqual([k["fingerprint"] for k in self.vm_record()["ssh_keys"]], [LAPTOP_FP])
 
     def test_what_a_pattern_breaks_goes_to_the_ui(self):
         # which rule, or which host of the breadth check's sample, so the UI can word it

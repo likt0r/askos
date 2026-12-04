@@ -657,7 +657,7 @@ class ListsProxyTest(detection_tests.ProxyTest):
         write(os.path.join(self.conf, "watchlist.json"), record())
         write(os.path.join(self.conf, "legitimate.json"),
               record(legit_rx(r"^(fresh|bad)\.example$"), legit_rx(r"^npm-[a-z]+\.example$"),
-                                 legit_rx(r"^metadata\.google\.internal$")))
+                     legit_rx(r"^metadata\.google\.internal$")))
         self.start()
         self.assertIsNone(self.alert("fresh.example"))                     # young, lifted
         self.assertEqual(self.alert("bad.example"), ["threat"])            # strong: stays
