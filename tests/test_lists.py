@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from client_hello import client_hello  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from real_cli import legit, record, watch  # noqa: E402,F401
+from real_cli import legit, record, watch  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROXY = os.path.join(ROOT, "proxy", "agentbox-proxy")

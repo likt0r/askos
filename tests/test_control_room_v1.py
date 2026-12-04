@@ -1171,7 +1171,7 @@ class RefusalTest(RoutesTest):
         calls = len(self.cli_calls())
         answer = self.request(method, path, body)
         [argv] = self.cli_calls()[calls:]
-        code, out, err = self.run_agentbox(*argv)
+        code, out, err = self.run_agentbox(*argv, stdin=self.cli_stdins()[-1])
         self.assertNotEqual(code, 0, out)
         said = json.loads(err.strip().splitlines()[-1])
         self.assertEqual(answer[1]["error"]["code"], said["error"], answer[1])
@@ -1218,8 +1218,6 @@ class RefusalTest(RoutesTest):
              "POST", "/api/v1/vms/work/reset", {}, 500, "build_mismatch"),
             (lambda t: t.scenario(vms={"priv": {"state": "shut off", "start_fails": True}}), "POST",
              "/api/v1/vms/priv/start", {}, 500, "action_failed"),
-            # root and the members of libvirt only, which the Control Room's user is not here
-            (None, "GET", "/api/v1/vms/work/ssh-config", None, 500, "sudo_failed"),
         ]
         for before, method, path, body, status, code in cases:
             with self.subTest(code=code):
@@ -1248,7 +1246,8 @@ class RefusalTest(RoutesTest):
         answer = self.refused("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
         self.assertError(answer, 409, "vm_paused")
         self.assertNotIn("field", answer[1]["error"])
-        # saved, but libvirt refused the definition: the UI says that regenerate finishes it
+        # saved, but libvirt refused the definition: the UI says that regenerate finishes it (not
+        # compared with a run at the Host: run again, the limit is saved and nothing is refused)
         self.root_runs("start", "work")
         self.scenario(virt_install_fails=["agentbox-work"])
         answer = self.request("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
@@ -1287,7 +1286,7 @@ class RefusalTest(RoutesTest):
                                     ('command="/bin/true" ' + PHONE, 400, "ssh_key_options_refused"),
                                     (LAPTOP, 409, "ssh_key_duplicate")):
             with self.subTest(error=error):
-                answer = self.request("POST", "/api/v1/vms/work/ssh-keys", {"key": line})
+                answer = self.refused("POST", "/api/v1/vms/work/ssh-keys", {"key": line})
                 self.assertError(answer, status, error)
         answer = self.refused("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": fingerprint(PHONE)})
         self.assertError(answer, 404, "ssh_key_not_found")

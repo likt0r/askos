@@ -35,7 +35,7 @@ import test_vms as vms_tests  # noqa: E402
 from client_hello import ACCESS_DENIED  # noqa: E402
 from journal_writers import proxy  # noqa: E402
 import proxy_layout  # noqa: E402
-from real_cli import legit_rx, rx, watch_rx  # noqa: E402
+from real_cli import legit, legit_rx, record, rx, watch, watch_rx  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
@@ -283,7 +283,7 @@ class AllowlistCliTest(allowlist_tests.CliTest):
         super().setUp()
         os.remove(os.path.join(self.root, "usr", "libexec", "agentbox-suspicious"))     # the fake one
         os.symlink(SUSPICIOUS, os.path.join(self.root, "usr", "libexec", "agentbox-suspicious"))
-        write(os.path.join(self.conf, "watchlist.json"), lists_tests.record(lists_tests.watch("exfil.example")))
+        write(os.path.join(self.conf, "watchlist.json"), record(watch("exfil.example")))
         self.now = int(time.time())
         self.journal([
             proxy_line("work", "ALLOWED mirror1.vendor.example (open web)", 3 * 86400),
@@ -508,8 +508,8 @@ class CopyTest(vms_tests.VmsTest):
 class ListsCliTest(lists_tests.CliTest):
     def setUp(self):
         super().setUp()
-        write(os.path.join(self.conf, "watchlist.json"), lists_tests.record(lists_tests.watch("exfil.example")))
-        write(os.path.join(self.conf, "legitimate.json"), lists_tests.record())
+        write(os.path.join(self.conf, "watchlist.json"), record(watch("exfil.example")))
+        write(os.path.join(self.conf, "legitimate.json"), record())
         lists_tests.write(os.path.join(self.feeds, "newly-registered"), b"mirror1.vendor.example\n")
         lists_tests.write(os.path.join(self.feeds, "threat-intelligence"), b"bad.example\nmirror2.vendor.example\n")
 
@@ -577,7 +577,7 @@ class ListsCliTest(lists_tests.CliTest):
 
     def test_a_stored_watchlist_pattern_the_rules_refuse_lets_nothing_through_until_it_goes(self):
         path = os.path.join(self.conf, "watchlist.json")
-        lists_tests.write(path, lists_tests.record(lists_tests.watch("exfil.example"), watch_rx(r"(a+)+\.example", "c2")))
+        lists_tests.write(path, record(watch("exfil.example"), watch_rx(r"(a+)+\.example", "c2")))
         listing = self.json("watchlist")
         why = listing["unreadable"]
         self.assertTrue(why.startswith(f"{path}: regex entry (a+)+\\.example refused: a quantifier or an alternative "
@@ -601,7 +601,7 @@ class ListsCliTest(lists_tests.CliTest):
 
     def test_a_stored_legitimate_pattern_the_rules_refuse_lifts_nothing_and_can_go(self):
         lists_tests.write(os.path.join(self.conf, "legitimate.json"),
-                          lists_tests.record(lists_tests.legit("vendor.example"), legit_rx(".*")))
+                          record(legit("vendor.example"), legit_rx(".*")))
         [row] = [r for r in self.json("legitimate") if r["regex"]]
         self.assertTrue(row["refused"].startswith("regex entry .* refused: too broad: it matches google.com"), row)
         self.assertIn("; it lifts nothing]", self.ok("legitimate"))
@@ -619,13 +619,13 @@ class ListsCliTest(lists_tests.CliTest):
         env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "AGENTBOX_CONF_DIR": self.conf,
                "AGENTBOX_FEEDS_DIR": self.feeds}
         cases = [
-            (lists_tests.record(watch_rx("x"), watch_rx("x", "c2")), "x listed twice"),
+            (record(watch_rx("x"), watch_rx("x", "c2")), "x listed twice"),
             # a hand edit with control characters: shown with the classifier's printable in both,
             # at most as long as a host name
-            (lists_tests.record(watch_rx("x\x1b[2J\n" + "y" * 300), watch_rx("x\x1b[2J\n" + "y" * 300, "c2")),
+            (record(watch_rx("x\x1b[2J\n" + "y" * 300), watch_rx("x\x1b[2J\n" + "y" * 300, "c2")),
              "x?[2J?" + "y" * 247 + " listed twice"),
-            (lists_tests.record(watch_rx("x") | {"domain": "x.example"}), "broken entry (both domain and regex)"),
-            (lists_tests.record(watch_rx(7)), "broken entry (field regex missing or of the wrong type)"),
+            (record(watch_rx("x") | {"domain": "x.example"}), "broken entry (both domain and regex)"),
+            (record(watch_rx(7)), "broken entry (field regex missing or of the wrong type)"),
         ]
         for data, why in cases:
             with self.subTest(why=why):
@@ -637,7 +637,7 @@ class ListsCliTest(lists_tests.CliTest):
                 self.assertEqual(r.returncode, 3)
                 self.assertEqual(r.stderr, said[len("Watchlist unreadable, the proxy lets nothing through: "):] + "\n")
         # a domain and a pattern of the same text are two entries
-        write(path, lists_tests.record(lists_tests.watch("x.example"), watch_rx("x.example")))
+        write(path, record(watch("x.example"), watch_rx("x.example")))
         self.assertEqual(len(self.json("watchlist")["entries"]), 2)
 
 
@@ -645,7 +645,7 @@ class ListsCliTest(lists_tests.CliTest):
 
 class ListsProxyTest(detection_tests.ProxyTest):
     def test_a_watchlist_pattern_raises_alerts_and_blocks_in_open_web(self):
-        write(os.path.join(self.conf, "watchlist.json"), lists_tests.record(watch_rx(r"^drop[0-9]+\.example$", "c2")))
+        write(os.path.join(self.conf, "watchlist.json"), record(watch_rx(r"^drop[0-9]+\.example$", "c2")))
         self.start()
         self.assertEqual(self.alert("drop7.example"), ["c2"])
         self.assertIsNone(self.alert("www.drop7.example"))
@@ -654,9 +654,9 @@ class ListsProxyTest(detection_tests.ProxyTest):
         self.assertEqual(self.blocked_reason("drop8.example"), "suspicious: c2")
 
     def test_a_legitimate_pattern_lifts_weak_signals_only(self):
-        write(os.path.join(self.conf, "watchlist.json"), lists_tests.record())
+        write(os.path.join(self.conf, "watchlist.json"), record())
         write(os.path.join(self.conf, "legitimate.json"),
-              lists_tests.record(legit_rx(r"^(fresh|bad)\.example$"), legit_rx(r"^npm-[a-z]+\.example$"),
+              record(legit_rx(r"^(fresh|bad)\.example$"), legit_rx(r"^npm-[a-z]+\.example$"),
                                  legit_rx(r"^metadata\.google\.internal$")))
         self.start()
         self.assertIsNone(self.alert("fresh.example"))                     # young, lifted
@@ -676,7 +676,7 @@ class ListsProxyTest(detection_tests.ProxyTest):
 
     def test_a_stored_watchlist_pattern_the_rules_refuse_lets_nothing_through_the_others_count(self):
         write(os.path.join(self.conf, "watchlist.json"),
-              lists_tests.record(lists_tests.watch("exfil.example"), watch_rx(r"^(a+)+\.example$", "c2")))
+              record(watch("exfil.example"), watch_rx(r"^(a+)+\.example$", "c2")))
         self.start()
         self.assertEqual(self.alert("x.exfil.example"), ["exfil"])
         self.assertIsNone(self.alert("aaa.example"))
@@ -685,9 +685,9 @@ class ListsProxyTest(detection_tests.ProxyTest):
         self.assertEqual(self.blocked_reason("plain.example"), "Watchlist unreadable")
 
     def test_a_stored_legitimate_pattern_the_rules_refuse_lifts_nothing_the_others_count(self):
-        write(os.path.join(self.conf, "watchlist.json"), lists_tests.record())
+        write(os.path.join(self.conf, "watchlist.json"), record())
         write(os.path.join(self.conf, "legitimate.json"),
-              lists_tests.record(legit_rx(".*"), legit_rx(r"^fresh\.example$")))
+              record(legit_rx(".*"), legit_rx(r"^fresh\.example$")))
         self.start()
         self.assertIsNone(self.alert("fresh.example"))
         self.assertEqual(self.alert("mirror.registry.example"), ["threat", "young"])     # nothing lifted
@@ -775,7 +775,7 @@ class SelfTestTest(unittest.TestCase):
         # the proxy lets nothing through for it, as for a broken Watchlist: setup stops and says which
         with tempfile.TemporaryDirectory() as conf:
             shutil.copy(os.path.join(REPO, "proxy", "legitimate.json"), conf)
-            write(os.path.join(conf, "watchlist.json"), lists_tests.record(watch_rx("(a+)+", "c2")))
+            write(os.path.join(conf, "watchlist.json"), record(watch_rx("(a+)+", "c2")))
             code, out = self.run_self_test(SUSPICIOUS, conf)
         self.assertEqual(code, 1)
         self.assertIn("FAILED  lists of the Host: ", out)
