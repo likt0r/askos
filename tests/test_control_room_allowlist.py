@@ -15,7 +15,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_control_room  # noqa: E402
-from journal_writers import proxy, write_passwd  # noqa: E402
+from journal_writers import write_passwd  # noqa: E402
+from real_cli import entry, one, proxy_line, store_allowlist, stored_allowlist  # noqa: E402
 from test_control_room import RealCliTest  # noqa: E402
 
 # the throwaway certificate and password of the harness
@@ -29,18 +30,6 @@ ACTOR = "unknown device (127.0.0.1)"
 SECONDS = {"15min": 900, "1h": 3600, "8h": 8 * 3600, "7d": 7 * 86400}
 STRONG = ("evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. "
           "Lift the Signal on the Host instead: ")
-
-
-def entry(domain, scope, expires=None, note="", added=1793700000, added_by="migration"):
-    """An Allowlist entry (also the shape of a Forbid) as allowlist.json stores it."""
-    return {"domain": domain, "scope": scope, "expires": expires, "note": note, "added": added,
-            "added_by": added_by}
-
-
-def proxy_line(vm, message, age):
-    """A line of a VM's proxy log in the journal, age seconds old, written by the proxy's user."""
-    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c{vm}{age}",
-            "SYSLOG_IDENTIFIER": f"agentbox-proxy-{vm}", "MESSAGE": f"[{vm}] {message}", **proxy(vm)}
 
 
 class AllowlistTest(RealCliTest):
@@ -57,17 +46,13 @@ class AllowlistTest(RealCliTest):
         self.login()
 
     def store(self, *entries):
-        self.write(ALLOWLIST, json.dumps({"entries": list(entries)}))
+        store_allowlist(self.path("etc/agentbox"), *entries)
 
     def stored(self):
-        """The entries of allowlist.json; none without it."""
-        if not os.path.exists(self.path(ALLOWLIST)):
-            return []
-        return json.loads(self.read(ALLOWLIST))["entries"]
+        return stored_allowlist(self.path("etc/agentbox"))
 
     def one(self, domain, scope):
-        [e] = [e for e in self.stored() if e["domain"] == domain and e["scope"] == scope]
-        return e
+        return one(self.stored(), domain, scope)
 
     def allow(self, body):
         return self.request("POST", "/api/v1/allowlist", body)[:2]
@@ -152,11 +137,11 @@ class AllowTest(AllowlistTest):
         self.assertEqual(self.actions(), [("allow", "ok", ACTOR)])
 
     def test_for_all_vms_with_duration_and_note(self):
-        status, answer = self.allow({"scope": "all", "domain": "example.org", "duration": "8h", "note": "Doku"})
+        status, answer = self.allow({"scope": "all", "domain": "example.org", "duration": "8h", "note": "Docs"})
         self.assertEqual(status, 201, answer)
         self.assertAbout(answer["expires"], SECONDS["8h"])
         self.assertEqual((self.one("example.org", "all")["expires"], self.one("example.org", "all")["note"]),
-                         (answer["expires"], "Doku"))
+                         (answer["expires"], "Docs"))
         # permanent widens it; an empty note clears it
         self.assertEqual(self.allow({"scope": "all", "domain": "example.org", "duration": "permanent", "note": ""})[0],
                          201)
@@ -205,9 +190,10 @@ class AllowTest(AllowlistTest):
 
     def test_while_the_watchlist_cannot_be_read_nothing_is_allowed(self):
         # only --force would store it unchecked, which only the CLI at the Host passes
-        self.write(WATCHLIST, "kaputt")
+        self.write(WATCHLIST, "broken")
         answer = self.request("POST", "/api/v1/allowlist", {"scope": "priv", "domain": "docs.rs", "force": True})
         self.assertError(answer, 409, "watchlist_unreadable")
+        self.assertEqual(self.stored(), [])
         self.store(entry("docs.rs", "priv", expires=int(time.time()) + 600))
         before = self.stored()
         for path, body in (("extend", {"duration": "1h", "force": True}), ("make-permanent", {"force": True})):
@@ -297,9 +283,9 @@ class ChangeTest(AllowlistTest):
         self.assertEqual(self.actions(), [("make-permanent", "ok", ACTOR), ("disallow", "ok", ACTOR)])
 
     def test_set_note(self):
-        self.store(entry("docs.rs", "priv", note="alt"))
-        self.assertEqual(self.request("PUT", "/api/v1/allowlist/priv/docs.rs/note", {"note": "Rust-Doku"})[0], 200)
-        self.assertEqual(self.one("docs.rs", "priv")["note"], "Rust-Doku")
+        self.store(entry("docs.rs", "priv", note="old"))
+        self.assertEqual(self.request("PUT", "/api/v1/allowlist/priv/docs.rs/note", {"note": "Rust docs"})[0], 200)
+        self.assertEqual(self.one("docs.rs", "priv")["note"], "Rust docs")
         self.assertEqual(self.request("PUT", "/api/v1/allowlist/priv/docs.rs/note", {"note": ""})[0], 200)
         self.assertEqual(self.one("docs.rs", "priv")["note"], "")
         self.assertError(self.request("PUT", "/api/v1/allowlist/priv/docs.rs/note", {}), 400, "invalid_field")

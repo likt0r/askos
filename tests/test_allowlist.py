@@ -29,7 +29,7 @@ import vm_records  # noqa: E402
 from client_hello import ACCESS_DENIED, answer, client_hello  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import FORGED, proxy, write_passwd, written_by  # noqa: E402
-from real_cli import fake  # noqa: E402
+from real_cli import entry, fake, one, proxy_line, store_allowlist, stored_allowlist  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROXY = os.path.join(REPO, "proxy", "agentbox-proxy")
@@ -50,9 +50,6 @@ def write(path, data, mode=0o644):
     os.replace(tmp, path)
 
 
-def entry(domain, scope, expires=None, note="", added=1793700000, added_by="bewr"):
-    return {"domain": domain, "scope": scope, "expires": expires, "note": note, "added": added,
-            "added_by": added_by}
 
 
 # --- Seam C: the proxy over a socket ------------------------------------------------
@@ -910,15 +907,13 @@ class CliTest(unittest.TestCase):
         return out
 
     def store(self, *entries):
-        write(os.path.join(self.conf, "allowlist.json"), json.dumps({"entries": list(entries)}))
+        store_allowlist(self.conf, *entries)
 
     def stored(self):
-        with open(os.path.join(self.conf, "allowlist.json")) as f:
-            return json.load(f)["entries"]
+        return stored_allowlist(self.conf)
 
     def one(self, domain, scope):
-        [e] = [e for e in self.stored() if e["domain"] == domain and e["scope"] == scope]
-        return e
+        return one(self.stored(), domain, scope)
 
     def classified(self):
         try:
@@ -1193,9 +1188,6 @@ class ChangeTest(CliTest):
         self.assertEqual({e["AGENTBOX_ACTOR"] for e in self.journald.entries()}, {FIREFOX})
 
 
-def proxy_line(vm, message, age):
-    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c{age}",
-            "SYSLOG_IDENTIFIER": f"agentbox-proxy-{vm}", "MESSAGE": f"[{vm}] {message}", **proxy(vm)}
 
 
 class ListTest(CliTest):

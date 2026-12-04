@@ -21,9 +21,11 @@ import os
 import stat
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
+from journal_writers import proxy  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
@@ -54,6 +56,42 @@ def script(path, text):
     with open(path, "w") as f:
         f.write(text)
     os.chmod(path, 0o755)
+
+
+def entry(domain, scope, expires=None, note="", added=1793700000, added_by="bewr"):
+    """An Allowlist entry (also the shape of a Forbid) as allowlist.json stores it."""
+    return {"domain": domain, "scope": scope, "expires": expires, "note": note, "added": added,
+            "added_by": added_by}
+
+
+def proxy_line(vm, message, age):
+    """A line of VM vm's proxy log in the journal, age seconds old, written by the proxy's user."""
+    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c{vm}{age}",
+            "SYSLOG_IDENTIFIER": f"agentbox-proxy-{vm}", "MESSAGE": f"[{vm}] {message}", **proxy(vm)}
+
+
+def store_allowlist(conf, *entries):
+    """allowlist.json in the directory conf with these entries."""
+    path = os.path.join(conf, "allowlist.json")
+    os.makedirs(conf, exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump({"entries": list(entries)}, f)
+    os.replace(path + ".new", path)
+
+
+def stored_allowlist(conf):
+    """The entries of allowlist.json in conf; none without it."""
+    try:
+        with open(os.path.join(conf, "allowlist.json")) as f:
+            return json.load(f)["entries"]
+    except FileNotFoundError:
+        return []
+
+
+def one(entries, domain, scope):
+    """The one entry for domain and scope."""
+    [e] = [e for e in entries if e["domain"] == domain and e["scope"] == scope]
+    return e
 
 
 class Host:
