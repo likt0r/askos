@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Stand-in for `agentbox` in tests of the Control Room backend (web/agentbox-web).
+"""Stand-in for `agentbox` in tests of the Control Room backend (web/agentbox-web), for what
+the real CLI does not do there: the `agentbox watch` stream and injected answers. Every other
+call runs the real CLI (test_control_room.RealCliTest, #264).
 
 Environment:
-  FAKE_AGENTBOX_DIR   directory holding response.json; calls are recorded in calls.jsonl
+  FAKE_AGENTBOX_DIR   the directory of the files below
 
-response.json (optional):
-  stdout     printed on stdout (default: a canned `agentbox logs --json` answer)
-  stderr     printed on stderr (default "")
+`agentbox watch` (the backend starts it once, with its own stdin pipe): each start is counted in
+watch-starts.jsonl. It prints the lines of watch.jsonl that exist (and those added later) and
+then waits until the server closes its stdin; watch.json may say {"exit": N} to end at once after
+printing (a watch that dies), and {"stderr": "..."} to print on stderr first.
+
+Any other call gets the answer injected in response.json (RealCliTest.respond: a crash, an
+answer that is no JSON, a code the real CLI cannot give here, a secret echoed by mistake):
+  stdout     printed on stdout (default: nothing)
+  stderr     printed on stderr (default: nothing)
   exitcode   exit status (default 0)
-
-Calls with --no-prompt (the commands that read a secret) and of add-ssh-key (the key
-on stdin) also record what they got on stdin, one JSON string per call in stdin.jsonl;
-other calls never read stdin, which the server does not provide for them.
-
-`agentbox watch` (the backend starts it once, with its own stdin pipe) is not a call:
-each start is counted in watch-starts.jsonl instead. It prints the lines of
-watch.jsonl that exist (and those added later) and then waits until the server closes
-its stdin; watch.json may say {"exit": N} to end at once after printing (a watch that
-dies), and {"stderr": "..."} to print on stderr first.
+Without one, the call is none a test expects: it is noted in agentbox-calls.jsonl, for the
+tests that check that no call happens, and fails.
 """
 import json
 import os
@@ -26,8 +26,6 @@ import threading
 import time
 
 DIR = os.environ["FAKE_AGENTBOX_DIR"]
-
-DEFAULT = {"vm": "priv", "entries": [], "cursor": None, "truncated": False}
 
 
 def watch():
@@ -65,19 +63,16 @@ def watch():
 def main(args):
     if args == ["watch"]:
         return watch()
-    with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
-        f.write(json.dumps(args) + "\n")
-    if "--no-prompt" in args or args[:1] == ["add-ssh-key"]:
-        with open(os.path.join(DIR, "stdin.jsonl"), "a") as f:
-            f.write(json.dumps(sys.stdin.read()) + "\n")
     try:
         with open(os.path.join(DIR, "response.json")) as f:
             r = json.load(f)
     except FileNotFoundError:
-        r = {}
-    out = r["stdout"] if "stdout" in r else json.dumps(DEFAULT)
-    if out:
-        print(out)
+        with open(os.path.join(DIR, "agentbox-calls.jsonl"), "a") as f:
+            f.write(json.dumps(args) + "\n")
+        print("fake_agentbox: no answer injected for this call", file=sys.stderr)
+        return 1
+    if r.get("stdout"):
+        print(r["stdout"])
     if r.get("stderr"):
         print(r["stderr"], file=sys.stderr)
     return r.get("exitcode", 0)

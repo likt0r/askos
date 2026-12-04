@@ -6,8 +6,9 @@ bin/agentbox under AGENTBOX_ROOT, called as the Control Room's sudo rule calls i
 of the CLI's tests on PATH). Those tests check the answer, the state after it (the VM's record and
 libvirt's state in fake_virsh.py, the lists and files under the root, a Build's request file) and
 the CLI's Activity with its actor. The arguments of the calls are checked only where they are the
-contract (RoutesTest.assertCallsKeptTheContract: the command first and the actor after it, --json,
-never --force; a key only on stdin; nothing run for a request the backend refuses itself).
+contract (after every test, RealCliTest.assertCallsKeptTheContract: what the sudoers rule lets
+through, the command first and the actor after it, --json, never --force; a key only on stdin;
+nothing run for a request the backend refuses itself).
 
 How the backend maps agentbox's failures onto HTTP statuses (ADR 0012) is checked with the real
 CLI's refusals where it gives them here (RefusalTest), and with injected answers (respond) for
@@ -160,9 +161,9 @@ class V1Test(unittest.TestCase):
     # --- fake agentbox -----------------------------------------------------------
 
     def calls(self):
-        """argv of every agentbox call but watch: none should happen here."""
+        """argv of every agentbox call but watch: none should happen here (fake_agentbox.py)."""
         try:
-            with open(os.path.join(self.dir, "calls.jsonl")) as f:
+            with open(os.path.join(self.dir, "agentbox-calls.jsonl")) as f:
                 return [json.loads(line) for line in f]
         except FileNotFoundError:
             return []
@@ -383,7 +384,7 @@ class RoutesTest(NewVms, RealCliTest):
     """work and priv on the Host of real_cli.py (lab and lab2 free to create), with the real
     classifier and a Watchlist that gives evil.example a strong Signal; signed in. After each test
     every call of agentbox it made is checked where argv is the contract
-    (assertCallsKeptTheContract)."""
+    (RealCliTest.assertCallsKeptTheContract)."""
 
     def lay_out(self):
         super().lay_out()
@@ -393,23 +394,6 @@ class RoutesTest(NewVms, RealCliTest):
     def setUp(self):
         super().setUp()
         self.login()
-
-    def tearDown(self):
-        try:
-            self.assertCallsKeptTheContract()
-        finally:
-            super().tearDown()
-
-    def assertCallsKeptTheContract(self):
-        """Every call of agentbox: one of its commands first and the actor right after it (the
-        sudoers rule takes agentbox only so; a read records no Activity, so only here does its actor
-        show), --json (so that a failure names its code, ADR 0012), and never --force (ADR 0009:
-        what needs it is the CLI's at the Host)."""
-        for argv in self.cli_calls():
-            self.assertRegex(argv[0], r"^[a-z][a-z-]*$", argv)
-            self.assertEqual(argv[1], f"--actor={ACTOR}", argv)
-            self.assertIn("--json", argv)
-            self.assertFalse([a for a in argv if a == "--force" or a.startswith("--force=")], argv)
 
     def at_the_host(self, *args, stdin=None):
         """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
@@ -781,9 +765,8 @@ class ListsRouteTest(RoutesTest):
                                                                     "force": True})
         self.assertError(answer, 409, "watchlist_recreate_force_required")
         self.assertFalse(os.path.exists(self.path(WATCHLIST)))
+        # each reached agentbox, which refused it; that none carried --force is checked after every test
         self.assertEqual(len(self.cli_calls()), 6)
-        # the contract of argv, also checked after every test here
-        self.assertFalse([a for argv in self.cli_calls() for a in argv if a.startswith("--force")])
 
 
 class DetectionRouteTest(RoutesTest):
