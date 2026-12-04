@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_control_room  # noqa: E402
 import vm_records  # noqa: E402
 from real_cli import (ARCHIVED, LAPTOP, LAPTOP_FP, PHONE, NewVms, entry, fingerprint, in_libvirt,  # noqa: E402
-                      key, one, store_allowlist, stored_allowlist)
+                      key, store_allowlist, stored_allowlist)
 from test_control_room import ACTOR, RealCliTest  # noqa: E402
 
 # the throwaway certificate and password of the harness
@@ -344,6 +344,18 @@ class SshAccessTest(VmsTest):
         self.assertFalse(os.path.exists(self.path(SSH_SOCKET)))
         self.assertEqual(self.actions(), [("ssh.disabled", "failed", ACTOR)])
 
+
+    def test_ssh_access_on_and_off(self):
+        self.assertFalse(self.record("work").get("ssh_access"))
+        status, obj = self.request("PUT", "/api/v1/vms/work/ssh", {"enabled": True})[:2]
+        self.assertEqual(status, 200, obj)
+        self.assertIs(self.record("work")["ssh_access"], True)
+        self.assertTrue(os.path.exists(self.path(SSH_SOCKET)))
+        status, obj = self.request("PUT", "/api/v1/vms/work/ssh", {"enabled": False})[:2]
+        self.assertEqual(status, 200, obj)
+        self.assertIs(self.record("work")["ssh_access"], False)
+        self.assertFalse(os.path.exists(self.path(SSH_SOCKET)))
+        self.assertEqual(self.actions(), [("ssh.enabled", "ok", ACTOR), ("ssh.disabled", "ok", ACTOR)])
 
 class AccessTest(RealCliTest):
     def test_create_and_delete_need_a_session(self):
