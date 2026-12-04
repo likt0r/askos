@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_control_room  # noqa: E402
 from journal_writers import write_passwd  # noqa: E402
 from real_cli import entry, one, proxy_line, store_allowlist, stored_allowlist  # noqa: E402
-from test_control_room import RealCliTest  # noqa: E402
+from test_control_room import ACTOR, RealCliTest  # noqa: E402
 
 # the throwaway certificate and password of the harness
 setUpModule = test_control_room.setUpModule
@@ -25,8 +25,6 @@ tearDownModule = test_control_room.tearDownModule
 
 ALLOWLIST, FORBIDS, WATCHLIST = "etc/agentbox/allowlist.json", "etc/agentbox/forbids.json", "etc/agentbox/watchlist.json"
 SETTINGS = "etc/agentbox/settings.json"
-# who the CLI records as the actor of a request of these tests (no User-Agent)
-ACTOR = "unknown device (127.0.0.1)"
 SECONDS = {"15min": 900, "1h": 3600, "8h": 8 * 3600, "7d": 7 * 86400}
 STRONG = ("evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force. "
           "Lift the Signal on the Host instead: ")

@@ -35,6 +35,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
 FAKE = os.path.join(ROOT, "tests", "fake_agentbox.py")
 PASSWORD = "correct horse battery staple"
+# who the CLI records as the actor of a request without a User-Agent (RealCliTest)
+ACTOR = "unknown device (127.0.0.1)"
 CODE = "orca://pair?code=SECRET"
 
 conf = None  # TemporaryDirectory with cert.pem, key.pem, password
@@ -285,6 +287,11 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
         """(action, outcome, actor) of every entry the CLI recorded in the Activity."""
         return [(e.get("AGENTBOX_ACTION"), e.get("AGENTBOX_OUTCOME"), e.get("AGENTBOX_ACTOR"))
                 for e in self.activity.entries()]
+
+    def forget_activity(self):
+        """No Activity entry so far counts for actions(): those of a test's setup as root."""
+        self.activity.raw()
+        self.activity.datagrams.clear()
 
 
 class LogsTest(ControlRoomTest):

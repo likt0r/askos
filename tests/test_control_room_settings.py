@@ -16,7 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_control_room  # noqa: E402
-from test_control_room import RealCliTest  # noqa: E402
+from test_control_room import ACTOR, RealCliTest  # noqa: E402
 
 setUpModule = test_control_room.setUpModule
 tearDownModule = test_control_room.tearDownModule
@@ -77,7 +77,7 @@ class SettingsApiTest(SettingsTest):
         shown = self.get("/api/v1/settings")[1]["settings"]
         self.assertEqual((shown["maintenance_time"]["value"], shown["session_hours"]["value"]), ("05:30", 8))
         # one call, with the browser's device and address as its actor
-        self.assertEqual(self.actions(), [("set-settings", "ok", "unknown device (127.0.0.1)")])
+        self.assertEqual(self.actions(), [("set-settings", "ok", ACTOR)])
 
     def test_a_refusal_of_agentbox_is_passed_on(self):
         answer = self.request("PATCH", "/api/v1/settings", {"maintenance_time": "99:99"})
@@ -85,7 +85,7 @@ class SettingsApiTest(SettingsTest):
         self.assertEqual((answer[1]["error"]["field"], answer[1]["error"]["detail"]),
                          ("maintenance_time", "maintenance_time: invalid value 99:99 (allowed: time HH:MM)"))
         self.assertIsNone(self.stored())
-        self.assertEqual(self.actions(), [("set-settings", "failed", "unknown device (127.0.0.1)")])
+        self.assertEqual(self.actions(), [("set-settings", "failed", ACTOR)])
 
     def test_only_known_keys_are_accepted(self):
         for key in ("password", "home_network", "network", "port", "bind", "orca_port", "--json", "x=y",

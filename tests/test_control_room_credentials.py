@@ -25,15 +25,13 @@ import vm_records  # noqa: E402
 from journal_writers import write_passwd  # noqa: E402
 from real_cli import (app_key, fw_cfg_line, installation, journal_entry, key_lines, public,  # noqa: E402
                       store_github_apps)
-from test_control_room import RealCliTest, failure  # noqa: E402
+from test_control_room import ACTOR, RealCliTest, failure  # noqa: E402
 from test_credentials import AUTH_ERROR, OK_ANSWER  # noqa: E402
 
 # the throwaway certificate and password of the harness
 setUpModule = test_control_room.setUpModule
 tearDownModule = test_control_room.tearDownModule
 
-# who the CLI records as the actor of a request of these tests (no User-Agent)
-ACTOR = "unknown device (127.0.0.1)"
 TOKEN = "sk-ant-oat01-Secret-Token_0123456789abcdef"
 OLD_TOKEN = "sk-ant-oat01-Old-working-token_000"
 TOKEN_FILE = "etc/agentbox/claude/token-priv"

@@ -24,6 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_journald import Journald  # noqa: E402
+from real_cli import in_libvirt  # noqa: E402
 import test_control_room  # noqa: E402
 from test_control_room import FIREFOX_LINUX, PASSWORD, SAFARI_IPHONE, ControlRoomTest  # noqa: E402
 
@@ -50,16 +51,10 @@ class Root:
         self.root = root
         os.makedirs(self.path(LINKS))
         os.makedirs(self.path("etc/agentbox"), exist_ok=True)
-        self.member(True)
+        in_libvirt(self.root)
 
     def path(self, rel):
         return os.path.join(self.root, rel)
-
-    def member(self, yes):
-        """This user in the group libvirt (its gid among this login's groups), or not."""
-        gid = os.getegid() if yes else max(os.getgroups() + [os.getegid()]) + 4711
-        with open(self.path("etc/group"), "w") as f:
-            f.write(f"wheel:x:10:\nlibvirt:x:{gid}:\n")
 
     def host_setup(self, record):
         with open(self.path("etc/agentbox/host.json"), "w") as f:
@@ -143,7 +138,7 @@ class CommandTest(Root, unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "root may always")
     def test_who_is_not_in_libvirt_is_refused_and_nothing_is_written(self):
-        self.member(False)
+        in_libvirt(self.root, False)
         code, out, err = self.run_cli("sign-in-link", "--json")
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(json.loads(err)["error"], "sudo_failed")
