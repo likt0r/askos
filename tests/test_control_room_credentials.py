@@ -66,10 +66,6 @@ class CredentialsTest(RealCliTest):
         super().setUp()
         self.login()
 
-    def files(self):
-        """Every file under the root but the locks, which a refused change may leave."""
-        return {k: v for k, v in self.snapshot().items() if "/locks/" not in k}
-
     def record(self, vm="priv"):
         return vm_records.read(self.root, vm)
 

@@ -56,10 +56,6 @@ class VmsTest(NewVms, RealCliTest):
     def registry(self):
         return sorted(os.listdir(self.path(f"{CONF}/vms")))
 
-    def files(self):
-        """Every file under the root but the locks, which a refused change may leave."""
-        return {k: v for k, v in self.snapshot().items() if "/locks/" not in k}
-
 
 class CreateTest(VmsTest):
     def create(self, body, name="lab"):
