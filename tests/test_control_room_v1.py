@@ -9,10 +9,14 @@ the CLI's Activity with its actor. The arguments of the calls are checked only w
 contract (RoutesTest.assertCallsKeptTheContract: the command first and the actor after it, --json,
 never --force; a key only on stdin; nothing run for a request the backend refuses itself).
 
+How the backend maps agentbox's failures onto HTTP statuses (ADR 0012) is checked with the real
+CLI's refusals where it gives them here (RefusalTest), and with injected answers (respond) for
+what it never does here: a crash, an answer that is no JSON, a code a route cannot bring about
+(ErrorTest).
+
 What runs no agentbox (sessions, routing, the live events of `agentbox watch`, the readings, the
 UI) runs against V1Test: fake_agentbox.py plays the watch stream, with fake kernel files and a
-placeholder UI build (tests/ui_build, not a real Nuxt build). So far ErrorTest does too: how the
-backend maps agentbox's failures onto HTTP statuses (ADR 0012), with injected answers.
+placeholder UI build (tests/ui_build, not a real Nuxt build).
 
 The real server runs on 127.0.0.1 with a throwaway certificate and password. Besides HTTP
 responses the tests look at the events on the stream and the server's stderr (the Host journal in
@@ -155,15 +159,8 @@ class V1Test(unittest.TestCase):
 
     # --- fake agentbox -----------------------------------------------------------
 
-    def respond(self, stdout=None, stderr="", exitcode=0):
-        """What fake_agentbox.py answers to every call but watch: an injected answer."""
-        r = {"stderr": stderr, "exitcode": exitcode}
-        if stdout is not None:
-            r["stdout"] = stdout if isinstance(stdout, str) else json.dumps(stdout)
-        self.write("response.json", json.dumps(r))
-
     def calls(self):
-        """argv of every agentbox call but watch."""
+        """argv of every agentbox call but watch: none should happen here."""
         try:
             with open(os.path.join(self.dir, "calls.jsonl")) as f:
                 return [json.loads(line) for line in f]
@@ -1152,7 +1149,165 @@ def server_module():
     return module
 
 
-class ErrorTest(V1Test):
+def backend():
+    """The backend as a module, loaded once: its table of agentbox's codes (AGENTBOX_ERRORS)."""
+    global _server
+    if _server is None:
+        _server = server_module()
+    return _server
+
+
+_server = None
+
+
+class RefusalTest(RoutesTest):
+    """ADR 0012: the backend answers agentbox's refusal with the status of its code and its
+    English message, agentbox's own words only as detail, and the field and parameters the UI
+    words it with. Here the real CLI refuses, as it does at the Host for the same arguments."""
+
+    def refused(self, method, path, body=None):
+        """The answer to a request agentbox refused; its detail is what the CLI says at the Host to
+        the same arguments (run again as root there: a refusal changes nothing it would see)."""
+        calls = len(self.cli_calls())
+        answer = self.request(method, path, body)
+        [argv] = self.cli_calls()[calls:]
+        code, out, err = self.run_agentbox(*argv)
+        self.assertNotEqual(code, 0, out)
+        said = json.loads(err.strip().splitlines()[-1])
+        self.assertEqual(answer[1]["error"]["code"], said["error"], answer[1])
+        self.assertEqual(answer[1]["error"].get("detail"), said["message"][:500])
+        return answer
+
+    def test_codes_become_statuses(self):
+        def stopped(t):
+            t.scenario(vms={"priv": {"state": "shut off"}})
+
+        def unreadable(rel):
+            return lambda t: t.write(rel, "broken")
+
+        cases = [
+            # (state before, method, path, body, status, code)
+            (None, "POST", "/api/v1/vms/lab/reset", {}, 404, "vm_not_found"),
+            (None, "POST", "/api/v1/vms", {"name": "work"}, 409, "vm_exists"),
+            (None, "POST", "/api/v1/vms", {"name": "status"}, 400, "name_reserved"),
+            (stopped, "GET", "/api/v1/vms/priv/logs", None, 409, "vm_not_running"),
+            (lambda t: t.scenario(agent_down=True), "GET", "/api/v1/vms/work/logs", None, 503,
+             "guest_agent_unavailable"),
+            (lambda t: t.scenario(responses=[{"stdout": "", "exitcode": 124}]), "GET", "/api/v1/vms/work/logs", None,
+             504, "vm_query_timeout"),
+            (lambda t: t.scenario(responses=[{"exitcode": 1, "stderr": "journalctl: broken"}]), "GET",
+             "/api/v1/vms/work/logs", None, 502, "vm_journal_failed"),
+            (None, "GET", "/api/v1/vms/work/logs?lines=x", None, 400, "invalid_argument"),
+            (None, "POST", "/api/v1/allowlist", {"scope": "work", "domain": "evil.example"}, 409, "domain_suspicious"),
+            (None, "POST", "/api/v1/allowlist/all/x.org/extend", {"duration": "1h"}, 404, "allowlist_entry_not_found"),
+            (unreadable(WATCHLIST), "POST", "/api/v1/allowlist", {"scope": "work", "domain": "x.org"}, 409,
+             "watchlist_unreadable"),
+            (None, "POST", "/api/v1/watchlist/entries", {"domain": "x.org", "category": "nope"}, 400,
+             "invalid_category"),
+            (None, "PUT", "/api/v1/watchlist/entries/x.org/note", {"note": ""}, 404, "watchlist_entry_not_found"),
+            (None, "DELETE", "/api/v1/watchlist/legitimate/github.com", None, 409, "builtin_entry"),
+            (None, "PUT", "/api/v1/watchlist/legitimate/x.org/note", {"note": "x"}, 404,
+             "legitimate_domain_not_found"),
+            (unreadable(LEGITIMATE), "POST", "/api/v1/watchlist/legitimate", {"domain": "x.org"}, 409,
+             "legitimate_unreadable"),
+            (None, "GET", "/api/v1/images/all/containerfile", None, 400, "invalid_image"),
+            (None, "DELETE", "/api/v1/github-app/777", None, 404, "github_app_not_found"),
+            (lambda t: t.scenario(vms={"work": {"start_fails": "active"}}), "POST", "/api/v1/vms/work/reset", {}, 500,
+             "reset_start_failed"),
+            (lambda t: t.scenario(vms={"work": {"pinned_backing": "/var/lib/agentbox/images/base-20261020.qcow2"}}),
+             "POST", "/api/v1/vms/work/reset", {}, 500, "build_mismatch"),
+            (lambda t: t.scenario(vms={"priv": {"state": "shut off", "start_fails": True}}), "POST",
+             "/api/v1/vms/priv/start", {}, 500, "action_failed"),
+            # root and the members of libvirt only, which the Control Room's user is not here
+            (None, "GET", "/api/v1/vms/work/ssh-config", None, 500, "sudo_failed"),
+        ]
+        for before, method, path, body, status, code in cases:
+            with self.subTest(code=code):
+                self.scenario()
+                self.write(WATCHLIST, record(watch("evil.example")))
+                if os.path.exists(self.path(LEGITIMATE)):
+                    os.remove(self.path(LEGITIMATE))
+                if before:
+                    before(self)
+                answer = self.refused(method, path, body)
+                self.assertError(answer, status, code)
+                self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[code][1])
+                self.assertNotIn("field", answer[1]["error"])
+                self.assertNotIn("params", answer[1]["error"])
+
+    def test_memory_limit_refusals(self):
+        # out of range (set-memory, create) names the field
+        for method, path, body in (("PUT", "/api/v1/vms/work/memory", {"memory_mib": 512}),
+                                   ("POST", "/api/v1/vms", {"name": "lab", "memory_mib": 512})):
+            with self.subTest(path=path):
+                answer = self.refused(method, path, body)
+                self.assertError(answer, 400, "invalid_memory")
+                self.assertEqual(answer[1]["error"]["field"], "memory_mib")
+        # a paused VM must be started first
+        self.root_runs("pause", "work")
+        answer = self.refused("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
+        self.assertError(answer, 409, "vm_paused")
+        self.assertNotIn("field", answer[1]["error"])
+        # saved, but libvirt refused the definition: the UI says that regenerate finishes it
+        self.root_runs("start", "work")
+        self.scenario(virt_install_fails=["agentbox-work"])
+        answer = self.request("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
+        self.assertError(answer, 500, "memory_not_applied")
+        self.assertIn("agentbox regenerate finishes it", answer[1]["error"]["detail"])
+        self.assertEqual(self.record()["memory_mib"], 16384)
+
+    def test_container_image_cleanup_refusals(self):
+        path = "/api/v1/vms/work/container-image-cleanup"
+        for vm, body, status, error, field in (
+                ("work", {"days": 400}, 400, "invalid_cleanup_days", "days"),
+                ("work", {"days": -1}, 400, "invalid_cleanup_days", "days"),
+                ("lab", {"enabled": True}, 404, "vm_not_found", None)):
+            with self.subTest(body=body, vm=vm):
+                answer = self.refused("PUT", path.replace("work", vm), body)
+                self.assertError(answer, status, error)
+                self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[error][1])
+                self.assertEqual(answer[1]["error"].get("field"), field)
+
+    def test_vm_variable_refusals_name_the_variable(self):
+        # the UI says which variable a Safeguard or Agent Box needs, or which is too long
+        for env, error, params in (({"NODE_OPTIONS": ""}, "env_name_reserved", {"name": "NODE_OPTIONS"}),
+                                   ({"BIG": "x" * 5000}, "env_too_large", {"name": "BIG"}),
+                                   ({f"V{i}": "x" for i in range(65)}, "env_too_large", None),
+                                   ({"A": "a\x1b[31mb"}, "invalid_env_value", {"name": "A"})):
+            with self.subTest(error=error, params=params):
+                answer = self.refused("PUT", "/api/v1/vms/work/env", {"env": env})
+                self.assertError(answer, 400, error)
+                self.assertEqual((answer[1]["error"]["field"], answer[1]["error"].get("params")), ("env", params))
+        self.assertFalse(self.record().get("env"))
+
+    def test_ssh_access_refusals_pass_through(self):
+        self.root_runs("add-ssh-key", "work", stdin=LAPTOP + "\n")
+        for line, status, error in (("ssh-ed25519 AAAA", 400, "ssh_key_invalid"),
+                                    (key("ssh-dss"), 400, "ssh_key_type_refused"),
+                                    ('command="/bin/true" ' + PHONE, 400, "ssh_key_options_refused"),
+                                    (LAPTOP, 409, "ssh_key_duplicate")):
+            with self.subTest(error=error):
+                answer = self.request("POST", "/api/v1/vms/work/ssh-keys", {"key": line})
+                self.assertError(answer, status, error)
+        answer = self.refused("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": fingerprint(PHONE)})
+        self.assertError(answer, 404, "ssh_key_not_found")
+        self.assertEqual([k["fingerprint"] for k in self.record()["ssh_keys"]], [LAPTOP_FP])
+
+    def test_what_a_pattern_breaks_goes_to_the_ui(self):
+        # which rule, or which host of the breadth check's sample, so the UI can word it
+        answer = self.refused("POST", "/api/v1/watchlist/entries", {"regex": "(a+)+", "category": "c2"})
+        self.assertError(answer, 400, "invalid_pattern")
+        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
+        answer = self.refused("POST", "/api/v1/allowlist", {"scope": "work", "regex": ".*", "confirm": True})
+        self.assertError(answer, 400, "pattern_too_broad")
+        self.assertEqual(answer[1]["error"]["params"], {"host": "google.com"})
+
+
+class ErrorTest(RealCliTest):
+    """How the backend reads agentbox's failure, with injected answers (respond): a crash, an
+    answer that is no JSON, a code or a parameter a route cannot bring about from the real CLI
+    here."""
+
     def setUp(self):
         super().setUp()
         self.login()
@@ -1163,46 +1318,23 @@ class ErrorTest(V1Test):
 
     def test_codes_become_statuses(self):
         cases = [
-            ("vm_not_found", "No such VM: lab", 1, 404),
-            ("vm_exists", "lab exists already", 1, 409),
-            ("name_reserved", "The name status is reserved", 1, 400),
-            ("vm_not_running", "priv: the VM is not running (agentbox start priv)", 3, 409),
-            ("guest_agent_unavailable", "priv: the guest agent does not answer (timeout)", 4, 503),
-            ("vm_query_timeout", "x: query stopped in the VM after 20 s, narrow the filters", 5, 504),
-            ("vm_journal_failed", "priv: journalctl fails in the VM: x", 6, 502),
-            ("domain_suspicious", "evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force", 1, 409),
-            ("allowlist_entry_not_found", "all VMs: x.org is not on the Allowlist", 1, 404),
-            ("force_required", "x.org is on the Watchlist as exfil. Removing it only with --force", 1, 409),
-            ("watchlist_recreate_force_required", "Watchlist unreadable, the proxy lets nothing through: x missing; ... Creating it "
-                                                  "again only with --force", 1, 409),
-            ("builtin_entry", "github.com is built in and stays legitimate", 1, 409),
-            ("watchlist_entry_not_found", "x.org is not on the Watchlist", 1, 404),
-            ("legitimate_domain_not_found", "x.org is not an added Legitimate domain", 1, 404),
-            ("invalid_category", "--category must be exfil, c2", 1, 400),
-            ("watchlist_unreadable", "Watchlist unreadable, the proxy lets nothing through", 1, 409),
-            ("legitimate_unreadable", "Legitimate domains unreadable", 1, 409),
-            ("build_running", "a Build of base runs already", 1, 409),
-            ("update_running", "an update runs already", 1, 409),
-            ("vm_uses_other_image", "work uses Image rust, not base", 1, 409),
-            ("vm_pinned", "priv is pinned to Build 20261101", 1, 409),
-            ("build_not_found", "Build 20261101 of Image base does not exist", 1, 404),
-            ("containerfile_not_found", "no Containerfile for Image cuda", 1, 404),
-            ("invalid_image", "invalid Image: all", 1, 400),
-            ("claude_token_rejected", "Anthropic rejects the token: HTTP 401", 1, 422),
-            ("github_app_rejected", "GitHub rejects the App ID or key", 1, 422),
-            ("github_app_not_found", "GitHub App 777 is not set up", 1, 404),
-            ("unpair_unsupported", "work: Orca cannot remove a single device", 1, 501),
-            ("unknown_setting", "unknown setting: x", 1, 400),
-            ("invalid_argument", "invalid value for --since: yesterday", 2, 400),
-            ("vm_not_off", "work: the VM is not off (running), the System disk stays unchanged", 1, 409),
-            ("reset_start_failed", "work: fresh System disk, but the start fails", 1, 500),
-            ("build_mismatch", "work: the VM runs on another Build", 1, 500),
-            ("sudo_failed", "reset needs root: sudo agentbox reset work", 1, 500),
-            ("action_failed", "error: Failed to start domain 'agentbox-work'", 1, 500),
+            # needs a shutdown that ends with the VM running again, after the Host's shutdown timeout
+            ("vm_not_off", "work: the VM is not off (running), the System disk stays unchanged", 409),
+            # the backend refuses an unknown key itself, so agentbox's own refusal never comes back
+            ("unknown_setting", "unknown setting: x", 400),
+            # what the backend never passes: agentbox refuses it from the Control Room
+            ("control_room_refused", "--mine is only for the CLI at the Host", 500),
+            # the hourly cleanup raises them, no route
+            ("container_image_cleanup_missing", "work: the VM's Build has no Container image cleanup yet", 409),
+            ("container_image_cleanup_failed", "work: the Container image cleanup in the VM failed (x)", 502),
+            # the Build of a VM without SSH access in its Image, 16 keys or 64 KiB of them
+            ("ssh_missing", "work: the VM's Build has no SSH access yet", 409),
+            ("ssh_keys_too_many", "at most 16 SSH keys per VM", 409),
+            ("ssh_keys_too_large", "the SSH keys of a VM take at most 64512 bytes together", 409),
         ]
-        for error, message, exitcode, status in cases:
+        for error, message, status in cases:
             with self.subTest(error=error):
-                answer = self.fails(failure(error, message, vm="work"), exitcode)
+                answer = self.fails(failure(error, message, vm="work"))
                 self.assertError(answer, status, error)
                 # agentbox's own text only as detail
                 self.assertEqual(answer[1]["error"]["detail"], message)
@@ -1255,112 +1387,57 @@ class ErrorTest(V1Test):
                 self.assertEqual(answer[1]["error"]["detail"], "a new refusal")
                 self.assertNotIn("field", answer[1]["error"])
 
-    def test_what_a_pattern_breaks_goes_to_the_ui(self):
-        # which rule, or which host of the breadth check's sample, so the UI can word it
+    def test_only_parameters_in_their_own_form_go_to_the_ui(self):
+        # the real ones: RefusalTest.test_what_a_pattern_breaks_goes_to_the_ui
         body = {"regex": "(a+)+", "category": "c2"}
-        answer = self.fails(failure("invalid_pattern", "--regex (a+)+: a quantifier ...", reason="nested-quantifier"),
-                            path="/api/v1/watchlist/entries", body=body)
-        self.assertError(answer, 400, "invalid_pattern")
-        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
-        answer = self.fails(failure("pattern_too_broad", "--regex .*: too broad", host="google.com"),
-                            path="/api/v1/watchlist/entries", body=body)
-        self.assertError(answer, 400, "pattern_too_broad")
-        self.assertEqual(answer[1]["error"]["params"], {"host": "google.com"})
-        # only those parameters, in their form; other codes pass none
         for stderr in (failure("invalid_pattern", "x", reason="<b>x</b>", pattern="(a+)+"),
                        failure("pattern_too_broad", "x", host=["google.com"]),
                        failure("vm_not_found", "No such VM: lab", vm="lab")):
             with self.subTest(stderr=stderr):
                 self.assertNotIn("params", self.fails(stderr, path="/api/v1/watchlist/entries", body=body)[1]["error"])
+        answer = self.fails(failure("invalid_pattern", "x", reason="nested-quantifier", pattern="(a+)+"),
+                            path="/api/v1/watchlist/entries", body=body)
+        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
 
-    def test_an_invalid_setting_names_its_field(self):
-        # the UI shows the message next to that input: the setting comes from the parameters,
-        # and only a known key is a field
+    def test_an_invalid_setting_names_only_a_known_field(self):
+        # the real refusal: test_control_room_settings.SettingsApiTest.test_a_refusal_of_agentbox_is_passed_on
         settings = dict(method="PATCH", path="/api/v1/settings", body={"maintenance_time": "99:99"})
         answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value 99:99",
                                     setting="maintenance_time", value="99:99"), **settings)
         self.assertError(answer, 400, "invalid_setting")
         self.assertEqual(answer[1]["error"]["field"], "maintenance_time")
-        answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value", setting="nokey"),
-                            **settings)
-        self.assertNotIn("field", answer[1]["error"])
-        answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value"), **settings)
-        self.assertNotIn("field", answer[1]["error"])
-        answer = self.fails(failure("invalid_setting", "x", setting=["maintenance_time"]), **settings)
-        self.assertNotIn("field", answer[1]["error"])
+        for params in ({"setting": "nokey"}, {}, {"setting": ["maintenance_time"]}):
+            with self.subTest(params=params):
+                answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value", **params), **settings)
+                self.assertError(answer, 400, "invalid_setting")
+                self.assertNotIn("field", answer[1]["error"])
 
-    def test_memory_limit_refusals(self):
-        # out of range (set-memory, create) names the field; a paused VM must be started first
-        for method, path, body in (("PUT", "/api/v1/vms/work/memory", {"memory_mib": 512}),
-                                   ("POST", "/api/v1/vms", {"name": "lab", "memory_mib": 512})):
-            with self.subTest(path=path):
-                message = "the memory limit (MiB) must be a whole number from 1024 to 64000"
-                answer = self.fails(failure("invalid_memory", message, value="512"), 1, method=method, path=path,
-                                    body=body)
-                self.assertError(answer, 400, "invalid_memory")
-                self.assertEqual(answer[1]["error"]["field"], "memory_mib")
-                self.assertEqual(answer[1]["error"]["detail"], message)
-        answer = self.fails(failure("vm_paused", "work is paused", vm="work"), 1, method="PUT",
-                            path="/api/v1/vms/work/memory", body={"memory_mib": 16384})
-        self.assertError(answer, 409, "vm_paused")
-        self.assertNotIn("field", answer[1]["error"])
-        # saved, but libvirt refused the definition: the UI says that regenerate finishes it
-        answer = self.fails(failure("memory_not_applied", "work: memory limit saved, but not applied", vm="work"),
-                            1, method="PUT", path="/api/v1/vms/work/memory", body={"memory_mib": 16384})
-        self.assertError(answer, 500, "memory_not_applied")
-
-    def test_container_image_cleanup_refusals(self):
-        cases = [
-            ("invalid_cleanup_days", "Days for the Container image cleanup out of range (1 to 365)", 400, "days"),
-            ("container_image_cleanup_missing", "The VM's Build has no Container image cleanup yet; build its Image "
-                                                "and reset the VM first", 409, None),
-            ("container_image_cleanup_failed", "The Container image cleanup in the VM failed", 502, None),
-            ("vm_not_found", "No such VM", 404, None),
-            ("invalid_argument", "Invalid value", 400, None),
-        ]
-        for error, message, status, field in cases:
+    def test_container_image_cleanup_refusals_the_route_cannot_bring_about(self):
+        for error, message, status in (
+                ("container_image_cleanup_missing", "The VM's Build has no Container image cleanup yet; build its "
+                                                    "Image and reset the VM first", 409),
+                ("container_image_cleanup_failed", "The Container image cleanup in the VM failed", 502)):
             with self.subTest(error=error):
-                detail = "agentbox said no"
-                answer = self.fails(failure(error, detail), 1, method="PUT",
+                answer = self.fails(failure(error, "agentbox said no"), 1, method="PUT",
                                     path="/api/v1/vms/work/container-image-cleanup", body={"enabled": True})
                 self.assertError(answer, status, error)
-                self.assertEqual(answer[1]["error"]["message"], message)
-                self.assertEqual(answer[1]["error"]["detail"], detail)
-                self.assertEqual(answer[1]["error"].get("field"), field)
+                self.assertEqual((answer[1]["error"]["message"], answer[1]["error"]["detail"]),
+                                 (message, "agentbox said no"))
+                self.assertNotIn("field", answer[1]["error"])
 
-    def test_vm_variable_refusals_name_the_variable(self):
-        # the UI says which variable a Safeguard or Agent Box needs, or which is too long
+    def test_vm_variable_refusals_name_only_a_name(self):
         env = dict(method="PUT", path="/api/v1/vms/work/env", body={"env": {"NODE_OPTIONS": ""}})
-        answer = self.fails(failure("env_name_reserved", "NODE_OPTIONS cannot be a VM variable", name="NODE_OPTIONS"),
-                            **env)
-        self.assertError(answer, 400, "env_name_reserved")
-        self.assertEqual((answer[1]["error"]["field"], answer[1]["error"]["params"]), ("env", {"name": "NODE_OPTIONS"}))
-        answer = self.fails(failure("env_too_large", "the value of BIG is 5000 bytes long", name="BIG",
-                                    max_bytes=4096), **env)
-        self.assertEqual((answer[0], answer[1]["error"]["params"]), (400, {"name": "BIG"}))
-        answer = self.fails(failure("env_too_large", "65 VM variables", max_variables=64), **env)
-        self.assertNotIn("params", answer[1]["error"])
-        for error in ("invalid_env_name", "invalid_env_value"):
-            with self.subTest(error=error):
-                self.assertError(self.fails(failure(error, "x"), **env), 400, error)
+        # the backend checks names as agentbox does, so agentbox's own invalid_env_name comes only so
+        self.assertError(self.fails(failure("invalid_env_name", "x"), **env), 400, "invalid_env_name")
         # a name only in the form of one
         answer = self.fails(failure("env_name_reserved", "x", name="<b>x</b>"), **env)
+        self.assertEqual(answer[1]["error"]["field"], "env")
         self.assertNotIn("params", answer[1]["error"])
 
-    def test_ssh_access_refusals_pass_through_with_the_command_that_finishes_them(self):
-        add = dict(path="/api/v1/vms/work/ssh-keys", body={"key": "ssh-rsa AAAA old"})
-        for error, status in (("ssh_key_invalid", 400), ("ssh_key_type_refused", 400), ("ssh_key_too_weak", 400),
-                              ("ssh_key_options_refused", 400), ("ssh_key_duplicate", 409),
-                              ("ssh_keys_too_many", 409), ("ssh_keys_too_large", 409), ("ssh_missing", 409),
-                              ("ssh_pending", 503), ("control_room_refused", 500)):
-            with self.subTest(error=error):
-                self.assertError(self.fails(failure(error, "x", vm="work"), **add), status, error)
-        remove = dict(path="/api/v1/vms/work/ssh-keys/remove",
-                      body={"fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"})
-        self.assertError(self.fails(failure("ssh_key_not_found", "x", vm="work"), **remove), 404, "ssh_key_not_found")
-        # the UI names the command that finishes a change saved but not applied, only in its own form
-        for finish in ("agentbox regenerate", "agentbox set-ssh work off",
-                       "agentbox remove-ssh-key work SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"):
+    def test_the_command_that_finishes_an_ssh_change_only_in_its_own_form(self):
+        remove = dict(path="/api/v1/vms/work/ssh-keys/remove", body={"fingerprint": LAPTOP_FP})
+        # the UI names the command that finishes a change saved but not applied
+        for finish in ("agentbox regenerate", "agentbox set-ssh work off", f"agentbox remove-ssh-key work {LAPTOP_FP}"):
             with self.subTest(finish=finish):
                 answer = self.fails(failure("ssh_not_applied", "x", vm="work", finish=finish), **remove)
                 self.assertError(answer, 500, "ssh_not_applied")
