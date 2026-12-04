@@ -395,12 +395,6 @@ class RoutesTest(NewVms, RealCliTest):
         super().setUp()
         self.login()
 
-    def at_the_host(self, *args, stdin=None):
-        """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
-        code, out, err = self.run_agentbox(*args, "--json", stdin=stdin)
-        self.assertEqual(code, 0, err)
-        return json.loads(out)
-
     def root_runs(self, *args, stdin=None):
         """agentbox as root at the Host, for the state a test starts from: neither its Activity nor
         what the fakes were called with counts."""

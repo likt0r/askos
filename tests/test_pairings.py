@@ -228,6 +228,9 @@ class PairActionTest(RealCliTest):
         self.assertEqual((status, obj), (200, {"vm": "work", "code": NEW}))
         self.assertEqual(self.actions(), [("pair", "ok", ACTOR)])
         self.assertNotIn("NewNew2", self.server_log())
+        # nor in the CLI's Activity or the server's own journal
+        self.assertNotIn("NewNew2", json.dumps(self.activity.entries()))
+        self.assertNotIn("NewNew2", json.dumps(self.journald.entries()))
 
     def test_pairings_and_revoke(self):
         self.scenario(responses=[{"stdout": json.dumps(LISTING)}])

@@ -277,6 +277,12 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
     def server_env(self):
         return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
 
+    def at_the_host(self, *args, stdin=None):
+        """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
+        code, out, err = self.run_agentbox(*args, "--json", stdin=stdin)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
     def actions(self):
         """(action, outcome, actor) of every entry the CLI recorded in the Activity."""
         return [(e.get("AGENTBOX_ACTION"), e.get("AGENTBOX_OUTCOME"), e.get("AGENTBOX_ACTOR"))
@@ -582,11 +588,9 @@ class ActivityEndpointTest(RealCliTest):
         """(status, answer) of GET /activity with this query."""
         return self.get("/api/v1/activity" + (f"?{query}" if query else ""))
 
-    def at_the_host(self, *args):
+    def activity_at_the_host(self, *args):
         """What agentbox activity --json says at the Host to these options."""
-        code, out, err = self.run_agentbox("activity", *args, "--json")
-        self.assertEqual(code, 0, err)
-        return json.loads(out)
+        return self.at_the_host("activity", *args)
 
     @staticmethod
     def actions_in(answer):
@@ -600,7 +604,7 @@ class ActivityEndpointTest(RealCliTest):
         self.recorded()
         status, obj = self.timeline()
         self.assertEqual(status, 200, obj)
-        self.assertEqual(obj, self.at_the_host())
+        self.assertEqual(obj, self.activity_at_the_host())
         self.assertEqual([(e["kind"], e["action"], e["outcome"], e["vm"], e["actor"]) for e in obj["entries"]],
                          [("allowlist", "close-web", "ok", "work", ACTOR), ("action", "pause", "ok", "priv", ACTOR),
                           ("signin", "signin", "ok", None, ACTOR)])
@@ -621,7 +625,7 @@ class ActivityEndpointTest(RealCliTest):
             with self.subTest(param=param):
                 status, obj = self.timeline(urlencode({param: value}))
                 self.assertEqual((status, self.actions_in(obj)), (200, actions), obj)
-                self.assertEqual(obj, self.at_the_host(f"--{param}={value}"))
+                self.assertEqual(obj, self.activity_at_the_host(f"--{param}={value}"))
         # the VM's own entries, not a search for its name: priv's pause names priv, no VM is "pri"
         self.assertEqual(self.actions_in(self.timeline("vm=pri")[1]), [])
         self.assertTrue(self.timeline("lines=1")[1]["truncated"])
@@ -640,7 +644,7 @@ class ActivityEndpointTest(RealCliTest):
         self.assertTrue(answer[1]["error"]["detail"].startswith("invalid value for --kind"), answer[1])
         # a search, not a second --actor (agentbox would refuse that); an empty vm is no filter
         status, obj = self.timeline("vm=&search=--actor=x")
-        self.assertEqual((status, obj), (200, self.at_the_host("--search=--actor=x")))
+        self.assertEqual((status, obj), (200, self.activity_at_the_host("--search=--actor=x")))
         self.assertEqual(obj["entries"], [])
 
     def test_repeated_parameter_is_refused(self):

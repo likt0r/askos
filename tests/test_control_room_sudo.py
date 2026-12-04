@@ -8,8 +8,8 @@ exactly that set and always the first argument. SudoersTest reads rpm/agentbox-w
 command list is the same set, and its regular expression, matched as sudo matches it (the
 arguments joined with spaces; real_cli.sudo_allows), takes what the backend passes and nothing
 with another command or an option first; the backend's tests apply it to every call the backend
-makes (test_control_room.RealCliTest.assertCallsKeptTheContract). CallerTest runs the real CLI as test_activity.py does, with SUDO_USER as sudo
-sets it. (test_rpm.InstalledTest asks the installed sudo itself.)
+makes (test_control_room.RealCliTest.assertCallsKeptTheContract). CallerTest runs the real CLI
+as test_activity.py does, with SUDO_USER as sudo sets it. (test_rpm.InstalledTest asks the installed sudo itself.)
 
 Run from the repo root: python3 -m unittest discover -s tests
 """

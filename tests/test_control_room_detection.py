@@ -46,12 +46,6 @@ class DetectionTest(RealCliTest):
         super().setUp()
         self.login()
 
-    def at_the_host(self, *args):
-        """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
-        code, out, err = self.run_agentbox(*args, "--json")
-        self.assertEqual(code, 0, err)
-        return json.loads(out)
-
     def marks(self):
         """The domains of the Harmless marks, as agentbox lists them at the Host."""
         return [m["domain"] for m in self.at_the_host("harmless")]
