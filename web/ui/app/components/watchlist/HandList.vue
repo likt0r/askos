@@ -74,32 +74,16 @@ async function add() {
 
 // note and removal
 type Dialog = 'note' | 'remove'
-const dialog = ref<Dialog | null>(null)
-const target = ref<WatchlistEntry | null>(null)
 const noteChange = useChange('setWatchNote', { form: true })
 const removeChange = useChange('watchRemove', { form: true })
-const busy = computed(() => noteChange.busy.value || removeChange.busy.value)
-const failure = computed(() => noteChange.shown.value ?? removeChange.shown.value)
+const { target, busy, failure, isOpen, open, done } = useEntryDialog<Dialog, WatchlistEntry>({ note: noteChange, remove: removeChange })
 const noteText = ref('')
-const dialogOpen = (d: Dialog) => computed({
-  get: () => dialog.value === d,
-  set: (v: boolean) => { if (!v && !busy.value) dialog.value = null },
-})
-const noteOpen = dialogOpen('note')
-const removeOpen = dialogOpen('remove')
+const noteOpen = isOpen('note')
+const removeOpen = isOpen('remove')
 
 function openDialog(d: Dialog, e: WatchlistEntry) {
-  target.value = e
-  noteChange.reset()
-  removeChange.reset()
   noteText.value = e.note
-  dialog.value = d
-}
-
-async function done(result: Promise<{ ok: boolean }>, text: string) {
-  if (!(await result).ok) return
-  toast.add({ color: 'success', icon: 'i-lucide-circle-check', title: text })
-  dialog.value = null
+  open(d, e)
 }
 
 /** what the commands shown for the Host take for an entry */

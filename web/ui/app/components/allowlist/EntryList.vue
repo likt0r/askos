@@ -7,13 +7,10 @@ import type { AllowlistEntry } from '~/utils/access'
 const props = withDefaults(defineProps<{ entries: AllowlistEntry[], showScope?: boolean }>(), { showScope: true })
 
 const { t } = useI18n()
-const toast = useToast()
 const when = useWhen()
 const now = useNow(15000)
 
 type Dialog = 'extend' | 'note' | 'remove' | 'permanent'
-const dialog = ref<Dialog | null>(null)
-const target = ref<AllowlistEntry | null>(null)
 // a destination with strong Signals refused to extend or make permanent: the dialog shows them
 // and how to lift them (AllowlistRefusal)
 const SUSPICIOUS = ['domain_suspicious']
@@ -23,22 +20,15 @@ const changes = {
   note: useChange('setEntryNote', { form: true }),
   remove: useChange('removeEntry', { form: true }),
 }
-const all = Object.values(changes)
-const busy = computed(() => all.some(c => c.busy.value))
-// one dialog is open at a time: its change's failure
-const failure = computed(() => all.map(c => c.shown.value).find(Boolean) ?? null)
+const { target, busy, failure, isOpen, open, done } = useEntryDialog<Dialog, AllowlistEntry>(changes)
 const refused = computed(() => [changes.extend, changes.permanent]
   .some(c => c.error.value instanceof ApiError && SUSPICIOUS.includes(c.error.value.code)))
 const noteText = ref('')
 
-const dialogOpen = (d: Dialog) => computed({
-  get: () => dialog.value === d,
-  set: (v: boolean) => { if (!v && !busy.value) dialog.value = null },
-})
-const extendOpen = dialogOpen('extend')
-const noteOpen = dialogOpen('note')
-const removeOpen = dialogOpen('remove')
-const permanentOpen = dialogOpen('permanent')
+const extendOpen = isOpen('extend')
+const noteOpen = isOpen('note')
+const removeOpen = isOpen('remove')
+const permanentOpen = isOpen('permanent')
 
 function key(e: AllowlistEntry) {
   return `${e.scope}/${e.regex != null ? `regex:${e.regex}` : e.domain}`
@@ -56,16 +46,8 @@ function uses(e: AllowlistEntry) {
 }
 
 function openDialog(d: Dialog, e: AllowlistEntry) {
-  target.value = e
-  for (const c of all) c.reset()
   noteText.value = e.note
-  dialog.value = d
-}
-
-async function done(result: Promise<{ ok: boolean }>, text: string) {
-  if (!(await result).ok) return
-  toast.add({ color: 'success', icon: 'i-lucide-circle-check', title: text })
-  dialog.value = null
+  open(d, e)
 }
 
 function extend(duration: string) {
