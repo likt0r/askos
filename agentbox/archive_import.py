@@ -6,7 +6,8 @@ Root reads the archive in a child process under ARCHIVE_LIMITS (_in_child, _unpa
 kernel kills when the run ends, writes the files of its one image into an OCI layout of its own,
 and `skopeo copy` takes them from there, without network (unshare --net), into the Host's
 storage under the name the Host chose for the Build (import_image); the room it needs is
-checked first and watched while skopeo runs (free_at, room_for, which the disk take uses too). What fails is a build_record.Failed: the Build fails at its step import.
+checked first and watched while skopeo runs (free_at, room_for, which the disk take uses
+too). What fails is a build_record.Failed: the Build fails at its step import.
 """
 import json
 import os
