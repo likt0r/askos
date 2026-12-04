@@ -6,8 +6,9 @@ CLI as its agentbox), so both lay out the state the CLI finds the same way:
 
   <dir>/root/           AGENTBOX_ROOT: the Host's /etc/agentbox, /var/lib/agentbox, ...
   <dir>/bin/            the fake programs (virsh, qemu-img, systemctl, virt-install,
-                        firewall-cmd), first on PATH
+                        firewall-cmd, journalctl), first on PATH
   <dir>/scenario.json   what the fakes answer (fake_virsh.py)
+  <dir>/journal.json    the Host's journal as journalctl reads it (fake_journalctl.py)
   <dir>/calls.jsonl     what they were called with, {"cmd": ..., "argv": [...]} per call
 
 Host is a mixin for a TestCase that sets self.dir and self.root (<dir>/root) and calls
@@ -29,8 +30,12 @@ AGENTBOX = os.path.join(REPO, "bin", "agentbox")
 TESTS = os.path.join(REPO, "tests")
 # the directories a Host has before its first VM, and the programs agentbox runs most
 DIRECTORIES = ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/agentbox/secrets", "etc/systemd/system")
+# (journalctl: the CLI reads the proxies' logs and Activity with it, never the Host's journal in tests)
 PROGRAMS = (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"), ("systemctl", "fake_systemctl.py"),
-            ("virt-install", "fake_virt_install.py"), ("firewall-cmd", "fake_firewall_cmd.py"))
+            ("virt-install", "fake_virt_install.py"), ("firewall-cmd", "fake_firewall_cmd.py"),
+            ("journalctl", "fake_journalctl.py"))
+# the classifier the proxy and agentbox ask for a destination's Signals (add_classifier)
+SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
 # The Base image's Build the VMs of add_vms() run on
 BASE_BUILD = "var/lib/agentbox/images/base-20261101.qcow2"
 
@@ -66,6 +71,18 @@ class Host:
         self.write(BASE_BUILD, "")
         os.symlink(os.path.basename(BASE_BUILD), self.path("var/lib/agentbox/images/base.qcow2"))
         vm_records.write(self.root)
+
+    def add_classifier(self, watchlist=()):
+        """The real classifier (proxy/agentbox-suspicious) at the Host, as the package installs it,
+        and a Watchlist of these entries (Watchlist records, {"domain", "category", ...})."""
+        os.makedirs(self.path("usr/libexec"), exist_ok=True)
+        os.symlink(SUSPICIOUS, self.path("usr/libexec/agentbox-suspicious"))
+        self.write("etc/agentbox/watchlist.json", json.dumps({"entries": list(watchlist)}))
+
+    def journal(self, entries):
+        """The Host's journal as the fake journalctl reads it: entries as `journalctl -o json` prints them."""
+        with open(os.path.join(self.dir, "journal.json"), "w") as f:
+            json.dump(entries, f)
 
     def cli_env(self):
         """The environment the CLI runs with: the fakes first on PATH, the Host under AGENTBOX_ROOT."""
