@@ -1744,24 +1744,39 @@ class RespondingTest(WatchTest):
         self.assertEqual(self.stderr().count("wakes-work.json"), 1, self.stderr())
 
 
-
 class SignalTest(unittest.TestCase):
-    """#274: SIGTERM or SIGHUP while the main thread writes an event (emit holds the lock)."""
+    """#274: SIGTERM or SIGHUP while a line is written: emit holds the lock, in the main thread or
+    in another one blocked on a full stdout."""
 
     def test_a_signal_while_a_line_is_written_ends_watch_at_once(self):
-        # watch's own handler, with the lock held as emit holds it
-        child = (f"import os, signal, sys, time; sys.path.insert(0, {REPO!r}); from agentbox import watch\n"
-                 "signal.signal(signal.SIGTERM, watch._stop)\n"
-                 "with watch._lock:\n"
-                 "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        # the handlers watch() sets; the lock held as emit holds it, by the main thread or another
+        child = (f"import os, signal, sys, threading, time; sys.path.insert(0, {REPO!r}); from agentbox import watch\n"
+                 "watch._on_signals()\n"
+                 "held = threading.Event()\n"
+                 "def hold():\n"
+                 "    with watch._lock:\n"
+                 "        held.set()\n"
+                 "        time.sleep(10)\n"
+                 "if sys.argv[2] == 'thread':\n"
+                 "    threading.Thread(target=hold, daemon=True).start()\n"
+                 "    held.wait()\n"
+                 "    os.kill(os.getpid(), getattr(signal, sys.argv[1]))\n"
                  "    time.sleep(10)\n"
+                 "else:\n"
+                 "    with watch._lock:\n"
+                 "        os.kill(os.getpid(), getattr(signal, sys.argv[1]))\n"
+                 "        time.sleep(10)\n"
                  "sys.exit(3)\n")
         for sig in ("SIGTERM", "SIGHUP"):
-            with self.subTest(signal=sig):
-                r = subprocess.run([sys.executable, "-I", "-c", child.replace("SIGTERM", sig)],
-                                   capture_output=True, text=True, timeout=30)
-                # the handler's exit, not the sleep's end (3), nor a wait for the lock (the timeout)
-                self.assertEqual((r.returncode, r.stderr), (0, ""))
+            for holder in ("main", "thread"):
+                with self.subTest(signal=sig, holder=holder):
+                    began = time.monotonic()
+                    r = subprocess.run([sys.executable, "-I", "-c", child, sig, holder], capture_output=True,
+                                       text=True, timeout=30)
+                    # the handler's exit, not the sleep's end (3), nor a wait for the lock: the
+                    # timeout, or the 10 s another thread holds it
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertLess(time.monotonic() - began, 8)
 
 
 if __name__ == "__main__":

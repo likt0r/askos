@@ -67,9 +67,7 @@ BUILD_UNIT = re.compile(r"agentbox-build@([a-z0-9-]{1,32})\.service")
 GITHUB_ACTIONS = {"github.token": "issued", "github.refused": "refused", "github.error": "error"}
 ACTOR = "watch"                      # of the entry of a VM watch found not responding
 
-# stdout and the child processes; reentrant, since the handler of SIGTERM and SIGHUP (_stop) takes
-# it in the main thread, which may hold it in emit when the signal arrives
-_lock = threading.RLock()
+_lock = threading.Lock()             # stdout and the child processes (never in a signal handler: _stop)
 _children = set()
 
 
@@ -117,8 +115,20 @@ def _end(code):
 
 
 def _stop(signum, frame):
-    """SIGTERM and SIGHUP: end at once, also while this thread holds _lock (#274)."""
-    _end(0)
+    """SIGTERM and SIGHUP: end at once (#274). It takes no lock: the main thread it runs in, or
+    another thread blocked writing to a full stdout, may hold _lock; copying the set of children
+    is one step under the GIL."""
+    for p in list(_children):
+        try:
+            p.terminate()
+        except OSError:
+            pass
+    os._exit(0)
+
+
+def _on_signals():
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _stop)
 
 
 def _public(e):
@@ -453,8 +463,7 @@ def watch(args):
     """agentbox watch: events as JSON lines on stdout until stdin closes or SIGTERM."""
     if args:
         die("watch (without arguments)", error="invalid_argument")
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _stop)
+    _on_signals()
     _stdin_closes()
     poller = Poller()
     lines = BuildLines(poller)
