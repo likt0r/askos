@@ -109,7 +109,8 @@ import re
 import sys
 import time
 
-import fake_proc
+import fake_proc  # noqa: E402
+import fake_witness  # noqa: E402
 
 # watch asks virsh several times per poll, and a test waits for what it finds: the modules
 # only some commands need (xml.sax.saxutils alone takes longer to import than all the rest)
@@ -163,6 +164,9 @@ def save(name, data, directory=None):
 
 
 def record(call):
+    witness = fake_witness.seen(DIR)
+    if witness is not None:
+        call["witness"] = witness
     with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
         f.write(json.dumps(call) + "\n")
 

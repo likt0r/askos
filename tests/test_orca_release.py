@@ -592,8 +592,8 @@ class ChooseTest(unittest.TestCase):
     functions, loaded from the installed Release (versions.orca_rules)."""
 
     def setUp(self):
-        versions._orca = None
-        self.addCleanup(setattr, versions, "_orca", None)
+        versions.orca_rules.cache_clear()
+        self.addCleanup(versions.orca_rules.cache_clear)
 
     def test_the_fetch_loads_the_script_of_the_installed_release(self):
         with mock.patch.object(versions.paths, "VM_SOURCE", REPO):
@@ -621,7 +621,7 @@ class ChooseTest(unittest.TestCase):
                              ("raise RuntimeError\n", "RuntimeError"),
                              ('REPO = "x"\n', "it lacks PAGES, PER_PAGE, Failed, choose, asset_ok, version_of, "
                                              "rpm_asset")):
-            versions._orca = None
+            versions.orca_rules.cache_clear()
             with self.subTest(why=why), tempfile.TemporaryDirectory() as source:
                 os.makedirs(os.path.join(source, "vm", "build"))
                 with open(os.path.join(source, "vm", "build", "orca-release"), "w") as f:
@@ -634,9 +634,8 @@ class ChooseTest(unittest.TestCase):
 
     def test_without_the_script_the_fetch_asks_nobody(self):
         with tempfile.TemporaryDirectory() as empty, mock.patch.object(versions.paths, "VM_SOURCE", empty), \
-                mock.patch.object(versions, "_min_age_days", return_value=2), \
-                mock.patch.object(versions, "_orca_pin", return_value=None), \
-                mock.patch.object(versions, "_get", side_effect=AssertionError("asked")):
+                mock.patch.multiple(versions, MIN_AGE_DAYS="2", ORCA_PIN="", PLAYWRIGHT_PIN=""), \
+                mock.patch.object(versions.subprocess, "Popen", side_effect=AssertionError("asked")):
             with self.assertRaises(versions.Fail):
                 versions.fetch(lambda line: None)
 

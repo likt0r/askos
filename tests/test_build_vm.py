@@ -576,7 +576,7 @@ class FetchTimeLimitTest(unittest.TestCase):
         self.assertGreaterEqual(versions.FETCH_SECONDS, build_vm.DOWNLOAD_SECONDS + 10 * 60)
         with mock.patch.object(images.programs, "systemctl", return_value=mock.Mock(returncode=0)) as systemctl, \
                 mock.patch.object(images.versions, "check") as check:
-            images._check_versions(lambda line: None)
+            images.version_check(lambda line: None)
         self.assertEqual(systemctl.call_args.args, ("start", versions.FETCH_UNIT))
         self.assertGreater(systemctl.call_args.kwargs["timeout"], versions.FETCH_SECONDS)
         check.assert_called_once()
