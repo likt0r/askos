@@ -84,6 +84,7 @@ import stat
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 
 from . import activity, archive_import, build_podman, build_record, build_vm, build_vm_run, digests, disk_take
 from . import footprint, guest, options, paths, programs, registry, safeguards, settings, state_files, times
@@ -437,22 +438,41 @@ def _switch(image, build):
     os.replace(tmp, link)
 
 
-def _new_build(image, release, days, orca, playwright, pins, actor, unit_name, in_vm, recipe_sha256=None):
-    """A new Build id and its first, running record, with the pinned digests of the run
-    (`pins`: {name: digest}) and whether it runs in build VMs (`in_vm`, the Setting build_vm
-    of the run); a derived Image's fedora-bootc is its Base Build's."""
+@dataclass(frozen=True)
+class RunInputs:
+    """What a Build run takes once at its start for all its Builds: the Settings
+    package_min_age_days (`days`), orca_version (`orca`, "" for the newest release old enough)
+    and playwright_version (`playwright`, likewise), the pinned digests (`pins`: {name: digest
+    or None}, _pins), who started it (`actor`), its unit (`unit`), its `reason` ("update" for
+    an update's Builds, else None) and the Setting build_vm (`build_vm`)."""
+    days: int
+    orca: str
+    playwright: str
+    pins: dict
+    actor: str
+    unit: str
+    reason: str | None
+    build_vm: bool
+
+
+def _new_build(image, release, run, recipe_sha256=None):
+    """A new Build id and its first, running record, with the inputs of the run (RunInputs):
+    its pinned digests and whether it runs in build VMs (the Setting build_vm of the run); a
+    derived Image's fedora-bootc is its Base Build's."""
     build = build_record.new_id(image)
     rec = build_record.new(image, build, status="running", step="build", started=int(time.time()), finished=None,
-                           release=release, recipe_sha256=recipe_sha256, package_min_age_days=days,
-                           orca_version=orca or None, playwright_version=playwright or None,
-                           fedora_bootc_digest=pins["fedora-bootc"] if image == BASE else None,
-                           builder_digest=pins["bootc-image-builder"], unit=unit_name, actor=actor, build_vm=in_vm)
+                           release=release, recipe_sha256=recipe_sha256, package_min_age_days=run.days,
+                           orca_version=run.orca or None, playwright_version=run.playwright or None,
+                           fedora_bootc_digest=run.pins["fedora-bootc"] if image == BASE else None,
+                           builder_digest=run.pins["bootc-image-builder"], unit=run.unit, actor=run.actor,
+                           build_vm=run.build_vm)
     build_record.save(rec)
     return build, rec
 
 
-def _build_container(image, src, release, days, orca, playwright, rec, tag, say, recipe_data=None):
+def _build_container(image, src, release, run, rec, tag, say, recipe_data=None):
     """Build the Image's container image and return its Base Build record, or None for the Base image."""
+    days, orca, playwright = run.days, run.orca, run.playwright
     if image == BASE:
         fedora = digests.reference("fedora-bootc", rec["fedora_bootc_digest"])
         say(f"== {image}: building the container image from {fedora} (package minimum age: {days} days; Orca: "
@@ -655,22 +675,23 @@ def _done(image, build, rec, tag, release, what, actor, reason, say):
     return build
 
 
-def _build_one(image, src, release, days, orca, playwright, pins, actor, unit_name, say, in_vm, reason=None,
-               recipe_data=None, recipe_sha256=None):
-    """Build one Image from the Release's files or its Recipe in the unit unit_name, the Base image with
-    the package minimum age `days`, Orca's release `orca` (orca_version, "" for the newest old
-    enough) and Playwright's version `playwright` (playwright_version, likewise), with the
-    pinned digests `pins` ({name: digest}, digests.py), in build VMs when `in_vm` (the Setting
-    build_vm of the run); the Build's id when it became the current Build, else False. The
-    Activity entries of an update's Builds have the reason "update"."""
+def _build_one(image, src, release, run, say, recipe=(None, None)):
+    """Build one Image from the Release's files `src` (Release `release`) or its Recipe
+    (`recipe`: the run's snapshot, (tar, SHA-256), else (None, None)) with the inputs of the run
+    (RunInputs): the Base image with its package minimum age, Orca and Playwright, with its
+    pinned digests, in build VMs when its Setting build_vm is on; the Build's id when it became
+    the current Build, else False. The Activity entries of an update's Builds have the reason
+    "update"."""
+    recipe_data, recipe_sha256 = recipe
+    actor, reason = run.actor, run.reason
     what = "Update: " if reason == "update" else ""
-    build, rec = _new_build(image, release, days, orca, playwright, pins, actor, unit_name, in_vm, recipe_sha256)
+    build, rec = _new_build(image, release, run, recipe_sha256)
     tag = CONTAINER.format(image, build)
     out = os.path.join(paths.IMAGES, f".build-{image}-{build}")
     os.makedirs(out)
     try:
         try:
-            base = _build_container(image, src, release, days, orca, playwright, rec, tag, say, recipe_data)
+            base = _build_container(image, src, release, run, rec, tag, say, recipe_data)
             rec.update(step="check", container=True)
             build_record.save(rec)
             say(f"== {image}: checking the Safeguards")
@@ -1002,8 +1023,8 @@ def _run(target, actor, say):
                 step = "pins"
                 pins = _pins(target in ("all", BASE) or BASE in (wanted or []), in_vm, say)
                 step = "source"
-                days, orca = values["package_min_age_days"], values["orca_version"]
-                playwright = values["playwright_version"]
+                run = RunInputs(values["package_min_age_days"], values["orca_version"], values["playwright_version"],
+                                pins, actor, unit(target), reason, in_vm)
                 src, release = take_source(work, say)
             except Fail as f:
                 # nothing to build with or from: one failed Build of the Image (the Base image for all)
@@ -1030,9 +1051,7 @@ def _run(target, actor, say):
                 build_images = wanted or [target]
             snapshots = {name: _recipe_snapshot(name) for name in build_images
                          if name != BASE and name not in released and name in recipes.names()}
-            return [(image, _build_one(image, src, release, days, orca, playwright, pins, actor, unit(target), say,
-                                       in_vm, reason, recipe_data=snapshots.get(image, (None, None))[0],
-                                       recipe_sha256=snapshots.get(image, (None, None))[1]))
+            return [(image, _build_one(image, src, release, run, say, snapshots.get(image, (None, None))))
                     for image in build_images]
         finally:
             shutil.rmtree(work, ignore_errors=True)
