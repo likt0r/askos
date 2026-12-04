@@ -21,7 +21,8 @@ TESTS = os.path.join(REPO, "tests")
 # the modules of a Build (#258) and what of them a test may reach all the same
 BUILD = {"images", "build_record", "archive_import", "disk_take", "build_ways", "build_podman", "build_vm_run",
          "build_vm", "versions"}
-NO_INTERFACE = {"archive_import._in_child"}
+# archive_import._in_child, which a test may reach (the import child with PDEATHSIG, #258), is
+# reached only in code a child runs from a string, which the check does not read
 
 
 def private(name):
@@ -69,11 +70,17 @@ def reaches(source, modules):
     dotted path ("agentbox.<module>._y"). Code a test runs in a child of its own, as a string, is
     not read."""
     found = uses(source, "tests", modules)
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Attribute) and private(node.attr) and \
-                ast.unparse(node.value).split(".")[-1] in modules:
-            # self.<module>._y, or a module reached through another: images.build_ways._y
-            found.append((node.lineno, f"{ast.unparse(node.value)}.{node.attr}"))
+    tree = ast.parse(source)
+    # names a test takes from a module of `modules`: from agentbox.build_ways import BuildVmWay
+    taken = {a.asname or a.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+             and (node.module or "").split(".")[-1] in modules for a in node.names}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and private(node.attr) and isinstance(node.value, (ast.Name, ast.Attribute)):
+            # self.<module>._y, a module reached through another (images.build_ways._y), a class of
+            # one (build_ways.BuildVmWay._y) or one taken from it (BuildVmWay._y)
+            parts = ast.unparse(node.value).split(".")
+            if any(p in modules for p in parts) or parts[0] in taken:
+                found.append((node.lineno, f"{ast.unparse(node.value)}.{node.attr}"))
         if isinstance(node, ast.Call):
             # mock.patch.object(target=<module>, attribute="_y")
             kw = {k.arg: k.value for k in node.keywords}
@@ -127,8 +134,7 @@ class PrivateHelperTest(unittest.TestCase):
         for name in sorted(os.listdir(TESTS)):
             if name.endswith(".py") and name != os.path.basename(__file__):     # its own examples
                 with open(os.path.join(TESTS, name)) as f:
-                    found += [f"tests/{name}:{line}: {text}" for line, text in reaches(f.read(), BUILD)
-                              if text not in NO_INTERFACE]
+                    found += [f"tests/{name}:{line}: {text}" for line, text in reaches(f.read(), BUILD)]
         self.assertEqual(found, [])
 
     def test_the_check_of_the_tests_sees_every_form(self):
@@ -137,11 +143,13 @@ class PrivateHelperTest(unittest.TestCase):
                   "mock.patch('agentbox.images._pins')\nimages.STEPS\nmock.patch.object(images, 'RUN_LOCK')\n"
                   "mock.patch.object(os, '_exit')\npatchers = [(images, '_request_file', None)]\n"
                   "mock.patch.object(target=images, attribute='_pins')\nimages.versions._get()\n"
-                  "mock.patch.object(images.versions, '_orca')\n")
+                  "mock.patch.object(images.versions, '_orca')\nimages.Steps._seen\n"
+                  "from agentbox.versions import Rules\nRules._load()\n")
         self.assertEqual(reaches(source, {"images", "versions"}),
                          [(2, "images._run"), (3, "self.images._take_back"), (4, "images._request_file"),
                           (5, "self.versions._get"), (6, "agentbox.images._pins"), (10, "images._request_file"),
-                          (11, "images._pins"), (12, "images.versions._get"), (13, "images.versions._orca")])
+                          (11, "images._pins"), (12, "images.versions._get"), (13, "images.versions._orca"),
+                          (14, "images.Steps._seen"), (16, "Rules._load")])
 
 
 if __name__ == "__main__":

@@ -122,6 +122,8 @@ class StepOutcomes:
     hold_podman_build_at, let_podman_build_go)."""
     SETTING = None
     STEPS = ()
+    LOG_PREFIX = None       # what is in front of podman's STEP lines in the Build's journal
+    DISK_FIELDS = ()        # what the fake disk the way leaves holds
 
     def fail_at(self, step):
         """Let the next Build fail at its step `step`, a step of the way but check (a Safeguard
@@ -166,7 +168,9 @@ class StepOutcomes:
         self.assertEqual(self.current(), f"base-{build}.qcow2")
         self.assertEqual(self.mode(f"{IMAGES}/base-{build}.qcow2"), 0o644)
         with open(self.path(f"{IMAGES}/base-{build}.qcow2")) as f:
-            self.assertEqual(json.load(f)["built-from"], tag)
+            disk = json.load(f)
+        self.assertEqual(disk["built-from"], tag)
+        self.assertEqual(sorted(disk), sorted(self.DISK_FIELDS))
         self.assertIn("== base: all Safeguards present. Creating the disk", out)
         self.assertIn(f"== base: Build {build} is the current one", out)
         self.assertTrue(rec["safeguards"])
@@ -193,8 +197,9 @@ class StepOutcomes:
         self.let_podman_build_go(rec["build"])
         out, _ = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, out)
-        # podman's STEP lines in the Build's journal (from a build VM with "vm: " in front)
+        # podman's STEP lines in the Build's journal, each with the way's prefix (a build VM's "vm: ")
         steps = re.findall(r"(?m)^(?:vm: )?STEP (\d+)/(\d+): (.*)$", out)
+        self.assertEqual(len(re.findall(rf"(?m)^{re.escape(self.LOG_PREFIX)}STEP \d+/\d+: ", out)), len(steps))
         self.assertGreater(len(steps), 3)
         self.assertEqual([int(n) for n, _, _ in steps], list(range(1, len(steps) + 1)))
         self.assertEqual({int(m) for _, m, _ in steps}, {len(steps)})
@@ -220,6 +225,7 @@ class StepOutcomes:
         for step in self.STEPS[:-1]:
             with self.subTest(step=step):
                 self.scenario()
+                self.forget_calls()
                 if step == "check":
                     os.remove(hook)
                     status, error = "rejected", f"Git: {PRE_PUSH.removeprefix('vm/files')} is missing"
@@ -239,7 +245,9 @@ class StepOutcomes:
                     self.assertEqual(rec["problems"], [])
                 else:
                     self.assertEqual(rec["error"], rec["problems"][0])
-                # the steps after it never ran
+                # the steps after it never ran: neither their programs nor their lines
+                later = self.STEPS[self.STEPS.index(step) + 1:-1]
+                self.assertEqual({s: self.runs_of(s) for s in later}, {s: [] for s in later})
                 ran = [s for s, said in (("check", "== base: checking the Safeguards"),
                                          ("disk", "Creating the disk")) if said in out]
                 self.assertEqual(ran, [s for s in ("check", "disk") if s in self.STEPS[:self.STEPS.index(step) + 1]])
@@ -262,6 +270,8 @@ class HostWayTest(StepOutcomes, BuildVmTest):
     """The Setting build_vm off, on a Host that could run build VMs: podman as root on the Host."""
     SETTING = False
     STEPS = ("build", "check", "disk", "done")
+    LOG_PREFIX = ""
+    DISK_FIELDS = ("built-from",)
 
     def setUp(self):
         super().setUp()
@@ -291,6 +301,8 @@ class BuildVmWayTest(StepOutcomes, BuildVmTest):
     imports the image archive (its step import) and takes the disk."""
     SETTING = True
     STEPS = ("build", "import", "check", "disk", "done")
+    LOG_PREFIX = "vm: "
+    DISK_FIELDS = ("built-from", "converted-from")      # the Host's rewrite of the build VM's disk
 
     def fail_at(self, step):
         fails = {"podman_fails": {"build": ["localhost/agentbox/base:"]}}

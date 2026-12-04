@@ -1013,10 +1013,7 @@ class DiskVmTest(BuildVmTest):
         # the two build VMs, one after the other; nothing of the Build ran on the Host
         self.assertEqual(self.creates(), [f"agentbox-buildvm-{self.ident()}", f"agentbox-buildvm-{self.ident(step='disk')}"])
         self.assertEqual(self.podman("build") + self.podman("run"), [])
-        rec = self.build_record()
-        self.assertEqual((rec["status"], rec["step"], rec["container"]), ("ok", "done", True))
-        self.assertTrue(rec["safeguards"])
-        self.assertEqual(self.activity()[-1]["AGENTBOX_ACTION"], "build.ok")
+        # the record, the Safeguards and Activity of an ok Build: test_build_ways, on both ways
         self.assertIn("== base: the disk is made in the offline build VM", out)
         for step in ("build", "disk"):
             self.assertEqual(self.leftover(self.ident(step=step)), [])
