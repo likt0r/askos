@@ -47,8 +47,11 @@ PROGRAMS = (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"), ("syst
             ("journalctl", "fake_journalctl.py"))
 # the classifier the proxy and agentbox ask for a destination's Signals (add_classifier)
 SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
+# where the Builds' disks lie, and their records (add_build)
+IMAGES = "var/lib/agentbox/images"
+BUILDS = "var/lib/agentbox/builds"
 # The Base image's Build the VMs of add_vms() run on
-BASE_BUILD = "var/lib/agentbox/images/base-20261101.qcow2"
+BASE_BUILD = f"{IMAGES}/base-20261101.qcow2"
 # VMs tests create: libvirt does not know them beforehand (NewVms)
 NEW_VMS = ("lab", "lab2", "lab3", "lab4", "lab5", "research-project")
 # the archive of lab's Data disk, as delete names it
@@ -89,6 +92,13 @@ def journal_entry(ident, message, age, **fields):
     return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c-{ident}-{age}",
             "_BOOT_ID": "b1", "PRIORITY": "5", "SYSLOG_IDENTIFIER": ident, "MESSAGE": message,
             **writer(ident, fields.get("AGENTBOX_KIND")), **fields}
+
+
+def build_line(n, message, at, unit="agentbox-build@base.service"):
+    """A line a Build's unit wrote to the Host's journal (its log), at `at` (epoch seconds), with
+    the cursor c<n>."""
+    return {"__REALTIME_TIMESTAMP": str(int(at * 10**6)), "__CURSOR": f"c{n}", "_SYSTEMD_UNIT": unit,
+            "SYSLOG_IDENTIFIER": "agentbox-build", "PRIORITY": "6", "MESSAGE": message, "_BOOT_ID": "b1"}
 
 
 def fw_cfg_line(name, value):
@@ -269,10 +279,37 @@ class Host:
 
     def add_vms(self):
         """work (network 1) and priv (network 2) in the registry, on a Build of the Base image."""
-        os.makedirs(self.path("var/lib/agentbox/images"), exist_ok=True)
+        os.makedirs(self.path(IMAGES), exist_ok=True)
         self.write(BASE_BUILD, "")
-        os.symlink(os.path.basename(BASE_BUILD), self.path("var/lib/agentbox/images/base.qcow2"))
+        os.symlink(os.path.basename(BASE_BUILD), self.path(f"{IMAGES}/base.qcow2"))
         vm_records.write(self.root)
+
+    def add_build(self, image, build, current=True, **fields):
+        """A Build of the Image as build-run leaves it: its record with these fields (by default a
+        Build that succeeded) and, when it succeeded, its disk, made the Image's current one
+        (current)."""
+        for sub in (IMAGES, BUILDS):
+            os.makedirs(self.path(sub), exist_ok=True)
+        rec = {"image": image, "build": build, "status": "ok", "step": "done", "started": 1793595600,
+               "finished": 1793596800, "base_build": None, "unit": f"agentbox-build@{image}.service",
+               "actor": "timer", "agents": None, "problems": [], "error": None, "safeguards": None,
+               "container": False, **fields}
+        self.write(f"{BUILDS}/{image}-{build}.json", json.dumps(rec))
+        if rec["status"] != "ok":
+            return
+        self.write(f"{IMAGES}/{image}-{build}.qcow2", "")
+        if current:
+            link = self.path(f"{IMAGES}/{image}.qcow2")
+            if os.path.lexists(link):
+                os.remove(link)
+            os.symlink(f"{image}-{build}.qcow2", link)
+
+    def add_build_unit(self):
+        """The template of the Build units, which agentbox regenerate writes: `agentbox build` only
+        looks whether it is there before it starts one, and systemctl is the fake, so it stays
+        empty here."""
+        os.makedirs(self.path("etc/systemd/system"), exist_ok=True)
+        self.write("etc/systemd/system/agentbox-build@.service", "")
 
     def add_classifier(self, watchlist=()):
         """The real classifier (proxy/agentbox-suspicious) at the Host, as the package installs it,
@@ -351,6 +388,10 @@ class Host:
                 with open(p, "rb") as f:
                     files[os.path.relpath(p, self.root)] = (f.read(), stat.S_IMODE(os.stat(p).st_mode))
         return files
+
+    def files(self):
+        """snapshot() but the locks, which a refused change may leave."""
+        return {k: v for k, v in self.snapshot().items() if "/locks/" not in k}
 
 
 class NewVms:

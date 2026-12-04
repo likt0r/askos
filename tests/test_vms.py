@@ -47,9 +47,6 @@ class VmsTest(NewVms, RegistryTest):
         self.assertEqual(self.calls()[calls:], [])
         return err
 
-    def files(self):
-        return {k: v for k, v in self.snapshot().items() if "/locks/" not in k}
-
     def exists(self, rel):
         return os.path.lexists(self.path(rel))
 

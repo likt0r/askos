@@ -36,7 +36,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from real_cli import AGENTBOX, fake  # noqa: E402
+from real_cli import AGENTBOX, IMAGES, build_line, fake  # noqa: E402
 from test_vms import VmsTest  # noqa: E402
 from vm_records import record  # noqa: E402
 
@@ -48,7 +48,6 @@ with open(os.path.join(REPO, "VERSION")) as f:
     RELEASE = f.read().strip()         # the Release of the CLI under test (a checkout's VERSION)
 COMMIT = "abcdef0123456789abcdef0123456789abcdef01"     # of main, named by Builds from before ADR 0010
 OLD = "20261101"                       # the Build of the Base image the harness starts with
-IMAGES = "var/lib/agentbox/images"
 DIGESTS = "var/lib/agentbox/digests.json"
 # the digests the harness pins (digests.py): fedora-bootc:44 and bootc-image-builder
 FEDORA_DIGEST = "sha256:" + "f" * 63 + "1"
@@ -1698,24 +1697,17 @@ class TimerTest(ImagesTest):
 
 
 class LogTest(ImagesTest):
-    def journal(self, *entries):
-        with open(os.path.join(self.dir, "journal.json"), "w") as f:
-            json.dump(list(entries), f)
-
-    def line(self, n, message, at, unit="agentbox-build@base.service"):
-        return {"__REALTIME_TIMESTAMP": str(int(at * 10**6)), "__CURSOR": f"c{n}", "_SYSTEMD_UNIT": unit,
-                "SYSLOG_IDENTIFIER": "agentbox-build", "PRIORITY": "6", "MESSAGE": message, "_BOOT_ID": "b1"}
-
     def test_the_log_of_a_build_is_its_units_journal_while_it_ran(self):
         self.built()
         new = self.newest()
         with open(self.path(f"var/lib/agentbox/builds/base-{new['build']}.json")) as f:
             started = json.load(f)["started"]
-        self.journal(self.line(1, "before", started - 100), self.line(2, "== base: building the container image", started + .1),
-                     self.line(3, "STEP 1/12: FROM quay.io/fedora/fedora-bootc:44", started + .2),
-                     self.line(4, "other unit", started + .2, unit="agentbox-build@rust.service"),
-                     self.line(5, "token ghs_abcdefghijklmnopqrstuvwxyz0123456789 leaked", started + .3),
-                     self.line(6, "the next Build", started + 1000))
+        self.journal([build_line(1, "before", started - 100),
+                      build_line(2, "== base: building the container image", started + .1),
+                      build_line(3, "STEP 1/12: FROM quay.io/fedora/fedora-bootc:44", started + .2),
+                      build_line(4, "other unit", started + .2, unit="agentbox-build@rust.service"),
+                      build_line(5, "token ghs_abcdefghijklmnopqrstuvwxyz0123456789 leaked", started + .3),
+                      build_line(6, "the next Build", started + 1000)])
         result = self.json("build-log", "base")
         self.assertEqual((result["build"], result["status"]), (new["build"], "ok"))
         self.assertEqual([e["message"] for e in result["entries"]],
@@ -1730,7 +1722,7 @@ class LogTest(ImagesTest):
 
     def test_text_output_and_errors(self):
         self.built()
-        self.journal()
+        self.journal([])
         self.assertTrue(self.ok("build-log", "base").startswith(f"Build base-{self.newest()['build']}: ok"))
         for args, message in ((["build-log"], "build-log <image>"), (["build-log", "rust"], "Image rust has no Builds"),
                               (["build-log", "base", "20250101-0000"], "does not exist"),
@@ -1907,25 +1899,12 @@ class DefinitionTest(ImagesTest):
     current Build came from, and its text from the installed Release, which the next Build takes.
     Links only: nothing is fetched, no token is involved."""
 
-    def current_build(self, image, build, **fields):
-        """A Build of the Image, made its current one, with these fields in its record."""
-        self.write(f"{IMAGES}/{image}-{build}.qcow2", "")
-        self.write(f"var/lib/agentbox/builds/{image}-{build}.json", json.dumps(
-            {"image": image, "build": build, "status": "ok", "step": "done", "started": 1793595600,
-             "finished": 1793596800, "base_build": None, "unit": f"agentbox-build@{image}.service",
-             "actor": "timer", "agents": None, "problems": [], "error": None, "safeguards": None,
-             "container": False, **fields}))
-        link = self.path(f"{IMAGES}/{image}.qcow2")
-        if os.path.lexists(link):
-            os.remove(link)
-        os.symlink(f"{image}-{build}.qcow2", link)
-
     def installed(self, rel):
         with open(os.path.join(self.source, rel), "rb") as f:
             return f.read()
 
     def test_the_base_image_links_its_containerfile_at_the_tag_of_the_release_it_came_from(self):
-        self.current_build("base", "20261102-030000", release="1.2.3")
+        self.add_build("base", "20261102-030000", release="1.2.3")
         result = self.json("images")
         self.assertEqual((result["repository"], result["repository_url"]), ("likt0r/askos", REPOSITORY_URL))
         base = result["images"][0]
@@ -1937,7 +1916,7 @@ class DefinitionTest(ImagesTest):
     def test_a_derived_image_links_its_own_containerfile(self):
         self.image("rust", DERIVED)
         self.image("cuda", DERIVED)
-        self.current_build("rust", "20261102-040000", release="1.3.0-rc.1", base_build=OLD)
+        self.add_build("rust", "20261102-040000", release="1.3.0-rc.1", base_build=OLD)
         images = self.overview()
         self.assertEqual((images["rust"]["containerfile"], images["rust"]["containerfile_url"]),
                          ("vm/images/rust/Containerfile",
@@ -1949,10 +1928,10 @@ class DefinitionTest(ImagesTest):
                       self.ok("images"))
 
     def test_a_build_from_before_links_the_commit_of_main_in_the_repository_it_names(self):
-        self.current_build("base", "20261102-030000", repository="likt0r/askos", commit=COMMIT)
+        self.add_build("base", "20261102-030000", repository="likt0r/askos", commit=COMMIT)
         self.assertEqual(self.overview()["base"]["containerfile_url"],
                          f"{REPOSITORY_URL}/blob/{COMMIT}/vm/Containerfile")
-        self.current_build("base", "20261102-040000", repository="someone/askos.fork", commit=COMMIT[:12])
+        self.add_build("base", "20261102-040000", repository="someone/askos.fork", commit=COMMIT[:12])
         self.assertEqual(self.overview()["base"]["containerfile_url"],
                          f"https://github.com/someone/askos.fork/blob/{COMMIT[:12]}/vm/Containerfile")
 
@@ -1970,7 +1949,7 @@ class DefinitionTest(ImagesTest):
                 {"release": None, "repository": "likt0r askos", "commit": COMMIT},
                 {"release": None, "repository": "https://evil.example/x", "commit": COMMIT})):
             with self.subTest(fields=fields):
-                self.current_build("base", f"20261102-03{n:02d}00", **fields)
+                self.add_build("base", f"20261102-03{n:02d}00", **fields)
                 result = self.json("images")
                 self.assertEqual(result["images"][0]["containerfile_url"], None)
                 self.assertEqual(result["repository_url"], REPOSITORY_URL)
