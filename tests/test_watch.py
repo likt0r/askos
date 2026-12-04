@@ -1744,5 +1744,25 @@ class RespondingTest(WatchTest):
         self.assertEqual(self.stderr().count("wakes-work.json"), 1, self.stderr())
 
 
+
+class SignalTest(unittest.TestCase):
+    """#274: SIGTERM or SIGHUP while the main thread writes an event (emit holds the lock)."""
+
+    def test_a_signal_while_a_line_is_written_ends_watch_at_once(self):
+        # watch's own handler, with the lock held as emit holds it
+        child = (f"import os, signal, sys, time; sys.path.insert(0, {REPO!r}); from agentbox import watch\n"
+                 "signal.signal(signal.SIGTERM, watch._stop)\n"
+                 "with watch._lock:\n"
+                 "    os.kill(os.getpid(), signal.SIGTERM)\n"
+                 "    time.sleep(10)\n"
+                 "sys.exit(3)\n")
+        for sig in ("SIGTERM", "SIGHUP"):
+            with self.subTest(signal=sig):
+                r = subprocess.run([sys.executable, "-I", "-c", child.replace("SIGTERM", sig)],
+                                   capture_output=True, text=True, timeout=30)
+                # the handler's exit, not the sleep's end (3), nor a wait for the lock (the timeout)
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

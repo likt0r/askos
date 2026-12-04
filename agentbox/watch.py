@@ -67,7 +67,9 @@ BUILD_UNIT = re.compile(r"agentbox-build@([a-z0-9-]{1,32})\.service")
 GITHUB_ACTIONS = {"github.token": "issued", "github.refused": "refused", "github.error": "error"}
 ACTOR = "watch"                      # of the entry of a VM watch found not responding
 
-_lock = threading.Lock()             # stdout and the child processes
+# stdout and the child processes; reentrant, since the handler of SIGTERM and SIGHUP (_stop) takes
+# it in the main thread, which may hold it in emit when the signal arrives
+_lock = threading.RLock()
 _children = set()
 
 
@@ -112,6 +114,11 @@ def _end(code):
         except OSError:
             pass
     os._exit(code)
+
+
+def _stop(signum, frame):
+    """SIGTERM and SIGHUP: end at once, also while this thread holds _lock (#274)."""
+    _end(0)
 
 
 def _public(e):
@@ -447,7 +454,7 @@ def watch(args):
     if args:
         die("watch (without arguments)", error="invalid_argument")
     for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda signum, frame: _end(0))
+        signal.signal(sig, _stop)
     _stdin_closes()
     poller = Poller()
     lines = BuildLines(poller)
