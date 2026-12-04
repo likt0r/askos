@@ -117,7 +117,8 @@ class SettingsApiTest(SettingsTest):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.patch({"build_vm": True})[0], 200)
         self.assertEqual(self.stored(), {"build_vm": True})
-        self.run_agentbox("set-settings", "build_vm=false")
+        code, _, err = self.run_agentbox("set-settings", "build_vm=false")
+        self.assertEqual(code, 0, err)
         self.assertEqual(self.patch({"build_vm": "default"})[0], 200)
         self.assertEqual(self.stored(), {})
         self.assertIs(self.cli_settings()["settings"]["build_vm"]["value"], True)
@@ -137,6 +138,8 @@ class SettingsApiTest(SettingsTest):
         self.assertError(self.request("PATCH", "/api/v1/settings", {"maintenance_time": "05:30"}), 401,
                          "unauthenticated")
         self.assertUnchanged({"builds_kept": 5})
+        # refused before agentbox runs, reading as well as changing
+        self.assertEqual(self.cli_calls(), [])
 
 
 class SessionLengthTest(SettingsTest):

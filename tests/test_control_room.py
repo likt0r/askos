@@ -214,15 +214,32 @@ class RealCliTest(real_cli.Host, ControlRoomTest):
         super().lay_out()
         self.activity = Journald(self.path("run/systemd/journal.agentbox/socket"))
         self.addCleanup(self.activity.close)
-        real_cli.script(self.sudo_agentbox(), f'''#!/bin/sh
-# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user
-if [ "$1" = watch ]; then exec "{sys.executable}" -I "{FAKE}" "$@"; fi
-export SUDO_USER=agentbox-web
-exec "{real_cli.AGENTBOX}" "$@"
+        real_cli.script(self.sudo_agentbox(), f'''#!{sys.executable} -I
+# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user; each
+# call but watch is noted in cli-calls.jsonl (its arguments) for cli_calls()
+import json, os, sys
+if sys.argv[1:2] == ["watch"]:
+    os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
+with open({self.path_of_cli_calls()!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+os.environ["SUDO_USER"] = "agentbox-web"
+os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
 ''')
 
     def sudo_agentbox(self):
         return os.path.join(self.dir, "sudo-agentbox")
+
+    def path_of_cli_calls(self):
+        return os.path.join(self.dir, "cli-calls.jsonl")
+
+    def cli_calls(self):
+        """The arguments of each agentbox call the server made, but watch, in order: what a
+        test checks where argv is the contract, or that a refused request ran nothing."""
+        try:
+            with open(self.path_of_cli_calls()) as f:
+                return [json.loads(line) for line in f]
+        except FileNotFoundError:
+            return []
 
     def server_env(self):
         return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
