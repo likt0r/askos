@@ -102,7 +102,7 @@ Not tested: no build VM was booted for this record. That bootc-image-builder, ro
 
 ### The version check's package count
 
-- With `build_vm` on, the daily count of Fedora package updates (`versions.count_updates`, since #258 `build_ways.HostWay.count`) runs in a build VM, not in a rootful container on the Host: on the network `agentbox-build`, with the Base image's current Build handed in on its input disk, the driver runs `dnf -q check-update` in a container from it, as the Host does today, and writes dnf's output to `check-update.txt` in its output directory (at most 1 MiB), which the Host parses as it parses that output today. The build VM's limit is 15 minutes. It takes the run lock without waiting: while a Build runs, the count is unknown for that day, as any count that fails, and never holds up a Build. With `build_vm` off the count runs on the Host as today.
+- With `build_vm` on, the daily count of Fedora package updates (`versions.count_updates`; since #258 `build_ways.BuildVmWay.count` in a build VM, `build_ways.HostWay.count` on the Host) runs in a build VM, not in a rootful container on the Host: on the network `agentbox-build`, with the Base image's current Build handed in on its input disk, the driver runs `dnf -q check-update` in a container from it, as the Host does today, and writes dnf's output to `check-update.txt` in its output directory (at most 1 MiB), which the Host parses as it parses that output today. The build VM's limit is 15 minutes. It takes the run lock without waiting: while a Build runs, the count is unknown for that day, as any count that fails, and never holds up a Build. With `build_vm` off the count runs on the Host as today.
 
 ### Failure, time limits, interruption
 

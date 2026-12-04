@@ -2,7 +2,8 @@
 Setting build_vm chooses the way, and the build VM way never falls back to the Host: a build VM
 that cannot run fails the step with its reason, its code when the Host lacks what a build VM
 needs. What each step leaves is tested through the CLI in test_images.py (on the Host) and
-test_build_vm_run.py (in build VMs); that the Setting is read once per run there too.
+test_build_vm_run.py (in build VMs), with SettingTest there: the Setting is read at each run's
+start, and a run keeps the way it chose when the Setting changes meanwhile.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """

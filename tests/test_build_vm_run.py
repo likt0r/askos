@@ -198,6 +198,22 @@ class SettingTest(BuildVmTest):
         self.assertEqual(len(self.podman("build")), 1)        # only the first, on the Host
 
 
+    def test_a_run_keeps_the_way_it_chose_when_the_setting_changes_meanwhile(self):
+        # chosen once at the run's start (build_ways.of): its later steps, the disk among them, go that way
+        self.ok("set-settings", "build_vm=false")
+        self.scenario(build_waits={"step": 1, "file": "go"})
+        p = self.build_in_background()
+        self.wait_for(lambda: ((self.overview()["base"]["running"] or {}).get("progress") or {}).get("step") == 1,
+                      "no progress")
+        self.ok("set-settings", "build_vm=true")
+        open(os.path.join(self.dir, "go"), "w").close()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        new = self.newest()
+        self.assertEqual((new["status"], new["build_vm"]), ("ok", False))
+        self.assertEqual(len(self.podman("build")), 1)
+        self.assertEqual([c for c in self.calls() if c["cmd"] in ("create", "systemd-run", "xorrisofs")], [])
+
 class BuildInVmTest(BuildVmTest):
     def test_the_podman_build_runs_in_the_build_vm_with_the_hosts_arguments(self):
         self.ok("set-settings", "package_min_age_days=5", "orca_version=1.4.250")
