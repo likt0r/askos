@@ -101,7 +101,7 @@ and no `agentbox` command runs.
   stay open, so a VM loses only its open connections; new ones wait for the restart. A proxy
   that does not run stays stopped. If the restart fails, the next update tries it again
   (until the Host restarts, which starts the proxies with the new code anyway).
-- **The token service and the Orca port of each VM** start a process per connection, and the
+- **The token service, the Anthropic route, the Orca port and the SSH port of each VM** start a process per connection, and the
   Maintenance window, the Feeds and the Builds a new run each time: each takes the new Release
   from its next start.
 - **The units and VM networks `agentbox regenerate` wrote, and the ports of the firewalld
@@ -157,7 +157,7 @@ sudo dnf remove agentbox
 Removal stops and disables the Control Room, the Alert watch, the expiry timer and the timer of
 the Container image cleanup, and stops, disables and
 deletes the units `agentbox regenerate` wrote to `/etc/systemd/system`: each VM's proxy, token
-service and Orca port, the Maintenance window, the Feeds, the version check and the Builds. So nothing is left enabled
+service, Anthropic route, Orca port and SSH port, the Maintenance window, the Feeds, the version check and the Builds. So nothing is left enabled
 that would run a removed program, and the VMs lose their way out with their proxies. Then
 the package's files go, with the sudoers rule.
 
