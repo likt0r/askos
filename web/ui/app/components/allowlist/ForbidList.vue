@@ -7,29 +7,19 @@ import type { ForbidEntry } from '~/utils/access'
 const props = defineProps<{ entries: ForbidEntry[] }>()
 
 const { t } = useI18n()
-const toast = useToast()
 const when = useWhen()
 const now = useNow(15000)
 
 type Dialog = 'extend' | 'note' | 'remove' | 'permanent'
-const dialog = ref<Dialog | null>(null)
-const target = ref<ForbidEntry | null>(null)
 const changes = {
   extend: useChange('extendForbid', { form: true }),
   permanent: useChange('makeForbidPermanent', { form: true }),
   note: useChange('setForbidNote', { form: true }),
   remove: useChange('removeForbid', { form: true }),
 }
-const all = Object.values(changes)
-const busy = computed(() => all.some(c => c.busy.value))
-// one dialog is open at a time: its change's failure
-const failure = computed(() => all.map(c => c.shown.value).find(Boolean) ?? null)
+const { target, busy, failure, dialogOpen, open, done } = useEntryDialog<Dialog, ForbidEntry>(changes)
 const noteText = ref('')
 
-const dialogOpen = (d: Dialog) => computed({
-  get: () => dialog.value === d,
-  set: (v: boolean) => { if (!v && !busy.value) dialog.value = null },
-})
 const extendOpen = dialogOpen('extend')
 const noteOpen = dialogOpen('note')
 const removeOpen = dialogOpen('remove')
@@ -47,16 +37,8 @@ function refused(e: ForbidEntry) {
 }
 
 function openDialog(d: Dialog, e: ForbidEntry) {
-  target.value = e
-  for (const c of all) c.reset()
   noteText.value = e.note
-  dialog.value = d
-}
-
-async function done(result: Promise<{ ok: boolean }>, text: string) {
-  if (!(await result).ok) return
-  toast.add({ color: 'success', icon: 'i-lucide-circle-check', title: text })
-  dialog.value = null
+  open(d, e)
 }
 
 function extend(duration: string) {

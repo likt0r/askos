@@ -95,7 +95,9 @@ app/
                            listener), useReloadPrompt (own version vs. the resource `version`),
                            useWhen (times in the UI language), useChangeToast (a failed change
                            without a form: a toast that stays, with Details), useFaultToast (a fault the UI can
-                           go on from: a toast that stays, with Details)
+                           go on from: a toast that stays, with Details), useEntryDialog (a list's
+                           dialogs for an entry and their changes), useLaterChange (a VM change
+                           that applies later: the Restart offered, or a toast that says when)
   plugins/faults.client.ts Vue's error handler (a fault outside the page area: a toast for one in an
                            event handler, else error.vue) and unhandled promise rejections (a toast);
                            nothing about a fault is sent to the Host

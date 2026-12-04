@@ -12,17 +12,13 @@ import type { EnvRow } from '~/utils/vmRules'
 const props = defineProps<{ vm: Pick<Vm, 'name' | 'state' | 'libvirt_state' | 'agents' | 'env' | 'env_refused'> }>()
 const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
-const toast = useToast()
 
 const maxVariables = MAX_ENV_VARIABLES
 const rows = ref<EnvRow[]>([])
 const set = useChange('setEnv', { form: true })
-const restartVm = useChange('restartVm', { form: true })
-const saving = set.busy
-const restarting = restartVm.busy
-const failure = computed(() => set.shown.value ?? restartVm.shown.value)
-// the variables just saved for a VM that runs or is paused: the dialog then offers the Restart
-const saved = ref(false)
+// the variables just saved for a VM that runs or is paused (`saved`): the dialog then offers
+// the Restart
+const { saving, restarting, busy, failure, canRestart, saved, reset, save: saveLater, restart } = useLaterChange<true>(() => props.vm, open, [set])
 
 function current(): Record<string, string> {
   const env = props.vm.env
@@ -34,9 +30,7 @@ watch(open, (v) => {
   if (!v) return
   rows.value = Object.entries(current()).map(([name, value]) => ({ name, value }))
   if (!rows.value.length) rows.value.push({ name: '', value: '' })
-  set.reset()
-  restartVm.reset()
-  saved.value = false
+  reset()
 })
 
 const refused = computed(() => new Set(Array.isArray(props.vm.env_refused) ? props.vm.env_refused : []))
@@ -47,8 +41,6 @@ const ready = computed(() => !Object.keys(checked.value.problems).length && !che
 // off, or libvirt has no domain yet: the next start brings them (agentbox's next_start)
 const off = computed(() => props.vm.state === 'stopped' || props.vm.libvirt_state === null)
 const working = computed(() => props.vm.agents?.working ?? 0)
-const canRestart = computed(() => lifecycleActions(props.vm).restart)
-const busy = computed(() => saving.value || restarting.value)
 
 function problemText(i: number): string | undefined {
   const p = checked.value.problems[i]
@@ -64,30 +56,10 @@ function remove(i: number) {
 }
 
 async function save() {
-  if (!ready.value || busy.value) return
+  if (!ready.value) return
   const name = props.vm.name
-  const r = await set.run({ vm: name, env: checked.value.env })
-  if (!r.ok) return
-  const applies = (r.data as { applies?: string | null } | null)?.applies
-  if (applies === 'next_restart') {
-    saved.value = true
-    return
-  }
-  open.value = false
-  toast.add({
-    title: t('vm.env.saved', { name }),
-    description: applies === 'next_start' ? t('vm.env.atNextStart') : undefined,
-    color: 'success',
-    icon: 'i-lucide-check',
-  })
-}
-
-async function restart() {
-  if (busy.value) return
-  const name = props.vm.name
-  if (!(await restartVm.run(name)).ok) return
-  open.value = false
-  toast.add({ title: t('vm.actions.done.restart', { name }), color: 'success', icon: 'i-lucide-check' })
+  await saveLater(() => set.run({ vm: name, env: checked.value.env }), true,
+    () => ({ title: t('vm.env.saved', { name }), atNextStart: t('vm.env.atNextStart') }))
 }
 </script>
 

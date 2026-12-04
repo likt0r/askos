@@ -8,23 +8,16 @@ import type { Vm } from '~/utils/live'
 const props = defineProps<{ vm: Pick<Vm, 'name' | 'state' | 'libvirt_state' | 'memory_mib' | 'agents'> }>()
 const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
-const toast = useToast()
 
 const value = ref<string | number>('')
 const set = useChange('setMemory', { form: true })
-const restartVm = useChange('restartVm', { form: true })
-const saving = set.busy
-const restarting = restartVm.busy
-const failure = computed(() => set.shown.value ?? restartVm.shown.value)
-// the limit just saved for a running VM: the dialog then offers the Restart
-const saved = ref<number | null>(null)
+// the limit just saved for a running VM (`saved`): the dialog then offers the Restart
+const { saving, restarting, busy, failure, canRestart, saved, reset, save: saveLater, restart } = useLaterChange<number>(() => props.vm, open, [set])
 
 watch(open, (v) => {
   if (!v) return
   value.value = typeof props.vm.memory_mib === 'number' ? props.vm.memory_mib : ''
-  set.reset()
-  restartVm.reset()
-  saved.value = null
+  reset()
 })
 
 const current = computed(() => (typeof props.vm.memory_mib === 'number' ? props.vm.memory_mib : null))
@@ -36,35 +29,13 @@ const paused = computed(() => props.vm.state === 'paused')
 const off = computed(() => props.vm.state === 'stopped' || props.vm.libvirt_state === null)
 const working = computed(() => props.vm.agents?.working ?? 0)
 const ready = computed(() => typeof memory.value === 'number' && memory.value !== current.value && !paused.value)
-const canRestart = computed(() => lifecycleActions(props.vm).restart)
-const busy = computed(() => saving.value || restarting.value)
 
 async function save() {
-  if (!ready.value || busy.value) return
+  if (!ready.value) return
   const name = props.vm.name
   const mib = memory.value as number
-  const r = await set.run({ vm: name, mib })
-  if (!r.ok) return
-  const applies = (r.data as { applies?: string | null } | null)?.applies
-  if (applies === 'next_restart') {
-    saved.value = mib
-    return
-  }
-  open.value = false
-  toast.add({
-    title: t('vm.memory.saved', { name, gib: mibAsGib(mib) }),
-    description: applies === 'next_start' ? t('vm.memory.atNextStart') : undefined,
-    color: 'success',
-    icon: 'i-lucide-check',
-  })
-}
-
-async function restart() {
-  if (busy.value) return
-  const name = props.vm.name
-  if (!(await restartVm.run(name)).ok) return
-  open.value = false
-  toast.add({ title: t('vm.actions.done.restart', { name }), color: 'success', icon: 'i-lucide-check' })
+  await saveLater(() => set.run({ vm: name, mib }), mib,
+    () => ({ title: t('vm.memory.saved', { name, gib: mibAsGib(mib) }), atNextStart: t('vm.memory.atNextStart') }))
 }
 </script>
 
