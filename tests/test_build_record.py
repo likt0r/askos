@@ -7,6 +7,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,12 @@ class BuildRecordTest(unittest.TestCase):
                                unit="u", actor="cli", build_vm=False)
         build_record.save(rec)
         self.assertEqual(build_record.records(), [rec])
+
+    def test_the_first_save_makes_the_directory_roots_alone(self):
+        os.rmdir(paths.BUILDS)
+        build_record.save(build_record.new("dms", "20261204-100000", status="running", step="build", started=1,
+                                           finished=None, unit="u", actor="cli", build_vm=False))
+        self.assertEqual(stat.S_IMODE(os.stat(paths.BUILDS).st_mode), 0o700)
 
     def test_only_a_file_named_by_its_image_and_build_is_a_record(self):
         rec = {"image": "dms", "build": "20261204-100000"}
