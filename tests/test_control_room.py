@@ -1,6 +1,7 @@
 """Control Room backend (`web/agentbox-web`): the logs of a VM, Activity (the actor on every
 agentbox call, sign-ins, the timeline), against a fake `agentbox` (see fake_agentbox.py).
-Its harness, ControlRoomTest, also serves the other test_control_room_* modules.
+Its harness, ControlRoomTest, also serves the other test_control_room_* modules; RealCliTest
+runs the server with the real CLI as its agentbox instead (#264).
 
 The real server runs on 127.0.0.1 with a throwaway certificate and password and no UI
 build; the tests only look at HTTP responses of the API (/api/v1, docs/control-room-api.md),
@@ -26,8 +27,9 @@ import unittest
 from urllib.parse import urlencode
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fake_journald import Journald  # noqa: E402
+import real_cli  # noqa: E402
 import served_port  # noqa: E402
+from fake_journald import Journald  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
@@ -82,22 +84,29 @@ class ControlRoomTest(unittest.TestCase):
         self.journald = Journald(os.path.join(self.dir, "journal.socket"))
         self.addCleanup(self.journald.close)
         self.ssl = ssl._create_unverified_context()
+        self.lay_out()
         self.start_server()
         self.wait_for_server()
         self.cookie = None
         self.user_agent = None
 
+    def lay_out(self):
+        """What the server finds under AGENTBOX_ROOT when it starts: here only the directory of the
+        Settings (RealCliTest: the Host of real_cli.py)."""
+
+    def server_env(self):
+        return dict(os.environ,
+                    AGENTBOX_ROOT=self.root,
+                    AGENTBOX_WEB_CONF=conf.name, AGENTBOX_WEB_UI=os.path.join(self.dir, "ui"),
+                    AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0",
+                    AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE}",
+                    AGENTBOX_WEB_JOURNAL=self.journald.path,
+                    FAKE_AGENTBOX_DIR=self.dir)
+
     def start_server(self):
         """The server, its stderr in a new server.err; it may stop at once (wait_for_server)."""
-        env = dict(os.environ,
-                   AGENTBOX_ROOT=self.root,
-                   AGENTBOX_WEB_CONF=conf.name, AGENTBOX_WEB_UI=os.path.join(self.dir, "ui"),
-                   AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0",
-                   AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE}",
-                   AGENTBOX_WEB_JOURNAL=self.journald.path,
-                   FAKE_AGENTBOX_DIR=self.dir)
         with open(self.stderr_path, "w") as err:
-            self.server = subprocess.Popen([sys.executable, "-I", SERVER], env=env,
+            self.server = subprocess.Popen([sys.executable, "-I", SERVER], env=self.server_env(),
                                            stdout=subprocess.DEVNULL, stderr=err)
         self.addCleanup(self.stop_server, self.server)
 
@@ -189,6 +198,56 @@ class ControlRoomTest(unittest.TestCase):
         """The v1 error format: {"error": {"code", "message", ...}}."""
         self.assertEqual(answer[0], status, answer[1])
         self.assertEqual(answer[1]["error"]["code"], code)
+
+
+class RealCliTest(real_cli.Host, ControlRoomTest):
+    """ControlRoomTest with the real CLI as agentbox (#264): each route runs bin/agentbox as the
+    Control Room does through sudo (SUDO_USER agentbox-web, so agentbox's own checks for the
+    Control Room apply), on the Host of real_cli.py under AGENTBOX_ROOT with the CLI tests' fakes
+    on PATH; the CLI gets the server's environment. A test lays out state with real_cli.Host's
+    helpers (write, add_vms, scenario, or run_agentbox as root at the Host) and checks the
+    outcome: the answer, the files after it (read, snapshot), the fakes' calls (calls) and the
+    CLI's Activity (self.activity, its journal). Only `agentbox watch` stays fake_agentbox.py's
+    stream (watch.jsonl, watch.json)."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.activity = Journald(self.path("run/systemd/journal.agentbox/socket"))
+        self.addCleanup(self.activity.close)
+        real_cli.script(self.sudo_agentbox(), f'''#!{sys.executable} -I
+# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user; each
+# call but watch is noted in cli-calls.jsonl (its arguments) for cli_calls()
+import json, os, sys
+if sys.argv[1:2] == ["watch"]:
+    os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
+with open({self.path_of_cli_calls()!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+os.environ["SUDO_USER"] = "agentbox-web"
+os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
+''')
+
+    def sudo_agentbox(self):
+        return os.path.join(self.dir, "sudo-agentbox")
+
+    def path_of_cli_calls(self):
+        return os.path.join(self.dir, "cli-calls.jsonl")
+
+    def cli_calls(self):
+        """The arguments of each agentbox call the server made, but watch, in order: what a
+        test checks where argv is the contract, or that a refused request ran nothing."""
+        try:
+            with open(self.path_of_cli_calls()) as f:
+                return [json.loads(line) for line in f]
+        except FileNotFoundError:
+            return []
+
+    def server_env(self):
+        return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
+
+    def actions(self):
+        """(action, outcome, actor) of every entry the CLI recorded in the Activity."""
+        return [(e.get("AGENTBOX_ACTION"), e.get("AGENTBOX_OUTCOME"), e.get("AGENTBOX_ACTOR"))
+                for e in self.activity.entries()]
 
 
 class LogsTest(ControlRoomTest):

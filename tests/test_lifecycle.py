@@ -21,10 +21,10 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
+from real_cli import fake  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
-TESTS = os.path.join(REPO, "tests")
 CODE = "orca://pair?code=Ab3_x-9"
 DAY = 86400
 HEADER = "VM     STATE        RAM        BASE-DISK                SYS-AGE  AGENTS\n"
@@ -40,13 +40,6 @@ START_ERROR = ("error: Failed to start domain 'agentbox-work'\n"
 def journal(message):
     return {"MESSAGE": message, "__REALTIME_TIMESTAMP": "1761732000123456", "__CURSOR": "c1", "_BOOT_ID": "b1",
             "PRIORITY": "6", "SYSLOG_IDENTIFIER": "orca", "_SYSTEMD_UNIT": "agentbox-orca.service"}
-
-
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
 
 
 class LifecycleTest(unittest.TestCase):

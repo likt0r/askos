@@ -20,7 +20,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-from test_registry import AGENTBOX, PRIV_UUID, REPO, RegistryTest  # noqa: E402
+from real_cli import AGENTBOX, REPO  # noqa: E402
+from test_registry import PRIV_UUID, RegistryTest  # noqa: E402
 
 RELEASE = "1.2.3"
 # a path in a unit that is a file of Agent Box (socat and the like are not)

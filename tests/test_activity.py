@@ -26,10 +26,8 @@ import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import (CLAUDE, CLI, CONTROL_ROOM, FORGED, GH, MEMBER, PROXY, claude_route, proxy, token_service,  # noqa: E402
                              write_group, write_passwd, writer, written_by)
+from real_cli import AGENTBOX, REPO, fake, script  # noqa: E402
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AGENTBOX = os.path.join(REPO, "bin", "agentbox")
-TESTS = os.path.join(REPO, "tests")
 DAY = 86400
 CODE = "orca://pair?code=Ab3_x-9"
 TOKEN = "sk-ant-oat01-AbCdEf-123ghi_JKL"
@@ -45,20 +43,6 @@ CURL = '''#!/bin/sh
 cat > /dev/null
 cat "{dir}/curl-answer"
 '''
-
-
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
-
-
-def script(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(text)
-    os.chmod(path, 0o755)
 
 
 def vm_journal(message):

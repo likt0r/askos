@@ -29,11 +29,11 @@ import vm_records  # noqa: E402
 from client_hello import ACCESS_DENIED, answer, client_hello  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import FORGED, proxy, write_passwd, written_by  # noqa: E402
+from real_cli import fake  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROXY = os.path.join(REPO, "proxy", "agentbox-proxy")
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
-TESTS = os.path.join(REPO, "tests")
 CHECK = 0.1                     # the proxy's check interval in these tests
 HELLO = 2.0                     # how long the proxy waits for a ClientHello in these tests
 SETTLE = 6 * CHECK              # long enough for the proxy to have acted on a change
@@ -852,13 +852,6 @@ case "$1" in evil.*) echo exfil; exit 2;; weak.*) echo young; exit 0;; slow.*) e
   unknown.*) echo; echo "/etc/agentbox/watchlist.json: not valid JSON" >&2; exit 3;; esac
 echo
 '''
-
-
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
 
 
 class CliTest(unittest.TestCase):

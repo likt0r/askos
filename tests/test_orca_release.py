@@ -27,7 +27,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_registry import REPO, fake  # noqa: E402
+from real_cli import REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
 from agentbox import versions  # noqa: E402

@@ -21,7 +21,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from test_images import DERIVED, ImagesTest  # noqa: E402
-from test_registry import AGENTBOX  # noqa: E402
+from real_cli import AGENTBOX  # noqa: E402
 from vm_records import record  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

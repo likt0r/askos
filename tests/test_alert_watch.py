@@ -24,22 +24,15 @@ import fake_virsh  # noqa: E402
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import CLI, FORGED, proxy, write_passwd, written_by  # noqa: E402
+from real_cli import fake  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
-TESTS = os.path.join(REPO, "tests")
 WAIT = 30                            # seconds a test waits for what has to come
 QUIET = 1.5                          # seconds a test waits to see that nothing happens
 # the Signals of the proxy's Alerts, as the classifier names them (proxy/agentbox-suspicious)
 STRONG = ("exfil", "c2", "tunnel", "paste", "phishing", "blockchain", "lookalike", "raw-ip", "metadata", "threat")
 WEAK = ("young", "payload", "random-label", "tld", "many-labels")
-
-
-def fake(path, program):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
-    os.chmod(path, 0o755)
 
 
 class AlertWatchTest(unittest.TestCase):
