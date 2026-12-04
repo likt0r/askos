@@ -429,8 +429,8 @@ class JsonTest(AgentboxTest):
         self.assertTrue(long["message"].endswith("[truncated]"))
 
     def test_every_field_is_length_limited(self):
-        self.scenario(responses=[{"entries": [vm_log_entry("m", _SYSTEMD_UNIT="u" * 5000, SYSLOG_IDENTIFIER="i" * 5000,
-                                                    _BOOT_ID="b" * 5000)]}])
+        self.scenario(responses=[{"entries": [vm_log_entry("m", _SYSTEMD_UNIT="u" * 5000,
+                                                           SYSLOG_IDENTIFIER="i" * 5000, _BOOT_ID="b" * 5000)]}])
         e = self.logs_json()["entries"][0]
         for key in ("unit", "identifier", "boot"):
             self.assertLess(len(e[key]), 600, key)

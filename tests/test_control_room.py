@@ -156,7 +156,7 @@ class ControlRoomTest(unittest.TestCase):
             return []
 
     def calls(self):
-        """argv of every agentbox call without the --actor after the command (see ActorTest)."""
+        """argv of every agentbox call without the --actor after the command."""
         return [[c[0], *c[2:]] if len(c) > 1 and c[1].startswith("--actor=") else c for c in self.raw_calls()]
 
     def stdins(self):
@@ -629,6 +629,8 @@ class ActivityEndpointTest(RealCliTest):
                 status, obj = self.timeline(urlencode({param: value}))
                 self.assertEqual((status, self.actions_in(obj)), (200, actions), obj)
                 self.assertEqual(obj, self.at_the_host(f"--{param}={value}"))
+        # the VM's own entries, not a search for its name: priv's pause names priv, no VM is "pri"
+        self.assertEqual(self.actions_in(self.timeline("vm=pri")[1]), [])
         self.assertTrue(self.timeline("lines=1")[1]["truncated"])
         # the search as given: the sign-in's text ends with its description, without a space
         self.assertEqual(self.actions_in(self.timeline(urlencode({"search": "Signed in"}))[1]), ["signin"])
@@ -657,7 +659,10 @@ class ActivityEndpointTest(RealCliTest):
         self.login()
         answer = self.request("GET", "/api/v1/activity?kind=x")
         self.assertError(answer, 400, "invalid_argument")
-        self.assertTrue(answer[1]["error"]["detail"].startswith("invalid value for --kind"), answer[1])
+        # the CLI's own words, whole, as root at the Host gets them
+        code, _, err = self.run_agentbox("activity", "--kind=x", "--json")
+        self.assertEqual(code, 2, err)
+        self.assertEqual(answer[1]["error"]["detail"], json.loads(err)["message"])
 
 
 if __name__ == "__main__":
