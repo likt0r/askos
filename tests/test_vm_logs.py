@@ -13,12 +13,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
+from real_cli import JOURNAL_WRAPPER, Host, vm_log_entry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(ROOT, "bin", "agentbox")
 FAKE = os.path.join(ROOT, "tests", "fake_virsh.py")
-WRAPPER_PATH = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-journal"
-WRAPPER = os.path.join(ROOT, "vm", "files", WRAPPER_PATH.lstrip("/"))
+WRAPPER = os.path.join(ROOT, "vm", "files", JOURNAL_WRAPPER.lstrip("/"))
 CODE = "orca://pair?code=Ab3_x-9"
 OLD = "orca://pair?code=old1"
 # when Orca printed its codes in a boot of VM priv: at boot, and after revoke-pairings
@@ -29,30 +29,14 @@ AT_REVOKE = {"__SEQNUM": "2011", "__SEQNUM_ID": "q1", "__MONOTONIC_TIMESTAMP": "
 
 
 def stamped(message, when, without=()):
-    """entry() with the ordering fields of `when`, less those named in `without`."""
-    e = entry(message, **when)
+    """vm_log_entry() with the ordering fields of `when`, less those named in `without`."""
+    e = vm_log_entry(message, **when)
     for k in without:
         del e[k]
     return e
 
 
-def entry(message, **fields):
-    e = {
-        "MESSAGE": message,
-        "__REALTIME_TIMESTAMP": "1761732000123456",
-        "__CURSOR": "s=1a;i=7;b=b1",
-        "_BOOT_ID": "b1",
-        "PRIORITY": "6",
-        "SYSLOG_IDENTIFIER": "orca",
-        "_SYSTEMD_UNIT": "agentbox-orca.service",
-        "_HOSTNAME": "priv",
-        "_PID": "42",
-    }
-    e.update(fields)
-    return e
-
-
-class AgentboxTest(unittest.TestCase):
+class AgentboxTest(Host, unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
@@ -68,10 +52,6 @@ class AgentboxTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def scenario(self, **s):
-        with open(os.path.join(self.dir, "scenario.json"), "w") as f:
-            json.dump(s, f)
-
     def run_agentbox(self, *args):
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"],
                "FAKE_VIRSH_DIR": self.dir, "LANG": "C.UTF-8", "TZ": "UTC", "AGENTBOX_ROOT": self.root}
@@ -85,30 +65,16 @@ class AgentboxTest(unittest.TestCase):
         r = subprocess.run([AGENTBOX, *args], capture_output=True, text=True, env=env, timeout=25)
         return r.returncode, r.stdout, r.stderr
 
-    def calls(self, cmd=None):
-        try:
-            with open(os.path.join(self.dir, "calls.jsonl")) as f:
-                calls = [json.loads(line) for line in f]
-        except FileNotFoundError:
-            return []
-        return [c for c in calls if cmd is None or c["cmd"] == cmd]
-
-    def journalctl_args(self):
-        """Arguments of the last journalctl run in the VM (through the wrapper in the Image)."""
-        call = self.calls("guest-exec")[-1]
-        self.assertEqual(call["path"], WRAPPER_PATH)
-        return call["arg"]
-
 
 class LogsTest(AgentboxTest):
     """#4: reading the journal through the guest agent."""
 
     def test_reads_current_boot_through_guest_agent(self):
-        self.scenario(responses=[{"entries": [entry("Orca ready")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry("Orca ready")]}])
         code, out, _ = self.run_agentbox("logs", "priv")
         self.assertEqual(code, 0)
         self.assertIn("priv orca[42]: Orca ready", out)
-        args = self.journalctl_args()
+        args = self.journalctl_in_vm()
         self.assertIn("--boot=0", args)
         self.assertIn("--lines=200", args)
         self.assertIn("--output=json", args)
@@ -116,10 +82,10 @@ class LogsTest(AgentboxTest):
 
     def test_runs_only_the_journal_wrapper_in_the_vm(self):
         self.run_agentbox("logs", "priv")
-        self.assertEqual({c["path"] for c in self.calls("guest-exec")}, {WRAPPER_PATH})
+        self.assertEqual({c["path"] for c in self.calls("guest-exec")}, {JOURNAL_WRAPPER})
 
     def test_strips_control_characters(self):
-        self.scenario(responses=[{"entries": [entry("\x1b[31mred\x07 and\x9b2J \u202enext\nsecond line")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry("\x1b[31mred\x07 and\x9b2J \u202enext\nsecond line")]}])
         code, out, _ = self.run_agentbox("logs", "priv")
         self.assertEqual(code, 0)
         for bad in ("\x1b", "\x07", "\x9b", "\u202e"):
@@ -129,28 +95,28 @@ class LogsTest(AgentboxTest):
         self.assertNotIn("[31m", out)
 
     def test_hides_pairing_codes(self):
-        self.scenario(responses=[{"entries": [entry(f"Pairing: {CODE}")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(f"Pairing: {CODE}")]}])
         code, out, _ = self.run_agentbox("logs", "priv")
         self.assertEqual(code, 0)
         self.assertNotIn("Ab3_x-9", out)
         self.assertIn("orca://pair?[hidden]", out)
 
     def test_hides_pairing_codes_in_any_case(self):
-        self.scenario(responses=[{"entries": [entry("open ORCA://Pair?Code=Zz9yy here")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry("open ORCA://Pair?Code=Zz9yy here")]}])
         _, out, _ = self.run_agentbox("logs", "priv")
         self.assertNotIn("Zz9yy", out)
 
     def test_hides_url_encoded_pairing_codes(self):
         # Orca also prints the code inside its web client URL, percent-encoded
         msg = "Web client URL: http://192.0.2.8:6802/web-index.html#pairing=orca%3A%2F%2Fpair%3Fcode%3DZz9yy"
-        self.scenario(responses=[{"entries": [entry(msg), entry("ORCA%3a%2f%2fPAIR%3fcode%3dQq1")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(msg), vm_log_entry("ORCA%3a%2f%2fPAIR%3fcode%3dQq1")]}])
         _, out, _ = self.run_agentbox("logs", "priv")
         self.assertNotIn("Zz9yy", out)
         self.assertNotIn("Qq1", out)
 
     def test_invisible_characters_cannot_fake_log_lines(self):
         # zero-width space, word joiner, line and paragraph separators
-        self.scenario(responses=[{"entries": [entry("ok\u200b\u2060\u2028Nov 03 root: fake\u2029end")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry("ok\u200b\u2060\u2028Nov 03 root: fake\u2029end")]}])
         _, out, _ = self.run_agentbox("logs", "priv")
         for ch in ("\u200b", "\u2060", "\u2028", "\u2029"):
             self.assertNotIn(ch, out)
@@ -158,7 +124,7 @@ class LogsTest(AgentboxTest):
 
     def test_colored_messages_stay_readable(self):
         msg = list(f"\u001b[31mfailed\u001b[0m to start".encode())
-        self.scenario(responses=[{"entries": [entry(msg)]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(msg)]}])
         _, out, _ = self.run_agentbox("logs", "priv")
         self.assertIn("failed to start", out)
         self.assertNotIn("binary data", out)
@@ -269,7 +235,7 @@ class WrapperTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("matchpathcon"), "needs SELinux tools")
     def test_lies_where_selinux_lets_the_guest_agent_run_it(self):
-        r = subprocess.run(["matchpathcon", WRAPPER_PATH], capture_output=True, text=True)
+        r = subprocess.run(["matchpathcon", JOURNAL_WRAPPER], capture_output=True, text=True)
         self.assertIn("virt_qemu_ga_unconfined_exec_t", r.stdout)
 
 
@@ -277,16 +243,16 @@ class PairTest(AgentboxTest):
     """#5: the Pairing code through the guest agent."""
 
     def test_returns_code(self):
-        self.scenario(responses=[{"entries": [entry(f"Pairing: {CODE}")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(f"Pairing: {CODE}")]}])
         code, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(code, 0)
         self.assertEqual(out, CODE + "\n")
-        args = self.journalctl_args()
+        args = self.journalctl_in_vm()
         self.assertIn("--unit=agentbox-orca.service", args)
         self.assertIn("--boot=0", args)
 
     def test_returns_newest_code(self):
-        self.scenario(responses=[{"entries": [entry(f"Pairing: {OLD}"), entry(f"Pairing: {CODE}")]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(f"Pairing: {OLD}"), vm_log_entry(f"Pairing: {CODE}")]}])
         _, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(out, CODE + "\n")
 
@@ -323,14 +289,14 @@ class PairTest(AgentboxTest):
 
     def test_ignores_lookalikes(self):
         self.scenario(responses=[{"entries": [
-            entry(f"Pairing: {CODE}"),
-            entry("orca://pair?token=abc orca://pair?code= orca://pairing?code=x"),
+            vm_log_entry(f"Pairing: {CODE}"),
+            vm_log_entry("orca://pair?token=abc orca://pair?code= orca://pairing?code=x"),
         ]}])
         _, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(out, CODE + "\n")
 
     def test_retries_until_orca_printed_a_code(self):
-        self.scenario(responses=[{"stdout": "", "exitcode": 1}, {"entries": [entry(f"Pairing: {CODE}")]}])
+        self.scenario(responses=[{"stdout": "", "exitcode": 1}, {"entries": [vm_log_entry(f"Pairing: {CODE}")]}])
         code, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(code, 0)
         self.assertEqual(out, CODE + "\n")
@@ -355,20 +321,20 @@ class PairTest(AgentboxTest):
     def test_finds_a_colored_code(self):
         # journalctl hands messages with control characters over as a list of bytes
         msg = list(f"\u001b[32mPairing: {CODE}\u001b[0m".encode())
-        self.scenario(responses=[{"entries": [entry(msg)]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(msg)]}])
         code, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(code, 0)
         self.assertEqual(out, CODE + "\n")
 
     def test_starts_a_stopped_vm(self):
-        self.scenario(state="shut off", responses=[{"entries": [entry(f"Pairing: {CODE}")]}])
+        self.scenario(state="shut off", responses=[{"entries": [vm_log_entry(f"Pairing: {CODE}")]}])
         code, out, _ = self.run_agentbox("pair", "priv")
         self.assertEqual(code, 0)
         self.assertEqual(out, CODE + "\n")
         self.assertEqual(len(self.calls("start")), 1)
 
     def test_idle_vm_is_not_started_again(self):
-        self.scenario(state="idle", responses=[{"entries": [entry(f"Pairing: {CODE}")]}])
+        self.scenario(state="idle", responses=[{"entries": [vm_log_entry(f"Pairing: {CODE}")]}])
         code, out, err = self.run_agentbox("pair", "priv")
         self.assertEqual((code, out, err), (0, CODE + "\n", ""))
         self.assertEqual(self.calls("start"), [])
@@ -382,7 +348,7 @@ class FilterTest(AgentboxTest):
             "logs", "priv", "--unit", "podman.service", "--priority", "err", "--since", "-1h",
             "--until", "2026-10-29 10:00", "--grep", "timeout", "--lines", "50")
         self.assertEqual(code, 0)
-        args = self.journalctl_args()
+        args = self.journalctl_in_vm()
         for a in ("--unit=podman.service", "--priority=err", "--since=-1h", "--until=2026-10-29 10:00:00 UTC",
                   "--grep=timeout", "--lines=50", "--boot=0"):
             self.assertIn(a, args)
@@ -390,27 +356,27 @@ class FilterTest(AgentboxTest):
     def test_equals_form_is_accepted(self):
         code, _, _ = self.run_agentbox("logs", "priv", "--unit=sshd.service", "--lines=5")
         self.assertEqual(code, 0)
-        self.assertIn("--unit=sshd.service", self.journalctl_args())
+        self.assertIn("--unit=sshd.service", self.journalctl_in_vm())
 
     def test_local_times_are_sent_as_utc(self):
         self.run_agentbox_env({"TZ": "Europe/Berlin"}, "logs", "priv", "--since", "2026-11-03 10:00",
                               "--until", "2026-11-03T11:30:15")
-        args = self.journalctl_args()
+        args = self.journalctl_in_vm()
         self.assertIn("--since=2026-11-03 09:00:00 UTC", args)
         self.assertIn("--until=2026-11-03 10:30:15 UTC", args)
 
     def test_relative_times_pass_unchanged(self):
         self.run_agentbox("logs", "priv", "--since", "-2h")
-        self.assertIn("--since=-2h", self.journalctl_args())
+        self.assertIn("--since=-2h", self.journalctl_in_vm())
 
     def test_all_boots(self):
         self.run_agentbox("logs", "priv", "--boot", "all")
-        self.assertFalse([a for a in self.journalctl_args() if a.startswith("--boot")])
+        self.assertFalse([a for a in self.journalctl_in_vm() if a.startswith("--boot")])
 
     def test_search_starting_with_dash_stays_a_value(self):
         code, _, _ = self.run_agentbox("logs", "priv", "--grep", "-x")
         self.assertEqual(code, 0)
-        self.assertIn("--grep=-x", self.journalctl_args())
+        self.assertIn("--grep=-x", self.journalctl_in_vm())
 
     def test_rejects_invalid_values(self):
         cases = [
@@ -436,8 +402,8 @@ class JsonTest(AgentboxTest):
 
     def test_contract(self):
         self.scenario(responses=[{"entries": [
-            entry("eins", __CURSOR="c1"),
-            entry("zwei", __CURSOR="c2", PRIORITY="3", _SYSTEMD_UNIT=None, _SYSTEMD_USER_UNIT="app.service"),
+            vm_log_entry("eins", __CURSOR="c1"),
+            vm_log_entry("zwei", __CURSOR="c2", PRIORITY="3", _SYSTEMD_UNIT=None, _SYSTEMD_USER_UNIT="app.service"),
         ]}])
         data = self.logs_json()
         self.assertEqual(data["vm"], "priv")
@@ -456,37 +422,37 @@ class JsonTest(AgentboxTest):
         self.assertIsNone(data["cursor"])
 
     def test_binary_and_long_messages(self):
-        self.scenario(responses=[{"entries": [entry([104, 105, 0, 255]), entry("x" * 9000)]}])
+        self.scenario(responses=[{"entries": [vm_log_entry([104, 105, 0, 255]), vm_log_entry("x" * 9000)]}])
         binary, long = self.logs_json()["entries"]
         self.assertEqual(binary["message"], "[binary data]")
         self.assertLess(len(long["message"]), 8300)
         self.assertTrue(long["message"].endswith("[truncated]"))
 
     def test_every_field_is_length_limited(self):
-        self.scenario(responses=[{"entries": [entry("m", _SYSTEMD_UNIT="u" * 5000, SYSLOG_IDENTIFIER="i" * 5000,
+        self.scenario(responses=[{"entries": [vm_log_entry("m", _SYSTEMD_UNIT="u" * 5000, SYSLOG_IDENTIFIER="i" * 5000,
                                                     _BOOT_ID="b" * 5000)]}])
         e = self.logs_json()["entries"][0]
         for key in ("unit", "identifier", "boot"):
             self.assertLess(len(e[key]), 600, key)
 
     def test_hostile_output_stays_valid(self):
-        stdout = ("not json\n" + json.dumps(entry("a\ud800b\x1b")) + "\n" + "[" * 100000 + "\n"
-                  + json.dumps(entry("ok", SYSLOG_IDENTIFIER=f"x\x1b{CODE}")) + "\n{\"MESSAGE\": ")
+        stdout = ("not json\n" + json.dumps(vm_log_entry("a\ud800b\x1b")) + "\n" + "[" * 100000 + "\n"
+                  + json.dumps(vm_log_entry("ok", SYSLOG_IDENTIFIER=f"x\x1b{CODE}")) + "\n{\"MESSAGE\": ")
         self.scenario(responses=[{"stdout": stdout}])
         entries = self.logs_json()["entries"]
         self.assertEqual([e["message"] for e in entries], ["ab", "ok"])
         self.assertEqual(entries[1]["identifier"], "xorca://pair?[hidden]")
 
     def test_truncation_is_reported(self):
-        self.scenario(responses=[{"entries": [entry("eins")], "truncated": True}])
+        self.scenario(responses=[{"entries": [vm_log_entry("eins")], "truncated": True}])
         self.assertTrue(self.logs_json()["truncated"])
         _, _, err = self.run_agentbox("logs", "priv")
         self.assertIn("output truncated", err)
 
     def test_after_cursor(self):
-        self.scenario(responses=[{"entries": [entry(str(i), __CURSOR=f"c{i}") for i in range(5)]}])
+        self.scenario(responses=[{"entries": [vm_log_entry(str(i), __CURSOR=f"c{i}") for i in range(5)]}])
         data = self.logs_json("--after-cursor", "s=1a;i=7;b=b1", "--lines", "3")
-        args = self.journalctl_args()
+        args = self.journalctl_in_vm()
         self.assertIn("--after-cursor=s=1a;i=7;b=b1", args)
         self.assertFalse([a for a in args if a.startswith("--lines")])
         self.assertEqual([e["message"] for e in data["entries"]], ["0", "1", "2"])

@@ -52,6 +52,8 @@ IMAGES = "var/lib/agentbox/images"
 BUILDS = "var/lib/agentbox/builds"
 # The Base image's Build the VMs of add_vms() run on
 BASE_BUILD = f"{IMAGES}/base-20261101.qcow2"
+# the wrapper in the Image through which agentbox runs journalctl in a VM (journalctl_in_vm)
+JOURNAL_WRAPPER = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-journal"
 # VMs tests create: libvirt does not know them beforehand (NewVms)
 NEW_VMS = ("lab", "lab2", "lab3", "lab4", "lab5", "research-project")
 # the archive of lab's Data disk, as delete names it
@@ -92,6 +94,32 @@ def journal_entry(ident, message, age, **fields):
     return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c-{ident}-{age}",
             "_BOOT_ID": "b1", "PRIORITY": "5", "SYSLOG_IDENTIFIER": ident, "MESSAGE": message,
             **writer(ident, fields.get("AGENTBOX_KIND")), **fields}
+
+
+def read_back(entry, age=0, cursor="c1"):
+    """An entry a stand-in journald received (fake_journald.py: what the CLI or the Control Room
+    recorded) as journalctl reads it back from the Host's journal, `age` seconds old: with its
+    time, cursor and boot, and the fields journald adds for its writer."""
+    return {**entry, "__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": cursor,
+            "_BOOT_ID": "b1", **writer(entry["SYSLOG_IDENTIFIER"], entry.get("AGENTBOX_KIND"))}
+
+
+def vm_log_entry(message, **fields):
+    """A record of a VM's own journal as journalctl in the VM prints it (-o json), which the guest
+    agent hands over (fake_virsh.py: the "entries" of a guest-exec's response)."""
+    e = {
+        "MESSAGE": message,
+        "__REALTIME_TIMESTAMP": "1761732000123456",
+        "__CURSOR": "s=1a;i=7;b=b1",
+        "_BOOT_ID": "b1",
+        "PRIORITY": "6",
+        "SYSLOG_IDENTIFIER": "orca",
+        "_SYSTEMD_UNIT": "agentbox-orca.service",
+        "_HOSTNAME": "priv",
+        "_PID": "42",
+    }
+    e.update(fields)
+    return e
 
 
 def build_line(n, message, at, unit="agentbox-build@base.service"):
@@ -372,6 +400,12 @@ class Host:
         except FileNotFoundError:
             return []
         return [c for c in calls if cmd is None or c["cmd"] == cmd]
+
+    def journalctl_in_vm(self):
+        """The arguments of the last journalctl run in a VM (through the wrapper in the Image)."""
+        call = self.calls("guest-exec")[-1]
+        self.assertEqual(call["path"], JOURNAL_WRAPPER)
+        return call["arg"]
 
     def forget_calls(self):
         if os.path.exists(os.path.join(self.dir, "calls.jsonl")):
