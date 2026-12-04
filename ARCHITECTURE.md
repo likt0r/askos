@@ -1202,7 +1202,8 @@ Host after every Build
     never unpacks it), then `podman save --format oci-archive` into its output directory. The
     images it builds on go in from the Host's storage (`skopeo copy` to an OCI archive): it pulls
     nothing from a registry for them.
-  - **The import**: root imports the image with `skopeo copy oci:<directory>
+  - **The import** (`agentbox/archive_import.py`):
+    root imports the image with `skopeo copy oci:<directory>
     containers-storage:localhost/agentbox/<image>:<build>`, under the name the Host chose for the
     Build, never one the archive names: `podman load` takes the name from the archive, so a
     crafted archive could retag the current Base Build, the pinned fedora-bootc or any other image

@@ -36,7 +36,7 @@ from test_recipes import RecipeTest, archive, file  # noqa: E402
 from test_registry import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import build_vm, build_vm_run, generate, images, virsh  # noqa: E402
+from agentbox import archive_import, build_vm, build_vm_run, generate, images, virsh  # noqa: E402
 
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
@@ -328,7 +328,7 @@ class BuildInVmTest(BuildVmTest):
         self.assertFalse(os.path.exists(self.image_store(f"localhost/agentbox/base:{new['build']}")))
         self.assertEqual(self.creates(), [f"agentbox-buildvm-{self.ident()}"])
         self.assertFalse(os.path.lexists(self.path(f"{BUILD_VM}/import-base-{new['build']}")))
-        self.assertEqual(images.IMPORT_FACTOR, 3)
+        self.assertEqual(archive_import.IMPORT_FACTOR, 3)
 
     def test_without_room_to_import_the_archive_the_build_fails_before_skopeo(self):
         """skopeo unpacks the archive on the build VMs' filesystem and its layers into the Host's
@@ -1269,7 +1269,7 @@ class DerivedTest(RecipeTest, BuildVmTest):
 
 PARENT = """import os, sys, time
 sys.path.insert(0, sys.argv[1])
-from agentbox import images
+from agentbox import archive_import
 
 
 def work(pidfile):
@@ -1279,12 +1279,12 @@ def work(pidfile):
     time.sleep(60)
 
 
-images._in_child(work, sys.argv[2])
+archive_import._in_child(work, sys.argv[2])
 """
 
 
 class ArchiveChildTest(unittest.TestCase):
-    """The child that reads and copies a build VM's archive (images._in_child, as root, up to
+    """The child that reads and copies a build VM's archive (archive_import._in_child, as root, up to
     30 minutes of CPU) never outlives the Build run that forked it."""
 
     def setUp(self):
