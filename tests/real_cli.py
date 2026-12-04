@@ -14,23 +14,29 @@ CLI as its agentbox), so both lay out the state the CLI finds the same way:
   <dir>/calls.jsonl     what they were called with, {"cmd": ..., "argv": [...]} per call
 
 Host is a mixin for a TestCase that sets self.dir and self.root (<dir>/root) and calls
-lay_out() before the CLI runs.
+lay_out() before the CLI runs; NewVms, before it, leaves the VMs a test creates (NEW_VMS)
+unknown to libvirt.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import base64
+import hashlib
 import json
 import os
+import re
 import stat
+import struct
 import subprocess
 import sys
 import time
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
 import vm_records  # noqa: E402
+from agentbox import sshkeys  # noqa: E402
 from journal_writers import proxy, writer  # noqa: E402
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
 TESTS = os.path.join(REPO, "tests")
 # the directories a Host has before its first VM, and the programs agentbox runs most
@@ -43,6 +49,10 @@ PROGRAMS = (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"), ("syst
 SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
 # The Base image's Build the VMs of add_vms() run on
 BASE_BUILD = "var/lib/agentbox/images/base-20261101.qcow2"
+# VMs tests create: libvirt does not know them beforehand (NewVms)
+NEW_VMS = ("lab", "lab2", "lab3", "lab4", "lab5", "research-project")
+# the archive of lab's Data disk, as delete names it
+ARCHIVED = re.compile(r"lab-data-\d{8}T\d{6}Z(-\d+)?\.qcow2")
 
 
 def fake(path, program):
@@ -136,6 +146,92 @@ def github_knows(directory, app_id, public_key, **scenario):
     key (a path); scenario as that file describes it."""
     with open(os.path.join(directory, "github.json"), "w") as f:
         json.dump({"app_id": app_id, "public_key": public_key, **scenario}, f)
+
+
+# --- SSH keys (agentbox/sshkeys.py) ---
+
+# a key and its fingerprint as `ssh-keygen -lf` gives it
+LAPTOP = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f laptop"
+LAPTOP_FP = "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+
+
+def ssh_string(data):
+    return struct.pack(">I", len(data)) + data
+
+
+# the base point of each curve (FIPS 186-4, D.1.2), for ECDSA keys that are points on it
+GENERATOR = {
+    "nistp256": (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+                 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5),
+    "nistp384": (0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7,
+                 0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f),
+    "nistp521": (0xc6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66,
+                 0x11839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650),
+}
+
+
+def ec_point(curve, k):
+    """k times the curve's base point, uncompressed (0x04, x, y): a public key OpenSSH takes."""
+    p = sshkeys.CURVES[curve][0]
+
+    def plus(a, b):
+        if a is None or b is None:
+            return a or b
+        if a[0] == b[0] and (a[1] + b[1]) % p == 0:
+            return None
+        slope = ((3 * a[0] * a[0] - 3) * pow(2 * a[1], -1, p) if a == b
+                 else (b[1] - a[1]) * pow(b[0] - a[0], -1, p)) % p
+        x = (slope * slope - a[0] - b[0]) % p
+        return x, (slope * (a[0] - x) - a[1]) % p
+
+    point, step = None, GENERATOR[curve]
+    while k:
+        if k & 1:
+            point = plus(point, step)
+        step, k = plus(step, step), k >> 1
+    size = (p.bit_length() + 7) // 8
+    return b"\x04" + point[0].to_bytes(size, "big") + point[1].to_bytes(size, "big")
+
+
+def line_of(kind, *parts):
+    blob = ssh_string(kind.encode()) + b"".join(ssh_string(p) for p in parts)
+    return f"{kind} {base64.b64encode(blob).decode()}"
+
+
+def key(kind="ssh-ed25519", seed=1, bits=3072, comment="", application=b"ssh:"):
+    """A public key line of this type (made up, of the right form; an ECDSA key a point on its
+    curve)."""
+    body = hashlib.sha512(str(seed).encode()).digest() * 8
+    if kind == "ssh-rsa":
+        n = int.from_bytes(body[:bits // 8], "big") | (1 << (bits - 1)) | 1
+        parts = [b"\x01\x00\x01", n.to_bytes(bits // 8 + 1, "big")]
+    elif kind in ("ssh-ed25519", "sk-ssh-ed25519@openssh.com"):
+        parts = [body[:32]] + ([application] if kind.startswith("sk-") else [])
+    elif kind == "ssh-dss":
+        parts = [body[:128], body[:20], body[:128], body[:128]]
+    else:
+        curve = kind.split("@")[0].rsplit("-", 1)[1]
+        parts = [curve.encode(), ec_point(curve, int.from_bytes(body[:32], "big"))] + (
+            [application] if kind.startswith("sk-") else [])
+    return line_of(kind, *parts) + (f" {comment}" if comment else "")
+
+
+def fingerprint(line):
+    """The SHA256 fingerprint of a key line, as ssh-keygen -lf gives it."""
+    blob = base64.b64decode(line.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+PHONE = key(seed=7, comment="phone")
+
+
+def in_libvirt(root, yes=True):
+    """etc/group under root with this user in the group libvirt (its gid among this login's
+    groups), or not: root and the members of libvirt may run ssh-config and sign-in-link."""
+    gid = os.getegid() if yes else max(os.getgroups() + [os.getegid()]) + 4711
+    os.makedirs(os.path.join(root, "etc"), exist_ok=True)
+    with open(os.path.join(root, "etc", "group"), "w") as f:
+        f.write(f"wheel:x:10:\nlibvirt:x:{gid}:\n")
 
 
 def store_allowlist(conf, *entries):
@@ -255,3 +351,13 @@ class Host:
                 with open(p, "rb") as f:
                     files[os.path.relpath(p, self.root)] = (f.read(), stat.S_IMODE(os.stat(p).st_mode))
         return files
+
+
+class NewVms:
+    """A mixin before Host: its scenario leaves the VMs of NEW_VMS undefined in libvirt, so a test
+    can create them; the scenario's own "vms" go on top."""
+
+    def scenario(self, **s):
+        vms = {name: {"defined": False} for name in NEW_VMS}
+        vms.update(s.pop("vms", {}))
+        super().scenario(vms=vms, **s)

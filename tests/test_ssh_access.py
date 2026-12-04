@@ -18,7 +18,6 @@ Run from the repo root: python3 -m unittest discover -s tests
 """
 import base64
 import fcntl
-import hashlib
 import html
 import importlib.machinery
 import importlib.util
@@ -37,7 +36,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from real_cli import AGENTBOX, REPO  # noqa: E402
+from real_cli import (AGENTBOX, LAPTOP, LAPTOP_FP, PHONE, REPO, ec_point, fingerprint, in_libvirt,  # noqa: E402
+                      key, line_of, ssh_string)
 from test_vms import VmsTest  # noqa: E402
 
 sys.path.insert(0, REPO)
@@ -56,76 +56,12 @@ WRAPPER = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-ssh"
 AGENTBOX_SSH = os.path.join(REPO, "vm", "files", WRAPPER.lstrip("/"))
 PENDING = "var/lib/agentbox/pending/ssh-{}"
 DONE = "guest-setup: context work, Orca port 6801, the Host at 10.77.1.1\n"     # its last line
-# a key and its fingerprint as `ssh-keygen -lf` gives it
-LAPTOP = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f laptop"
-LAPTOP_FP = "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
 # the firewall rules of the SSH ports in Network mode (the home network of vm_records.NETWORK_HOST):
 # the same zone and priorities as those of the Orca ports
 SSH_RULES = ['rule priority="-110" family="ipv4" source address="192.0.2.0/24" port port="2201-2454" protocol="tcp" '
              'accept',
              'rule priority="-100" family="ipv4" port port="2201-2454" protocol="tcp" reject',
              'rule priority="-100" family="ipv6" port port="2201-2454" protocol="tcp" reject']
-
-
-def ssh_string(data):
-    return struct.pack(">I", len(data)) + data
-
-
-# the base point of each curve (FIPS 186-4, D.1.2), for ECDSA keys that are points on it
-GENERATOR = {
-    "nistp256": (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
-                 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5),
-    "nistp384": (0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7,
-                 0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f),
-    "nistp521": (0xc6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66,
-                 0x11839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650),
-}
-
-
-def ec_point(curve, k):
-    """k times the curve's base point, uncompressed (0x04, x, y): a public key OpenSSH takes."""
-    p = sshkeys.CURVES[curve][0]
-
-    def plus(a, b):
-        if a is None or b is None:
-            return a or b
-        if a[0] == b[0] and (a[1] + b[1]) % p == 0:
-            return None
-        slope = ((3 * a[0] * a[0] - 3) * pow(2 * a[1], -1, p) if a == b
-                 else (b[1] - a[1]) * pow(b[0] - a[0], -1, p)) % p
-        x = (slope * slope - a[0] - b[0]) % p
-        return x, (slope * (a[0] - x) - a[1]) % p
-
-    point, step = None, GENERATOR[curve]
-    while k:
-        if k & 1:
-            point = plus(point, step)
-        step, k = plus(step, step), k >> 1
-    size = (p.bit_length() + 7) // 8
-    return b"\x04" + point[0].to_bytes(size, "big") + point[1].to_bytes(size, "big")
-
-
-def line_of(kind, *parts):
-    blob = ssh_string(kind.encode()) + b"".join(ssh_string(p) for p in parts)
-    return f"{kind} {base64.b64encode(blob).decode()}"
-
-
-def key(kind="ssh-ed25519", seed=1, bits=3072, comment="", application=b"ssh:"):
-    """A public key line of this type (made up, of the right form; an ECDSA key a point on its
-    curve)."""
-    body = hashlib.sha512(str(seed).encode()).digest() * 8
-    if kind == "ssh-rsa":
-        n = int.from_bytes(body[:bits // 8], "big") | (1 << (bits - 1)) | 1
-        parts = [b"\x01\x00\x01", n.to_bytes(bits // 8 + 1, "big")]
-    elif kind in ("ssh-ed25519", "sk-ssh-ed25519@openssh.com"):
-        parts = [body[:32]] + ([application] if kind.startswith("sk-") else [])
-    elif kind == "ssh-dss":
-        parts = [body[:128], body[:20], body[:128], body[:128]]
-    else:
-        curve = kind.split("@")[0].rsplit("-", 1)[1]
-        parts = [curve.encode(), ec_point(curve, int.from_bytes(body[:32], "big"))] + (
-            [application] if kind.startswith("sk-") else [])
-    return line_of(kind, *parts) + (f" {comment}" if comment else "")
 
 
 def ssh_parts(line):
@@ -154,11 +90,6 @@ def fwcfg_ssh():
     finally:
         sys.dont_write_bytecode = dont_write
     return module
-
-
-def fingerprint(line):
-    blob = base64.b64decode(line.split()[1])
-    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
 class SshTest(VmsTest):
@@ -865,13 +796,7 @@ class SshConfigTest(SshTest):
 
     def setUp(self):
         super().setUp()
-        self.in_libvirt(True)
-
-    def in_libvirt(self, yes):
-        gid = os.getegid() if yes else max(os.getgroups() + [os.getegid()]) + 4711
-        os.makedirs(self.path("etc"), exist_ok=True)
-        with open(self.path("etc/group"), "w") as f:
-            f.write(f"wheel:x:10:\nlibvirt:x:{gid}:\n")
+        in_libvirt(self.root)
 
     def public(self, vm="work"):
         """The host key's public line, from the secret the Host keeps."""
@@ -1005,7 +930,7 @@ class SshConfigTest(SshTest):
 
     def test_only_root_and_the_members_of_libvirt(self):
         self.ok("set-ssh", "work", "on")
-        self.in_libvirt(False)
+        in_libvirt(self.root, False)
         for args in (("ssh-config",), ("ssh-config", "--json")):
             code, out, err = self.run_agentbox(*args)
             self.assertEqual((code, out), (1, ""), err)
@@ -1014,7 +939,7 @@ class SshConfigTest(SshTest):
         self.assertEqual(json.loads(err)["error"], "sudo_failed")
         os.remove(self.path("etc/group"))
         self.assertEqual(self.run_agentbox("ssh-config")[0], 1)
-        self.in_libvirt(True)
+        in_libvirt(self.root)
         self.assertTrue(self.ok("ssh-config").startswith("Host work.agentbox\n"))
 
     def test_usage(self):
@@ -2146,7 +2071,6 @@ class WrapperTest(unittest.TestCase):
 
 # --- copying keys from another VM, adding one's own (#132) --------------------------------------
 
-PHONE = key(seed=7, comment="phone")
 DESK = key("ecdsa-sha2-nistp256", seed=8, comment="desk")
 
 
@@ -2508,7 +2432,7 @@ class ControlRoomCallerTest(SshTest):
 
     def setUp(self):
         super().setUp()
-        SshConfigTest.in_libvirt(self, True)      # as root through sudo: ssh-config lets it in
+        in_libvirt(self.root)      # as root through sudo: ssh-config lets it in
         self.home = os.path.join(self.dir, "home")
         os.makedirs(os.path.join(self.home, ".ssh"))
 
