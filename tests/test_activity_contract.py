@@ -292,7 +292,7 @@ def recorded_actions():
                 actions.add(getattr(activity, action.attr))     # a constant of activity.py (alert.paused)
             elif ast.unparse(action) == "f'maintenance.{step}'":     # a step of the Maintenance window
                 actions |= {f"maintenance.{step}" for step, _, _ in maintenance.STEPS}
-            else:       # build.<status> of a Build that failed or was rejected (images._Failed)
+            else:       # build.<status> of a Build that failed or was rejected (build_record.Failed)
                 assert ast.unparse(action) == "f'build.{f.status}'", ast.unparse(action)
                 actions |= {"build.failed", "build.rejected"}
     return actions

@@ -44,7 +44,8 @@ back to the Host: when a build VM cannot run (no KVM, not enough memory, libvirt
 the Build fails with that reason.
 
 Anything failing leaves the previous Build in use and is recorded in Activity (kind
-build) with the reason. Builds run one at a time.
+build) with the reason. Builds run one at a time. Each Build has a record (build_record.py),
+saved as it goes through its steps.
 
 An Update (#104) is a Build of one Image followed by a Reset of the VMs the owner picked
 (`agentbox build <image> --reset <vm>...`): when the Build became the current one, each
@@ -85,9 +86,10 @@ import sys
 import threading
 import time
 
-from . import activity, build_vm, build_vm_run, digests, footprint, guest, options, paths, programs, registry, safeguards
-from . import settings, state_files, times, version
+from . import activity, build_record, build_vm, build_vm_run, digests, footprint, guest
+from . import options, paths, programs, registry, safeguards, settings, state_files, times, version
 from . import states, versions, vm_change
+from .build_record import Failed
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import SECRET, clean, entry, redact
@@ -96,7 +98,6 @@ BASE = "base"
 NAME = settings.IMAGE                                  # also the names of default_image
 BUILD_ID = settings.BUILD_ID
 DISK = re.compile(rf"({NAME.pattern})-({BUILD_ID.pattern})\.qcow2")
-RECORD = re.compile(rf"({NAME.pattern})-({BUILD_ID.pattern})\.json")
 USABLE = ("ok", "migrated")
 STATUS = {"ok": "ok", "migrated": "from before", "running": "running", "failed": "failed",
           "rejected": "rejected", "missing": "file missing"}
@@ -154,16 +155,8 @@ def unit(target):
     return f"agentbox-build@{target}.service"
 
 
-def build_file(image, build):
-    return os.path.join(paths.IMAGES, f"{image}-{build}.qcow2")
-
-
 def current_link(image):
     return os.path.join(paths.IMAGES, f"{image}.qcow2")
-
-
-def record_file(image, build):
-    return os.path.join(paths.BUILDS, f"{image}-{build}.json")
 
 
 def _order(build):
@@ -186,23 +179,6 @@ def _build_id(build):
 
 
 # --- what is on the Host --------------------------------------------------------------
-
-def build_records():
-    out = []
-    for n in state_files.listdir(paths.BUILDS, fail=False):
-        m = RECORD.fullmatch(n)
-        if not m:
-            continue
-        rec = state_files.json_object(os.path.join(paths.BUILDS, n))
-        if rec is not None and rec.get("image") == m.group(1) and rec.get("build") == m.group(2):
-            out.append(rec)
-    return out
-
-
-def _save(rec):
-    state_files.directory(paths.BUILDS, 0o700, only_new=True)
-    state_files.write_json(record_file(rec["image"], rec["build"]), rec, ensure_ascii=False)
-
 
 def current(image):
     """The id of the Image's current Build (where images/<image>.qcow2 points), or None."""
@@ -230,7 +206,7 @@ def builds():
     """Every Build on the Host: {image: {build: info}} from the records and the disk files.
     A disk without a record was built before Builds were recorded ("migrated")."""
     out = {}
-    for rec in build_records():
+    for rec in build_record.records():
         out.setdefault(rec["image"], {})[rec["build"]] = dict(rec, file=None, size=None)
     for n in state_files.listdir(paths.IMAGES, fail=False):
         m = DISK.fullmatch(n)
@@ -299,7 +275,7 @@ def disk_for(rec):
     current Build of its Image."""
     image, build = rec["image"], rec["build"]
     if build:
-        path = build_file(image, build)
+        path = build_record.build_file(image, build)
         info = builds().get(image, {}).get(build)
         if not info or not info["file"] or info["status"] not in USABLE:
             die(f"{rec['name']}: Build {build} of Image {image} does not exist (agentbox images)",
@@ -330,29 +306,21 @@ def prune(image, say):
         for b in disks:
             if b in keep or found[b]["file"] in used or (image, b) in pins:
                 continue
-            state_files.remove(build_file(image, b), fail=False)
-            state_files.remove(record_file(image, b), fail=False)
+            state_files.remove(build_record.build_file(image, b), fail=False)
+            state_files.remove(build_record.record_file(image, b), fail=False)
             removed.append(b)
             say(f"Old Build removed: {image}-{b}")
         failed = sorted((b for b, i in found.items() if i["status"] in ("failed", "rejected")), key=_order,
                         reverse=True)
         for b in failed[kept:]:
-            state_files.remove(record_file(image, b), fail=False)
+            state_files.remove(build_record.record_file(image, b), fail=False)
     return removed
 
 
 # --- running podman --------------------------------------------------------------------
 
-class _Failed(Exception):
-    """A Build that does not become a Build: status "failed" or "rejected"."""
-
-    def __init__(self, message, status="failed", problems=()):
-        super().__init__(message)
-        self.message, self.status, self.problems = message, status, list(problems)
-
-
 def _podman(*args, capture=False, timeout=600, what=None, input=None):
-    """podman with its output in the Build's journal (or captured); _Failed when it fails."""
+    """podman with its output in the Build's journal (or captured); Failed when it fails."""
     sys.stdout.flush()
     binary = isinstance(input, (bytes, bytearray))
     try:
@@ -360,12 +328,12 @@ def _podman(*args, capture=False, timeout=600, what=None, input=None):
                            stderr=subprocess.PIPE if capture else None, text=not binary,
                            errors=None if binary else "replace", timeout=timeout)
     except FileNotFoundError:
-        raise _Failed("podman is missing")
+        raise Failed("podman is missing")
     except subprocess.TimeoutExpired:
-        raise _Failed(f"{what or 'podman ' + args[0]}: time limit exceeded")
+        raise Failed(f"{what or 'podman ' + args[0]}: time limit exceeded")
     if r.returncode != 0:
         detail = clean((r.stderr or "").strip(), False)[-200:] if capture else ""
-        raise _Failed(f"{what or 'podman ' + args[0]} failed (exit {r.returncode})" + (f": {detail}" if detail else ""))
+        raise Failed(f"{what or 'podman ' + args[0]} failed (exit {r.returncode})" + (f": {detail}" if detail else ""))
     return r.stdout if capture else None
 
 
@@ -428,13 +396,13 @@ def progress(rec):
 
 def _podman_build(*args, rec, input=None):
     """podman build with its output passed on to the Build's journal line by line, the latest
-    STEP line of it in the running Build's record (`progress`); _Failed when it fails."""
+    STEP line of it in the running Build's record (`progress`); Failed when it fails."""
     sys.stdout.flush()
     try:
         proc = subprocess.Popen(["podman", "build", *args], stdin=subprocess.PIPE if input is not None else None,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError:
-        raise _Failed("podman is missing")
+        raise Failed("podman is missing")
 
     def relay():
         # reads to the end whatever happens: podman would wait on a full pipe
@@ -450,7 +418,7 @@ def _podman_build(*args, rec, input=None):
                 found = steps.take(chunk.decode("utf-8", "replace")) if line else None
                 if found:
                     rec["progress"] = found
-                    _save(rec)
+                    build_record.save(rec)
             except Exception as e:    # the progress is lost, never the output: keep draining
                 if not failed:
                     failed = True
@@ -479,9 +447,9 @@ def _podman_build(*args, rec, input=None):
         for t in threads:         # a process podman left behind may hold the pipe open
             t.join(timeout=30)
     if code is None:
-        raise _Failed("podman build: time limit exceeded")
+        raise Failed("podman build: time limit exceeded")
     if code != 0:
-        raise _Failed(f"podman build failed (exit {code})")
+        raise Failed(f"podman build failed (exit {code})")
 
 
 def _rmi(tag):
@@ -504,9 +472,9 @@ def _layers(tag):
         info = json.loads(_podman("image", "inspect", tag, capture=True, timeout=120))
         layers = info[0]["RootFS"]["Layers"]
     except (ValueError, LookupError, TypeError):
-        raise _Failed(f"podman image inspect {tag}: unexpected answer")
+        raise Failed(f"podman image inspect {tag}: unexpected answer")
     if not isinstance(layers, list) or not all(isinstance(l, str) for l in layers):
-        raise _Failed(f"podman image inspect {tag}: unexpected answer")
+        raise Failed(f"podman image inspect {tag}: unexpected answer")
     return layers
 
 
@@ -576,16 +544,16 @@ def _base_for_derived():
     build = current(BASE)
     rec = builds().get(BASE, {}).get(build) if build else None
     if not rec or rec["status"] != "ok" or not rec.get("safeguards"):
-        raise _Failed("the Base image has no checked Build, run agentbox build base first")
+        raise Failed("the Base image has no checked Build, run agentbox build base first")
     if not image_exists(CONTAINER.format(BASE, build)):
-        raise _Failed(f"the container image of the Base Build {build} is missing, run agentbox build base first")
+        raise Failed(f"the container image of the Base Build {build} is missing, run agentbox build base first")
     if not digests.valid(rec.get("fedora_bootc_digest")):
-        raise _Failed(f"the Base Build {build} records no digest of fedora-bootc, run agentbox build base first")
+        raise Failed(f"the Base Build {build} records no digest of fedora-bootc, run agentbox build base first")
     return build, rec
 
 
 def _check(image, tag, days, base):
-    """The safeguard check; _Failed("rejected") with every problem found. Returns the
+    """The safeguard check; Failed("rejected") with every problem found. Returns the
     manifest, the agents' versions and the versions of the tools (versions.in_image),
     which are None when they cannot be read: they never fail a Build."""
     problems = []
@@ -596,7 +564,7 @@ def _check(image, tag, days, base):
     root = _podman("image", "mount", tag, capture=True, timeout=300).strip()
     try:
         if not os.path.isabs(root) or not os.path.isdir(root):
-            raise _Failed("podman image mount: unexpected answer")
+            raise Failed("podman image mount: unexpected answer")
         found, manifest, agents = safeguards.check(root, days, base["safeguards"] if base else None)
         try:
             tools = versions.in_image(root) if not found else None
@@ -606,8 +574,8 @@ def _check(image, tag, days, base):
         programs.quietly(["podman", "image", "unmount", tag], 120)
     problems += found
     if problems:
-        raise _Failed(problems[0] + (f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""),
-                      "rejected", problems)
+        raise Failed(problems[0] + (f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""),
+                     "rejected", problems)
     return manifest, agents, tools
 
 
@@ -615,34 +583,24 @@ def _switch(image, build):
     """Make the Build the Image's current one: the link images/<image>.qcow2, in one rename."""
     link = current_link(image)
     if os.path.lexists(link) and not os.path.islink(link):
-        raise _Failed(f"{link} is a file, not a link; sort it out by hand first")
+        raise Failed(f"{link} is a file, not a link; sort it out by hand first")
     tmp = os.path.join(paths.IMAGES, f".{image}.qcow2.new")
     state_files.remove(tmp, fail=False)
-    os.symlink(os.path.basename(build_file(image, build)), tmp)
+    os.symlink(os.path.basename(build_record.build_file(image, build)), tmp)
     os.replace(tmp, link)
-
-
-def _stamp():
-    return time.strftime("%Y%m%d-%H%M%S")
 
 
 def _new_build(image, release, days, orca, playwright, pins, actor, unit_name, in_vm, recipe_sha256=None):
     """A new Build id and its first, running record, with the pinned digests of the run
     (`pins`: {name: digest}) and whether it runs in build VMs (`in_vm`, the Setting build_vm
     of the run); a derived Image's fedora-bootc is its Base Build's."""
-    build = _stamp()
-    while os.path.exists(record_file(image, build)) or os.path.exists(build_file(image, build)):
-        time.sleep(1)
-        build = _stamp()
-    rec = {"image": image, "build": build, "status": "running", "step": "build", "started": int(time.time()),
-           "finished": None, "release": release, "base_build": None, "recipe_sha256": recipe_sha256,
-           "package_min_age_days": days, "orca_version": orca or None,
-           "playwright_version": playwright or None,
-           "fedora_bootc_digest": pins["fedora-bootc"] if image == BASE else None,
-           "builder_digest": pins["bootc-image-builder"], "unit": unit_name,
-           "actor": actor, "agents": None, "tools": None, "problems": [], "error": None, "safeguards": None,
-           "container": False, "build_vm": in_vm}
-    _save(rec)
+    build = build_record.new_id(image)
+    rec = build_record.new(image, build, status="running", step="build", started=int(time.time()), finished=None,
+                           release=release, recipe_sha256=recipe_sha256, package_min_age_days=days,
+                           orca_version=orca or None, playwright_version=playwright or None,
+                           fedora_bootc_digest=pins["fedora-bootc"] if image == BASE else None,
+                           builder_digest=pins["bootc-image-builder"], unit=unit_name, actor=actor, build_vm=in_vm)
+    build_record.save(rec)
     return build, rec
 
 
@@ -658,7 +616,7 @@ def _build_container(image, src, release, days, orca, playwright, rec, tag, say,
             # the VM gets the platform image of the pin from the Host's storage, under a local name
             platform, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
             if why:
-                raise _Failed(why)
+                raise Failed(why)
             local = build_vm_run.FEDORA_BOOTC.format(rec["build"])
             _in_build_vm(image, rec, tag, [("FEDORA_BOOTC", local), ("PACKAGE_MIN_AGE_DAYS", days),
                                            ("ORCA_VERSION", orca), ("PLAYWRIGHT_VERSION", playwright)],
@@ -674,14 +632,14 @@ def _build_container(image, src, release, days, orca, playwright, rec, tag, say,
         raise recipe_data             # the Recipe could not be taken at the start of the run
     context = os.path.join(src, "vm", "images", image)
     if recipe_data is None and not os.path.isfile(os.path.join(context, "Containerfile")):
-        raise _Failed(f"Image {image} does not exist in Release {release} (vm/images/{image}/Containerfile)")
+        raise Failed(f"Image {image} does not exist in Release {release} (vm/images/{image}/Containerfile)")
     base_build, base = _base_for_derived()
     # a derived Image keeps the Base Build's safeguards, its package age included, its Orca, its
     # Playwright and its fedora-bootc
     days = base["package_min_age_days"]
     rec.update(base_build=base_build, package_min_age_days=days, orca_version=base.get("orca_version"),
                playwright_version=base.get("playwright_version"), fedora_bootc_digest=base["fedora_bootc_digest"])
-    _save(rec)
+    build_record.save(rec)
     say(f"== {image}: building the container image on the Base Build {base_build}")
     base_tag = CONTAINER.format(BASE, base_build)
     if recipe_data is not None:
@@ -707,7 +665,7 @@ def _vm_failed(f):
     """A build VM's failure as the Build's: with its stable code when the Host lacks what a build
     VM needs (no KVM, no checked image, not enough memory), recorded with that code; else its
     reason as text."""
-    return Fail(f.message, error=f.error, **f.params) if f.error else _Failed(f.message)
+    return Fail(f.message, error=f.error, **f.params) if f.error else Failed(f.message)
 
 
 def _in_build_vm(image, rec, tag, build_args, containerfile, context, hand_in, src, say):
@@ -722,11 +680,11 @@ def _in_build_vm(image, rec, tag, build_args, containerfile, context, hand_in, s
         found = steps.take(line)
         if found:
             rec["progress"] = found
-            _save(rec)
+            build_record.save(rec)
 
     def take(archive):
         rec.update(step="import")
-        _save(rec)
+        build_record.save(rec)
         _import(image, rec["build"], archive, tag, say)
 
     job = {"tag": tag, "build_args": [[k, str(v)] for k, v in build_args], "containerfile": containerfile}
@@ -768,8 +726,8 @@ def _import(image, build, archive, tag, say):
         say(f"== {image}: checking the build VM's image archive and taking its image's files out of it")
         answer = _in_child(_unpack, archive, layout, storage)
         if answer:
-            raise _Failed(answer["failed"] if "failed" in answer
-                          else f"the build VM's image archive is refused: {answer['refused']}")
+            raise Failed(answer["failed"] if "failed" in answer
+                         else f"the build VM's image archive is refused: {answer['refused']}")
         os.mkdir(tmp, 0o700)
         say(f"== {image}: importing the image as {tag}")
         _watched(["unshare", "--net", "--", "skopeo", "--tmpdir", tmp, "copy", "--quiet", f"oci:{layout}",
@@ -780,14 +738,14 @@ def _import(image, build, archive, tag, say):
 
 def _watched(argv, places):
     """The import's skopeo to its end, within IMPORT_SECONDS and while every filesystem of
-    `places` keeps IMPORT_RESERVE free; _Failed otherwise, skopeo killed."""
+    `places` keeps IMPORT_RESERVE free; Failed otherwise, skopeo killed."""
     import tempfile
     with tempfile.TemporaryFile() as err:
         try:
             p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                  env=dict(os.environ, LC_ALL="C"))
         except OSError as e:
-            raise _Failed(f"the build VM's image archive cannot be imported: {argv[0]}: {e.strerror or e}")
+            raise Failed(f"the build VM's image archive cannot be imported: {argv[0]}: {e.strerror or e}")
         deadline = time.monotonic() + IMPORT_SECONDS
         try:
             while True:
@@ -798,10 +756,10 @@ def _watched(argv, places):
                     pass
                 short = [path for path in places if _free_at(path)[1] < IMPORT_RESERVE]
                 if short:
-                    raise _Failed(f"the import of the build VM's image archive was stopped: less than "
-                                  f"{IMPORT_RESERVE} bytes free under {short[0]}")
+                    raise Failed(f"the import of the build VM's image archive was stopped: less than "
+                                 f"{IMPORT_RESERVE} bytes free under {short[0]}")
                 if time.monotonic() > deadline:
-                    raise _Failed(f"the import of the build VM's image archive does not end within {IMPORT_SECONDS} s")
+                    raise Failed(f"the import of the build VM's image archive does not end within {IMPORT_SECONDS} s")
         finally:
             if p.poll() is None:
                 p.kill()
@@ -809,12 +767,12 @@ def _watched(argv, places):
         if code != 0:
             err.seek(0)
             said = clean(" ".join(err.read(1 << 16).decode("utf-8", "replace").split())[-200:], False)
-            raise _Failed(f"the build VM's image archive cannot be imported: skopeo copy failed (exit {code})"
-                          + (f": {said}" if said else ""))
+            raise Failed(f"the build VM's image archive cannot be imported: skopeo copy failed (exit {code})"
+                         + (f": {said}" if said else ""))
 
 
 def _in_child(fn, *args):
-    """fn(*args) in a child process under ARCHIVE_LIMITS: its answer (JSON), which a _Failed
+    """fn(*args) in a child process under ARCHIVE_LIMITS: its answer (JSON), which a Failed
     there turns into {"failed": its message}; {"refused": ...} when the child dies or answers
     nothing (Python's tarfile holds a member's extended header in memory, whatever its size).
     The child never outlives the run: the kernel kills it when the run ends (_die_with), and
@@ -830,7 +788,7 @@ def _in_child(fn, *args):
             os.close(r)
             build_vm.lower(ARCHIVE_LIMITS)
             answer = fn(*args)
-        except _Failed as f:
+        except Failed as f:
             answer = {"failed": f.message}
         except BaseException as e:       # MemoryError among them: whatever it is, the archive is refused
             answer = {"refused": f"it cannot be read within its limits ({type(e).__name__})"}
@@ -879,7 +837,7 @@ def _die_with(parent):
 def _unpack(path, layout, storage):
     """In the child of _in_child: the OCI archive at `path` checked, then the files of its one
     image written into the new directory `layout` (root's, 0700; files 0600, never through a
-    link): None, or {"refused": why}. _Failed without room for them.
+    link): None, or {"refused": why}. Failed without room for them.
 
     The tar: at most ARCHIVE_ENTRIES entries, each a regular file or a directory (no link,
     device, FIFO, sparse member or continuation) under a name with no empty, . or .. part,
@@ -1040,7 +998,7 @@ def _free_at(path):
 
 
 def _room_for(what, needs, reserve):
-    """_Failed unless each filesystem has room for what it is to take ([(path, bytes)], summed
+    """Failed unless each filesystem has room for what it is to take ([(path, bytes)], summed
     where two paths share one) and `reserve` besides."""
     wanted, free, where = {}, {}, {}
     for path, need in needs:
@@ -1050,7 +1008,7 @@ def _room_for(what, needs, reserve):
     short = [f"{where[dev]} needs {wanted[dev] + reserve} bytes free, has {free[dev]}"
              for dev in wanted if free[dev] < wanted[dev] + reserve]
     if short:
-        raise _Failed(f"not enough free space {what}: " + "; ".join(short))
+        raise Failed(f"not enough free space {what}: " + "; ".join(short))
 
 
 def _make_disk(image, build, tag, out, rec, src, say):
@@ -1064,7 +1022,7 @@ def _make_disk(image, build, tag, out, rec, src, say):
     builder = digests.reference("bootc-image-builder", rec["builder_digest"])
     buildroot, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
     if why:
-        raise _Failed(why)
+        raise Failed(why)
     say(f"== {image}: all Safeguards present. Creating the disk ({builder}, buildroot {buildroot})")
     with open(os.path.join(out, "config.toml"), "w") as f:
         f.write(DISK_CONFIG)
@@ -1075,9 +1033,9 @@ def _make_disk(image, build, tag, out, rec, src, say):
             timeout=2 * 3600, what="bootc-image-builder")
     disk = os.path.join(out, "qcow2", "disk.qcow2")
     if not os.path.isfile(disk):
-        raise _Failed("bootc-image-builder created no disk")
+        raise Failed("bootc-image-builder created no disk")
     os.chmod(disk, 0o644)
-    os.replace(disk, build_file(image, build))
+    os.replace(disk, build_record.build_file(image, build))
 
 
 def _disk_in_build_vm(image, build, tag, out, rec, src, say):
@@ -1088,10 +1046,10 @@ def _disk_in_build_vm(image, build, tag, out, rec, src, say):
     only as a new file the Host's qemu-img writes (_take_disk)."""
     builder, why = digests.instance("bootc-image-builder", rec["builder_digest"])
     if why:
-        raise _Failed(why)
+        raise Failed(why)
     buildroot, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
     if why:
-        raise _Failed(why)
+        raise Failed(why)
     say(f"== {image}: all Safeguards present. Creating the disk in a build VM ({builder}, buildroot {buildroot})")
     local_builder, local_root = build_vm_run.BUILDER.format(build), build_vm_run.FEDORA_BOOTC.format(build)
     job = {"tag": tag, "builder": local_builder, "buildroot": local_root, "config": DISK_CONFIG}
@@ -1112,13 +1070,13 @@ def _take_disk(image, build, disk, out, say):
     (and CONVERT_MARGIN), never beyond the room there less DISK_RESERVE."""
     problem, virtual = build_vm.qcow2_check(disk, build_vm_run.MAX_DISK)
     if problem:
-        raise _Failed(f"the build VM's disk is refused: {problem}")
+        raise Failed(f"the build VM's disk is refused: {problem}")
     _room_for("to write the Build's disk", [(paths.IMAGES, os.stat(disk).st_size)], DISK_RESERVE)
     say(f"== {image}: the disk's header is checked; writing the Build's disk from it")
     part = os.path.join(out, "disk.qcow2.part")
     problem = rewrite(disk, part, min(virtual + CONVERT_MARGIN, _free_at(paths.IMAGES)[1] - DISK_RESERVE))
     if problem:
-        raise _Failed(f"the build VM's disk cannot be rewritten: {problem}")
+        raise Failed(f"the build VM's disk cannot be rewritten: {problem}")
     # root's alone before it is read: the unprivileged qemu-img that wrote it can change it no more
     if os.geteuid() == 0:
         os.chown(part, 0, 0)
@@ -1126,9 +1084,9 @@ def _take_disk(image, build, disk, out, say):
     # what that qemu-img wrote is checked as the VM's disk was before it becomes the Build's
     problem = build_vm.qcow2_problem(part, build_vm_run.MAX_DISK)
     if problem:
-        raise _Failed(f"the rewritten disk is refused: {problem}")
+        raise Failed(f"the rewritten disk is refused: {problem}")
     os.chmod(part, 0o644)
-    os.replace(part, build_file(image, build))
+    os.replace(part, build_record.build_file(image, build))
 
 
 def rewrite(disk, part, max_size):
@@ -1189,9 +1147,9 @@ def rewrite(disk, part, max_size):
 def _failed(image, build, rec, tag, f, what, actor, reason, say):
     """Record and report a Build rejection or failure from the Build's own steps."""
     rec.update(status=f.status, finished=int(time.time()), error=f.message, problems=f.problems, container=False)
-    _save(rec)
+    build_record.save(rec)
     _rmi(tag)
-    state_files.remove(build_file(image, build), fail=False)
+    state_files.remove(build_record.build_file(image, build), fail=False)
     if f.status == "rejected":
         say(f"== {image}: Build {build} rejected, a Safeguard is missing or weakened:")
         for p in f.problems:
@@ -1205,7 +1163,7 @@ def _failed(image, build, rec, tag, f, what, actor, reason, say):
                     # no error code: what failed, in English, for the Control Room to show
                     params={"image": image, "build": build, "reason": reason, "message": f.message,
                             "recipe_sha256": rec.get("recipe_sha256")})
-    _save({**rec, "ended": int(time.time())})
+    build_record.save({**rec, "ended": int(time.time())})
     return False
 
 
@@ -1214,9 +1172,9 @@ def _error(image, build, rec, tag, e, what, actor, reason, say):
     message = "interrupted" if isinstance(e, KeyboardInterrupt) else \
         e.message.strip() if isinstance(e, Fail) else f"{e.strerror or e}"
     rec.update(status="failed", finished=int(time.time()), error=message, container=False)
-    _save(rec)
+    build_record.save(rec)
     _rmi(tag)
-    state_files.remove(build_file(image, build), fail=False)
+    state_files.remove(build_record.build_file(image, build), fail=False)
     say(f"== {image}: Build {build} failed: {message}")
     error = "interrupted" if isinstance(e, KeyboardInterrupt) else e.error if isinstance(e, Fail) else None
     activity.record("build", "build.failed", f"{what}Build {image}-{build} failed: {message}",
@@ -1224,7 +1182,7 @@ def _error(image, build, rec, tag, e, what, actor, reason, say):
                     params={"image": image, "build": build, "reason": reason,
                             "message": None if error else message, "recipe_sha256": rec.get("recipe_sha256")},
                     error=error, error_params=e.params if isinstance(e, Fail) else None)
-    _save({**rec, "ended": int(time.time())})
+    build_record.save({**rec, "ended": int(time.time())})
 
 
 def _done(image, build, rec, tag, release, what, actor, reason, say):
@@ -1232,10 +1190,10 @@ def _done(image, build, rec, tag, release, what, actor, reason, say):
     # a derived Image's container image is not needed any more; the Base image keeps
     # only its current one (derived Images build on it)
     if image == BASE:
-        for old in build_records():
+        for old in build_record.records():
             if old["image"] == BASE and old["build"] != build and old.get("container"):
                 _rmi(CONTAINER.format(BASE, old["build"]))
-                _save({**old, "container": False})
+                build_record.save({**old, "container": False})
     else:
         _rmi(tag)
     removed = prune(image, say)
@@ -1244,8 +1202,8 @@ def _done(image, build, rec, tag, release, what, actor, reason, say):
                     actor=actor, params={"image": image, "build": build, "release": release,
                                          "recipe_sha256": rec.get("recipe_sha256"),
                                          "removed": len(removed) or None, "reason": reason})
-    if os.path.exists(record_file(image, build)):
-        _save({**rec, "ended": int(time.time())})        # the end of its log
+    if os.path.exists(build_record.record_file(image, build)):
+        build_record.save({**rec, "ended": int(time.time())})        # the end of its log
     return build
 
 
@@ -1266,18 +1224,18 @@ def _build_one(image, src, release, days, orca, playwright, pins, actor, unit_na
         try:
             base = _build_container(image, src, release, days, orca, playwright, rec, tag, say, recipe_data)
             rec.update(step="check", container=True)
-            _save(rec)
+            build_record.save(rec)
             say(f"== {image}: checking the Safeguards")
             manifest, agents, tools = _check(image, tag, rec["package_min_age_days"], base)
             rec.update(step="disk", agents=agents, tools=tools, safeguards=manifest if image == BASE else None)
-            _save(rec)
+            build_record.save(rec)
             _make_disk(image, build, tag, out, rec, src, say)
             rec.update(status="ok", step="done", finished=int(time.time()), container=image == BASE)
-            _save(rec)
+            build_record.save(rec)
             with state_files.locked(paths.IMAGES):
                 _switch(image, build)
             say(f"== {image}: Build {build} is the current one (applies to VMs from their next Reset)")
-        except _Failed as f:
+        except Failed as f:
             return _failed(image, build, rec, tag, f, what, actor, reason, say)
         except (Fail, OSError, KeyboardInterrupt) as e:
             _error(image, build, rec, tag, e, what, actor, reason, say)
@@ -1294,10 +1252,10 @@ def _cleanup(say):
     for n in state_files.listdir(paths.IMAGES, fail=False):
         if re.fullmatch(r"\.build-.+|build-\d{8}-\d{4}", n) and os.path.isdir(os.path.join(paths.IMAGES, n)):
             shutil.rmtree(os.path.join(paths.IMAGES, n), ignore_errors=True)
-    for rec in build_records():
+    for rec in build_record.records():
         if rec.get("status") == "running":
             rec.update(status="failed", error="interrupted", finished=rec.get("finished") or int(time.time()))
-            _save(rec)
+            build_record.save(rec)
             _rmi(CONTAINER.format(rec["image"], rec["build"]))
             say(f"Interrupted Build {rec['image']}-{rec['build']} marked as failed")
     build_vm_run.leftovers(say)
@@ -1586,7 +1544,7 @@ def _run(target, actor, say):
                                 actor=actor, params={"reason": reason})
                 return []
             say(f"== Update: Build of {', '.join(wanted)}")
-        work = os.path.join(paths.IMAGES, f".build-source-{_stamp()}")
+        work = os.path.join(paths.IMAGES, f".build-source-{build_record.stamp()}")
         os.makedirs(work)
         try:
             step, in_vm = "source", None       # None: the Settings could not be read
@@ -1602,14 +1560,10 @@ def _run(target, actor, say):
             except Fail as f:
                 # nothing to build with or from: one failed Build of the Image (the Base image for all)
                 image = BASE if target == "all" else wanted[0] if wanted else target
-                build = _stamp()
-                _save({"image": image, "build": build, "status": "failed", "step": step, "started": started,
-                       "finished": int(time.time()), "release": None, "base_build": None, "recipe_sha256": None,
-                       "package_min_age_days": None, "orca_version": None, "playwright_version": None,
-                       "fedora_bootc_digest": None, "builder_digest": None, "unit": unit(target), "actor": actor,
-                       "agents": None,
-                       "tools": None, "problems": [], "error": f.message, "safeguards": None, "container": False,
-                       "build_vm": in_vm})
+                build = build_record.stamp()
+                build_record.save(build_record.new(image, build, status="failed", step=step, started=started,
+                                                   finished=int(time.time()), unit=unit(target), actor=actor,
+                                                   build_vm=in_vm, error=f.message))
                 head = "No checked build VM image" if f.error == "build_vm_no_image" else \
                     "Pinned images missing" if step == "pins" else "No sources"
                 say(f"== {head}: {f.message}")
@@ -1707,7 +1661,7 @@ def building():
 
 
 def _since(started, target):
-    return [r for r in build_records() if r.get("unit") == unit(target) and isinstance(r.get("started"), int)
+    return [r for r in build_record.records() if r.get("unit") == unit(target) and isinstance(r.get("started"), int)
             and r["started"] >= started]
 
 

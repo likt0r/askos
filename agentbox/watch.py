@@ -50,8 +50,8 @@ import sys
 import threading
 import time
 
-from . import activity, describe, footprint, hostfacts, images, lifecycle, maintenance, paths, registry, responding
-from . import times
+from . import activity, build_record, describe, footprint, hostfacts, images, lifecycle, maintenance, paths, registry
+from . import responding, times
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
@@ -179,7 +179,7 @@ class Poller:
         self.poll_builds()
 
     def poll_builds(self):
-        records = images.build_records()
+        records = build_record.records()
         views = {(r["image"], r["build"]): _build_view(r) for r in records}
         if self.builds is not None:
             for key, view in sorted(views.items(), key=lambda kv: kv[1]["started"] or ""):
