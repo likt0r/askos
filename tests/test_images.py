@@ -11,6 +11,10 @@ installs them (paths.VM_SOURCE), a copy of this repository's vm/ and the guest t
 github-app/, plus derived Images a test adds. Activity goes to a stand-in for journald's
 socket under the root, never to the Host's journal.
 
+What a Build's steps leave the same on the Host and in build VMs (the Build becoming the current
+one, its progress, the step a failure ends it at) is tested once for both ways in
+test_build_ways.py.
+
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import fcntl
@@ -21,7 +25,6 @@ import re
 import shlex
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -225,23 +228,6 @@ class ImagesTest(VmsTest):
 
 
 class BaseBuildTest(ImagesTest):
-    def test_a_build_becomes_the_current_build_of_the_base_image(self):
-        out = self.built()
-        new = self.newest()
-        self.assertRegex(new["build"], r"^\d{8}-\d{6}$")
-        self.assertEqual((new["status"], new["current"], new["release"], new["commit"]), ("ok", True, RELEASE, None))
-        self.assertEqual(self.current(), f"base-{new['build']}.qcow2")
-        disk = self.path(f"{IMAGES}/base-{new['build']}.qcow2")
-        self.assertEqual(stat.S_IMODE(os.stat(disk).st_mode), 0o644)
-        with open(disk) as f:
-            self.assertEqual(json.load(f), {"built-from": f"localhost/agentbox/base:{new['build']}"})
-        self.assertIn("all Safeguards present", out)
-        self.assertEqual(new["agents"], {"claude-code": "2.1.5", "codex": "0.80.0", "opencode": "1.2.3",
-                                         "npm": "12.1.0", "pnpm": "10.20.0", "bun": "1.3.1"})
-        # the earlier Build stays (builds_kept 3) but is no longer the current one
-        self.assertEqual(self.builds()[OLD]["status"], "migrated")
-        self.assertFalse(self.builds()[OLD]["current"])
-
     def test_podman_builds_the_containerfile_of_the_release_with_the_package_age_of_the_settings(self):
         self.ok("set-settings", "package_min_age_days=5")
         self.built()
@@ -1149,23 +1135,6 @@ class FailedBuildTest(ImagesTest):
         self.assertIn(f"work: fresh System disk (base-{OLD}.qcow2)", self.ok("reset", "work", "--no-start"))
         return new, entry
 
-    def test_a_failing_podman_build_leaves_the_previous_build_in_use(self):
-        self.scenario(podman_fails={"build": ["localhost/agentbox/base:"]})
-        new, entry = self.failed()
-        self.assertEqual(new["error"], "podman build failed (exit 1)")
-        self.assertIn(f"Build base-{new['build']} failed: podman build failed", entry["AGENTBOX_DESCRIPTION"])
-        # a failed step of the Build has no error code: the action says what failed, the
-        # message how
-        self.assertEqual((entry["AGENTBOX_PARAM_IMAGE"], entry["AGENTBOX_PARAM_BUILD"]), ("base", new["build"]))
-        self.assertTrue(entry["AGENTBOX_PARAM_MESSAGE"].startswith("podman build failed"), entry)
-        self.assertNotIn("AGENTBOX_ERROR", entry)
-        self.assertFalse(self.exists(f"{IMAGES}/base-{new['build']}.qcow2"))
-
-    def test_a_failing_disk_build_leaves_the_previous_build_in_use(self):
-        self.scenario(podman_fails={"run": ["localhost/agentbox/base:"]})
-        new, _ = self.failed()
-        self.assertEqual(new["error"], "bootc-image-builder failed (exit 1)")
-
     def test_without_the_files_of_the_release_the_previous_build_stays_in_use(self):
         shutil.rmtree(self.source)
         new, entry = self.failed()
@@ -1835,18 +1804,6 @@ class ProgressTest(ImagesTest):
                          (None, "ok", None))
         self.assertNotIn("step 3/3", self.ok("images"))
         self.assertEqual(self.json("build-log", "rust")["progress"], None)
-
-    def test_the_base_image_counts_its_steps_the_same_way(self):
-        out = self.built()
-        steps = re.findall(r"(?m)^STEP (\d+)/(\d+): (.*)$", out)
-        self.assertGreater(len(steps), 3)
-        self.assertEqual([int(n) for n, _, _ in steps], list(range(1, len(steps) + 1)))
-        self.assertEqual({int(m) for _, m, _ in steps}, {len(steps)})
-        self.assertTrue(steps[0][2].startswith("FROM "), steps[0])
-        last, saved = steps[-1], self.build_record()["progress"]
-        self.assertEqual((saved["step"], saved["steps"]), (int(last[0]), int(last[1])))
-        # one line, its spaces collapsed; a long one shortened
-        self.assertTrue(" ".join(last[2].split()).startswith(saved["command"].removesuffix("…")), saved)
 
     def test_the_command_is_cleaned_redacted_and_bounded(self):
         token = "ghs_" + "a" * 36

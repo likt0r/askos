@@ -3,7 +3,8 @@ is on, its default: `podman build` in a throwaway VM, its image archive in an ou
 and imported by the Host under the Build's name, the Safeguard check, then the disk made by
 bootc-image-builder in a second, offline VM, whose disk.qcow2 the Host checks and rewrites; their
 logs in the Build's journal. The version check's package count in a build VM of its own
-(CountTest), and no fallback to the Host when a build VM cannot run (HostTest).
+(CountTest), and no fallback to the Host when a build VM cannot run (HostTest). What a Build's
+steps leave the same on both ways is tested once for both in test_build_ways.py.
 
 The real CLI runs build-run as test_images.py does, with fakes on PATH as well for what a
 build VM needs: systemd-run (virtiofsd's unit, fake_systemd_run.py), xorrisofs
@@ -170,6 +171,14 @@ class BuildVmTest(ImagesTest):
 
     def out(self, ident):
         return self.path(f"{BUILD_VM}/out-{ident}")
+
+    def running_step(self):
+        """The step of the newest Build's progress while it runs, else None."""
+        if not os.path.isdir(self.path("var/lib/agentbox/builds")) or not any(
+                n.startswith("base-") for n in os.listdir(self.path("var/lib/agentbox/builds"))):
+            return None
+        rec = self.build_record()
+        return (rec.get("progress") or {}).get("step") if rec["status"] == "running" else None
 
 
 class SettingTest(BuildVmTest):
@@ -577,28 +586,6 @@ class BuildInVmTest(BuildVmTest):
         self.assertIn("vm: STEP 1/", out)
         self.assertIn("vm: build-vm: done", lines)
 
-    def test_the_steps_of_the_podman_build_in_the_vm_are_the_builds_progress(self):
-        self.scenario(build_vm={"podman": {"build_waits": {"step": 2, "file": "go"}}})
-        p = self.build_in_background()
-        self.wait_for(lambda: self.running_step() == 2, "progress of step 2")
-        rec = self.build_record()
-        progress = rec["progress"]
-        self.assertGreater(progress["steps"], 2)
-        # what `agentbox images` shows of a running Build
-        self.assertEqual(self.newest()["progress"], progress)
-        with open(os.path.join(self.guest(build=rec["build"]), "go"), "w"):
-            pass
-        p.wait(timeout=60)
-        self.assertEqual(self.build_record()["progress"]["step"], progress["steps"])
-
-    def running_step(self):
-        """The step of the newest Build's progress while it runs, else None."""
-        if not os.path.isdir(self.path("var/lib/agentbox/builds")) or not any(
-                n.startswith("base-") for n in os.listdir(self.path("var/lib/agentbox/builds"))):
-            return None
-        rec = self.build_record()
-        return (rec.get("progress") or {}).get("step") if rec["status"] == "running" else None
-
     def test_a_failure_in_the_vm_fails_the_build_with_its_reason(self):
         self.scenario(build_vm={"podman": {"podman_fails": {"build": ["localhost/agentbox/base:"]}}})
         new, out = self.in_vm()
@@ -925,7 +912,7 @@ class InterruptionTest(BuildVmTest):
     def test_stopping_the_build_destroys_the_vm_and_stops_virtiofsd(self):
         self.scenario(build_vm={"podman": {"build_waits": {"step": 1, "file": "never"}}})
         p = self.build_in_background()
-        self.wait_for(lambda: BuildInVmTest.running_step(self) == 1, "the VM's first step")
+        self.wait_for(lambda: self.running_step() == 1, "the VM's first step")
         rec = self.build_record()
         ident = self.ident(build=rec["build"])
         p.send_signal(signal.SIGTERM)          # systemctl stop of the Build's unit
@@ -1572,7 +1559,8 @@ class CountTest(BuildVmTest):
         self.assertEqual(self.check()[0]["updates"], 2)
 
     def test_a_build_run_claims_the_lock_before_it_blocks_on_it(self):
-        """Even when the lock looks free: a count could take it between a look and the wait."""
+        """Even when the lock looks free: a count could take it between a look and the wait. A Build
+        run waits for the run lock by build_vm_run.run_lock, its claim seen from outside above."""
         import contextlib
         from unittest import mock
         from agentbox import paths, state_files
