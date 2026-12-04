@@ -20,15 +20,15 @@ const changes = {
   note: useChange('setEntryNote', { form: true }),
   remove: useChange('removeEntry', { form: true }),
 }
-const { target, busy, failure, isOpen, open, done } = useEntryDialog<Dialog, AllowlistEntry>(changes)
+const { target, busy, failure, dialogOpen, open, done } = useEntryDialog<Dialog, AllowlistEntry>(changes)
 const refused = computed(() => [changes.extend, changes.permanent]
   .some(c => c.error.value instanceof ApiError && SUSPICIOUS.includes(c.error.value.code)))
 const noteText = ref('')
 
-const extendOpen = isOpen('extend')
-const noteOpen = isOpen('note')
-const removeOpen = isOpen('remove')
-const permanentOpen = isOpen('permanent')
+const extendOpen = dialogOpen('extend')
+const noteOpen = dialogOpen('note')
+const removeOpen = dialogOpen('remove')
+const permanentOpen = dialogOpen('permanent')
 
 function key(e: AllowlistEntry) {
   return `${e.scope}/${e.regex != null ? `regex:${e.regex}` : e.domain}`

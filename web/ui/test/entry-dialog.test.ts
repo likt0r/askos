@@ -36,8 +36,8 @@ async function list() {
     },
   }))
   unmount = () => wrapper.unmount()
-  const note = dialogs.isOpen('note')
-  const remove = dialogs.isOpen('remove')
+  const note = dialogs.dialogOpen('note')
+  const remove = dialogs.dialogOpen('remove')
   return { ...dialogs, note, remove }
 }
 

@@ -76,10 +76,10 @@ async function add() {
 type Dialog = 'note' | 'remove'
 const noteChange = useChange('setWatchNote', { form: true })
 const removeChange = useChange('watchRemove', { form: true })
-const { target, busy, failure, isOpen, open, done } = useEntryDialog<Dialog, WatchlistEntry>({ note: noteChange, remove: removeChange })
+const { target, busy, failure, dialogOpen, open, done } = useEntryDialog<Dialog, WatchlistEntry>({ note: noteChange, remove: removeChange })
 const noteText = ref('')
-const noteOpen = isOpen('note')
-const removeOpen = isOpen('remove')
+const noteOpen = dialogOpen('note')
+const removeOpen = dialogOpen('remove')
 
 function openDialog(d: Dialog, e: WatchlistEntry) {
   noteText.value = e.note

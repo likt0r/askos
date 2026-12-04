@@ -17,13 +17,13 @@ const changes = {
   note: useChange('setForbidNote', { form: true }),
   remove: useChange('removeForbid', { form: true }),
 }
-const { target, busy, failure, isOpen, open, done } = useEntryDialog<Dialog, ForbidEntry>(changes)
+const { target, busy, failure, dialogOpen, open, done } = useEntryDialog<Dialog, ForbidEntry>(changes)
 const noteText = ref('')
 
-const extendOpen = isOpen('extend')
-const noteOpen = isOpen('note')
-const removeOpen = isOpen('remove')
-const permanentOpen = isOpen('permanent')
+const extendOpen = dialogOpen('extend')
+const noteOpen = dialogOpen('note')
+const removeOpen = dialogOpen('remove')
+const permanentOpen = dialogOpen('permanent')
 
 function left(e: ForbidEntry): { text: string, color: 'neutral' | 'warning' | 'error' | 'success' } {
   const s = entrySecondsLeft(e, now.value)

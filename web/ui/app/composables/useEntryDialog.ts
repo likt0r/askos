@@ -15,8 +15,8 @@ export function useEntryDialog<D extends string, E>(changes: Record<D, Change<ne
   // one dialog is open at a time: its change's failure
   const failure = computed(() => all.map(c => c.shown.value).find(Boolean) ?? null)
 
-  /** Whether dialog `d` is open, for its v-model:open: it does not close while a change runs. */
-  const isOpen = (d: D) => computed({
+  /** The open state of dialog `d`, for its v-model:open: it does not close while a change runs. */
+  const dialogOpen = (d: D) => computed({
     get: () => dialog.value === d,
     set: (v: boolean) => { if (!v && !busy.value) dialog.value = null },
   })
@@ -36,5 +36,5 @@ export function useEntryDialog<D extends string, E>(changes: Record<D, Change<ne
     dialog.value = null
   }
 
-  return { target, busy, failure, isOpen, open, done }
+  return { target, busy, failure, dialogOpen, open, done }
 }

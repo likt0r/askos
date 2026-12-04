@@ -114,6 +114,37 @@ describe('a VM change that applies later', () => {
     expect(d.canRestart.value).toBe(true)
   })
 
+  it('each change its save may send counts: busy, its failure, and reset', async () => {
+    // a secret's dialog sends setSecret or removeSecret
+    const answers: (() => void)[] = []
+    const api = fakeApi({
+      'PUT /vms/work/secrets/TOKEN': OK({ vm: 'work', applies: 'next_start' }),
+      'DELETE /vms/work/secrets/TOKEN': () => new Promise(resolve => { answers.push(() => resolve(REFUSED)) }),
+    })
+    const open = ref(true)
+    let d!: { set: ReturnType<typeof useChange>, unset: ReturnType<typeof useChange> } & ReturnType<typeof useLaterChange<boolean>>
+    const wrapper = await mountSuspended(defineComponent({
+      setup() {
+        const set = useChange('setSecret', { form: true })
+        const unset = useChange('removeSecret', { form: true })
+        d = { set, unset, ...useLaterChange<boolean>(() => ({ name: 'work', state: 'running' }), open, [set, unset]) }
+        return () => h('div')
+      },
+    }))
+    unmount = () => wrapper.unmount()
+    const removing = d.save(() => d.unset.run({ vm: 'work', name: 'TOKEN' }), true, WORDS)
+    await flushPromises()
+    // the second change runs: the dialog is busy and sends nothing more
+    expect([d.saving.value, d.busy.value]).toEqual([true, true])
+    expect(await d.save(() => d.set.run({ vm: 'work', name: 'TOKEN', value: 'x' }), true, WORDS)).toBe(false)
+    answers.shift()!()
+    expect(await removing).toBe(false)
+    expect((d.failure.value as ApiError).code).toBe('vm_paused')
+    expect(sent(api)).toEqual([['DELETE', '/vms/work/secrets/TOKEN']])
+    d.reset()
+    expect([d.failure.value, d.saving.value]).toEqual([null, false])
+  })
+
   it('sends nothing while a save or the Restart runs', async () => {
     const answers: (() => void)[] = []
     const later = (answer: unknown) => () => new Promise(resolve => { answers.push(() => resolve(answer)) })
