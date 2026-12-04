@@ -1,12 +1,26 @@
 """Control Room backend (`web/agentbox-web`): the versioned API /api/v1, the live events
-from `agentbox watch`, notifications, the version event and serving the UI (#12,
-#13, #21), against a fake `agentbox` (fake_agentbox.py, which also plays `agentbox
-watch`), fake kernel files and a placeholder UI build (tests/ui_build, not a real Nuxt
-build).
+from `agentbox watch`, notifications, the version event and serving the UI (#12, #13, #21).
 
-The real server runs on 127.0.0.1 with a throwaway certificate and password. The tests
-look at HTTP responses, the events on the stream, the argv agentbox received, what it
-got on stdin and the server's stderr (the Host journal in production).
+Every route that calls agentbox runs it through the real CLI (test_control_room.RealCliTest:
+bin/agentbox under AGENTBOX_ROOT, called as the Control Room's sudo rule calls it, with the fakes
+of the CLI's tests on PATH). Those tests check the answer, the state after it (the VM's record and
+libvirt's state in fake_virsh.py, the lists and files under the root, a Build's request file) and
+the CLI's Activity with its actor. The arguments of the calls are checked only where they are the
+contract (RoutesTest.assertCallsKeptTheContract: the command first and the actor after it, --json,
+never --force; a key only on stdin; nothing run for a request the backend refuses itself).
+
+How the backend maps agentbox's failures onto HTTP statuses (ADR 0012) is checked with the real
+CLI's refusals where it gives them here (RefusalTest), and with injected answers (respond) for
+what it never does here: a crash, an answer that is no JSON, a code a route cannot bring about
+(ErrorTest).
+
+What runs no agentbox (sessions, routing, the live events of `agentbox watch`, the readings, the
+UI) runs against V1Test: fake_agentbox.py plays the watch stream, with fake kernel files and a
+placeholder UI build (tests/ui_build, not a real Nuxt build).
+
+The real server runs on 127.0.0.1 with a throwaway certificate and password. Besides HTTP
+responses the tests look at the events on the stream and the server's stderr (the Host journal in
+production).
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -28,41 +42,33 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_journald import Journald  # noqa: E402
 import served_port  # noqa: E402
+import test_control_room  # noqa: E402
+import test_control_room_images as images_tests  # noqa: E402
+import test_control_room_settings as settings_tests  # noqa: E402
+import vm_records  # noqa: E402
+from journal_writers import write_passwd  # noqa: E402
+from real_cli import (BUILDS, LAPTOP, LAPTOP_FP, PHONE, NewVms, entry, fingerprint, key, proxy_line,  # noqa: E402
+                      read_back, record, rx, store_allowlist, store_github_apps, stored_allowlist, vm_log_entry,
+                      watch)
+from test_control_room import ACTOR, RealCliTest, failure  # noqa: E402
 from test_host_readings import DEVICE_LINKS, TITAN, Stream  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
 UI_BUILD = os.path.join(ROOT, "tests", "ui_build")
 FAKE = os.path.join(ROOT, "tests", "fake_agentbox.py")
-PASSWORD = "correct horse battery staple"
-CLAUDE = "sk-ant-oat01-" + "c" * 60
-PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA" + "k" * 64 + "\n-----END RSA PRIVATE KEY-----\n"
-CODE = "orca://pair?code=Qq7_secret"
+PASSWORD = test_control_room.PASSWORD
 FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
-ACTOR = "--actor=Firefox/Linux (127.0.0.1)"
+CODE = "orca://pair?code=Qq7_secret"
 
-conf = None
-
-
-def setUpModule():
-    global conf
-    conf = tempfile.TemporaryDirectory()
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                    "-nodes", "-days", "1", "-subj", "/CN=t",
-                    "-keyout", os.path.join(conf.name, "key.pem"), "-out", os.path.join(conf.name, "cert.pem")],
-                   check=True, capture_output=True)
-    r = subprocess.run([sys.executable, "-I", SERVER, "--hash-password"], input=PASSWORD + "\n",
-                       capture_output=True, text=True, check=True)
-    with open(os.path.join(conf.name, "password"), "w") as f:
-        f.write(r.stdout)
-
-
-def tearDownModule():
-    conf.cleanup()
+# the throwaway certificate and password, for V1Test and RealCliTest alike
+setUpModule = test_control_room.setUpModule
+tearDownModule = test_control_room.tearDownModule
 
 
 def vm(name, state="running", **fields):
@@ -75,6 +81,10 @@ def sha256(text):
 
 
 class V1Test(unittest.TestCase):
+    """The server with fake kernel files, a placeholder UI build and fake_agentbox.py as its
+    agentbox, for what runs no agentbox but `agentbox watch`, whose stream it plays (WATCH,
+    watch_lines): sessions, routing, the live events, the readings, the UI."""
+
     UI = True                   # install a UI build
     UI_SOURCE = UI_BUILD        # which one: the placeholder (test_control_room_ui.py: the real one)
     ENV = {}
@@ -100,7 +110,7 @@ class V1Test(unittest.TestCase):
         self.addCleanup(self.journald.close)
         self.stderr_path = os.path.join(self.dir, "server.err")
         env = dict(os.environ, PATH=os.path.join(self.dir, "bin"), AGENTBOX_ROOT=os.path.join(self.dir, "root"),
-                   AGENTBOX_WEB_CONF=conf.name, AGENTBOX_WEB_UI=self.ui,
+                   AGENTBOX_WEB_CONF=test_control_room.conf.name, AGENTBOX_WEB_UI=self.ui,
                    AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0",
                    AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE}", FAKE_AGENTBOX_DIR=self.dir,
                    AGENTBOX_WEB_JOURNAL=self.journald.path,
@@ -149,25 +159,13 @@ class V1Test(unittest.TestCase):
 
     # --- fake agentbox -----------------------------------------------------------
 
-    def respond(self, stdout=None, stderr="", exitcode=0):
-        r = {"stderr": stderr, "exitcode": exitcode}
-        if stdout is not None:
-            r["stdout"] = stdout if isinstance(stdout, str) else json.dumps(stdout)
-        self.write("response.json", json.dumps(r))
-
-    def raw_calls(self):
+    def calls(self):
+        """argv of every agentbox call but watch: none should happen here."""
         try:
             with open(os.path.join(self.dir, "calls.jsonl")) as f:
                 return [json.loads(line) for line in f]
         except FileNotFoundError:
             return []
-
-    def calls(self):
-        return [[c[0], *c[2:]] if len(c) > 1 and c[1].startswith("--actor=") else c for c in self.raw_calls()]
-
-    def stdin(self):
-        with open(os.path.join(self.dir, "stdin.jsonl")) as f:
-            return [json.loads(line) for line in f]
 
     def watch_lines(self, *events):
         """Lines `agentbox watch` prints (now, or as soon as it notices them)."""
@@ -365,237 +363,631 @@ class SessionLanguageTest(V1Test):
         self.assertEqual((status, obj), (200, {"authenticated": False}))
 
 
-# --- every endpoint maps onto one agentbox call --------------------------------------
+# --- the routes through the real CLI -------------------------------------------------------
 
-ANSWER = {"vm": "work", "state": "running", "message": "irgendwas"}
-ENDPOINTS = [
-    ("GET", "/api/v1/vms", None, ["describe", "--json"], 200),
-    ("GET", "/api/v1/vms/work", None, ["describe", "work", "--json"], 200),
-    ("POST", "/api/v1/vms", {"name": "lab", "image": "rust", "memory_mib": 8192, "data_disk_gib": "50",
-                             "copy_allowlist_from": "work", "github_owners": ["likt0r", " acme-corp ", ""]},
-     ["create", "lab", "--image=rust", "--memory-mib=8192", "--data-disk-gib=50", "--copy-allowlist-from=work",
-      "--owner=likt0r", "--owner=acme-corp", "--json"], 201),
-    ("POST", "/api/v1/vms", {"name": "lab"}, ["create", "lab", "--json"], 201),
-    ("DELETE", "/api/v1/vms/lab", {"confirm": "lab"}, ["delete", "lab", "--confirm=lab", "--json"], 200),
-    ("DELETE", "/api/v1/vms/lab", {"confirm": "lab", "delete_data_disk": True},
-     ["delete", "lab", "--confirm=lab", "--delete-data-disk", "--json"], 200),
-    ("POST", "/api/v1/vms/work/start", {}, ["start", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/pause", None, ["pause", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/restart", {}, ["restart", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/reset", {}, ["reset", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/reset", {"start": False}, ["reset", "work", "--no-start", "--json"], 200),
-    ("POST", "/api/v1/vms/work/focus", {}, ["focus", "work", "--json"], 200),
-    ("DELETE", "/api/v1/focus", None, ["focus", "off", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/github-owners", {"owners": ["likt0r", "acme-corp"]},
-     ["set-owners", "work", "likt0r", "acme-corp", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384}, ["set-memory", "work", "16384", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/container-image-cleanup", {"enabled": True, "days": 14},
-     ["set-container-image-cleanup", "work", "on", "--days", "14", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/container-image-cleanup", {"enabled": False},
-     ["set-container-image-cleanup", "work", "off", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/container-image-cleanup", {"days": 7},
-     ["set-container-image-cleanup", "work", "--days", "7", "--json"], 200),
-    # the whole list in one step; a value stays the value of its name, whatever it looks like
-    ("PUT", "/api/v1/vms/work/env", {"env": {"DATABASE_URL": "postgres://db/x", "FLAG": "--json", "E": ""}},
-     ["set-env", "work", "--replace", "DATABASE_URL=postgres://db/x", "FLAG=--json", "E=", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/env", {"env": {}}, ["set-env", "work", "--replace", "--json"], 200),
-    # SSH access: the key itself only on stdin (test_control_room_vms.SshAccessTest), its name a value
-    ("PUT", "/api/v1/vms/work/ssh", {"enabled": True}, ["set-ssh", "work", "on", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/ssh", {"enabled": False}, ["set-ssh", "work", "off", "--json"], 200),
-    ("POST", "/api/v1/vms/work/ssh-keys", {"key": "ssh-ed25519 AAAA laptop", "name": " my laptop "},
-     ["add-ssh-key", "work", "--name=my laptop", "--json"], 201),
-    ("POST", "/api/v1/vms/work/ssh-keys", {"key": "ssh-ed25519 AAAA laptop", "name": ""},
-     ["add-ssh-key", "work", "--json"], 201),
-    ("POST", "/api/v1/vms/work/ssh-keys", {"key": "ssh-ed25519 AAAA", "name": "--mine"},
-     ["add-ssh-key", "work", "--name=--mine", "--json"], 201),
-    ("POST", "/api/v1/vms/work/ssh-keys", {"from": "priv"}, ["add-ssh-key", "work", "--from=priv", "--json"], 200),
-    ("POST", "/api/v1/vms", {"name": "lab", "copy_ssh_keys_from": "work"},
-     ["create", "lab", "--copy-ssh-keys-from=work", "--json"], 201),
-    ("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"},
-     ["remove-ssh-key", "work", "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA", "--json"], 200),
-    ("GET", "/api/v1/vms/work/ssh-config", None, ["ssh-config", "work", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/image", {"image": "rust", "build": None}, ["set-image", "work", "rust", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/image", {"image": "base", "build": "20261101-120000"},
-     ["set-image", "work", "base", "--build=20261101-120000", "--json"], 200),
-    ("POST", "/api/v1/vms/work/open-web", {"minutes": 45}, ["open-web", "work", "45", "--json"], 200),
-    ("DELETE", "/api/v1/vms/work/open-web", None, ["close-web", "work", "--json"], 200),
-    ("GET", "/api/v1/vms/work/logs?unit=orca.service&priority=err&since=-1h&grep=a%20b&lines=50&after_cursor=s%3D1",
-     None, ["logs", "work", "--unit=orca.service", "--priority=err", "--since=-1h", "--grep=a b", "--lines=50",
-            "--after-cursor=s=1", "--json"], 200),
-    ("GET", "/api/v1/vms/work/blocked", None, ["blocked", "work", "--json"], 200),
-    ("GET", "/api/v1/vms/work/alerts", None, ["alerts", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/alerts/seen", {}, ["mark-seen", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/alerts/seen", {"domain": "Evil.Example"}, ["mark-seen", "work", "evil.example",
-                                                                         "--json"], 200),
-    ("GET", "/api/v1/vms/work/github-tokens?since=-7d&lines=20", None,
-     ["github-tokens", "work", "--since=-7d", "--lines=20", "--json"], 200),
-    ("GET", "/api/v1/vms/work/allowlist", None, ["allowlist", "work", "--json"], 200),
-    # Forbids (ADR 0024): per VM, a domain each
-    ("GET", "/api/v1/vms/work/forbids", None, ["forbids", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/forbids", {"domain": "Telemetry.Example", "duration": "8h", "note": "--force"},
-     ["forbid", "work", "telemetry.example", "--for=8h", "--note=--force", "--json"], 201),
-    ("POST", "/api/v1/vms/work/forbids", {"domain": "t.example"}, ["forbid", "work", "t.example", "--json"], 201),
-    ("POST", "/api/v1/vms/work/forbids", {"domain": "t.example", "duration": "default"},
-     ["forbid", "work", "t.example", "--temporary", "--json"], 201),
-    ("DELETE", "/api/v1/vms/work/forbids/T.example", None, ["unforbid", "work", "t.example", "--json"], 200),
-    ("POST", "/api/v1/vms/work/forbids/t.example/extend", {"duration": "15min"},
-     ["forbid-extend", "work", "t.example", "--for=15min", "--json"], 200),
-    ("POST", "/api/v1/vms/work/forbids/t.example/make-permanent", {},
-     ["forbid-make-permanent", "work", "t.example", "--json"], 200),
-    ("PUT", "/api/v1/vms/work/forbids/t.example/note", {"note": "ads"},
-     ["forbid-set-note", "work", "t.example", "--note=ads", "--json"], 200),
-    ("GET", "/api/v1/vms/work/pairings", None, ["pairings", "work", "--json"], 200),
-    ("POST", "/api/v1/vms/work/pairings/remove", {"device": "laptop-1"}, ["unpair", "work", "laptop-1", "--json"],
-     200),
-    ("POST", "/api/v1/vms/work/pairings/revoke", {"confirm": "work"},
-     ["revoke-pairings", "work", "--confirm=work", "--json"], 200),
-    ("GET", "/api/v1/allowlist", None, ["allowlist", "--json"], 200),
-    ("GET", "/api/v1/allowlist?vm=work", None, ["allowlist", "work", "--json"], 200),
-    ("POST", "/api/v1/allowlist", {"scope": "all", "domain": "Docs.Example.org", "duration": "1h", "note": "docs"},
-     ["allow", "all", "docs.example.org", "--for=1h", "--note=docs", "--json"], 201),
-    ("POST", "/api/v1/allowlist", {"scope": "work", "domain": "x.org", "duration": "default"},
-     ["allow", "work", "x.org", "--temporary", "--json"], 201),
-    ("POST", "/api/v1/allowlist", {"scope": "work", "domain": "x.org"}, ["allow", "work", "x.org", "--json"], 201),
-    ("DELETE", "/api/v1/allowlist/work/x.org", None, ["disallow", "work", "x.org", "--json"], 200),
-    ("POST", "/api/v1/allowlist/all/x.org/extend", {"duration": "7d"}, ["extend", "all", "x.org", "--for=7d",
-                                                                        "--json"], 200),
-    ("POST", "/api/v1/allowlist/all/x.org/make-permanent", {}, ["make-permanent", "all", "x.org", "--json"], 200),
-    ("PUT", "/api/v1/allowlist/work/x.org/note", {"note": "for --docs"},
-     ["set-note", "work", "x.org", "--note=for --docs", "--json"], 200),
-    # Regex entries (ADR 0013): the pattern verbatim, as the value of --regex, never lowercased;
-    # in a path under /regex it is the query parameter regex
-    ("POST", "/api/v1/allowlist", {"scope": "work", "regex": " \t^Mirror\\d+\\.example$\r\n", "duration": "1h",
-                                   "confirm": True},
-     ["allow", "work", "--regex=^Mirror\\d+\\.example$", "--confirm-pattern", "--for=1h", "--json"], 201),
-    ("POST", "/api/v1/allowlist", {"scope": "all", "regex": "--force", "domain": None, "confirm": True},
-     ["allow", "all", "--regex=--force", "--confirm-pattern", "--json"], 201),
-    ("DELETE", "/api/v1/allowlist/work/regex?regex=%5Ea%2Fb%2B%5C.example%24", None,
-     ["disallow", "work", "--regex=^a/b+\\.example$", "--json"], 200),
-    ("POST", "/api/v1/allowlist/all/regex/extend?regex=x%26y", {"duration": "1h"},
-     ["extend", "all", "--regex=x&y", "--for=1h", "--json"], 200),
-    ("POST", "/api/v1/allowlist/all/regex/make-permanent?regex=x", {}, ["make-permanent", "all", "--regex=x", "--json"],
-     200),
-    ("PUT", "/api/v1/allowlist/all/regex/note?regex=x", {"note": "n"}, ["set-note", "all", "--regex=x", "--note=n",
-                                                                       "--json"], 200),
-    ("GET", "/api/v1/regex/check?list=allowlist&regex=%5Ea%24&host=A.example&scope=work", None,
-     ["check-regex", "allowlist", "--regex=^a$", "a.example", "--scope=work", "--json"], 200),
-    ("GET", "/api/v1/regex/check?list=watchlist&regex=.*", None, ["check-regex", "watchlist", "--regex=.*", "--json"],
-     200),
-    ("GET", "/api/v1/watchlist", None, ["watchlist", "--json"], 200),
-    ("GET", "/api/v1/watchlist/check?domain=Paste.Example", None, ["check-domain", "paste.example", "--json"], 200),
-    ("GET", "/api/v1/watchlist/harmless", None, ["harmless", "--json"], 200),
-    ("PUT", "/api/v1/watchlist/harmless/cdn.example", None, ["mark-harmless", "cdn.example", "--json"], 200),
-    ("DELETE", "/api/v1/watchlist/harmless/cdn.example", None, ["unmark-harmless", "cdn.example", "--json"], 200),
-    ("PUT", "/api/v1/watchlist/harmless/regex?regex=%5Ecdn%5B0-9%5D%2B%5C.example%24", None,
-     ["mark-harmless", "--regex=^cdn[0-9]+\\.example$", "--json"], 200),
-    ("DELETE", "/api/v1/watchlist/harmless/regex?regex=x", None, ["unmark-harmless", "--regex=x", "--json"], 200),
-    ("POST", "/api/v1/watchlist/entries", {"domain": "Drop.Example", "category": "paste", "source": "Vorfall",
-                                           "note": "--force"},
-     ["watch-add", "drop.example", "--category=paste", "--source=Vorfall", "--note=--force", "--json"], 201),
-    ("POST", "/api/v1/watchlist/entries", {"domain": "drop.example", "category": "c2"},
-     ["watch-add", "drop.example", "--category=c2", "--json"], 201),
-    ("DELETE", "/api/v1/watchlist/entries/drop.example", None, ["watch-remove", "drop.example", "--json"], 200),
-    ("PUT", "/api/v1/watchlist/entries/drop.example/note", {"note": ""},
-     ["watch-set-note", "drop.example", "--note=", "--json"], 200),
-    ("POST", "/api/v1/watchlist/entries", {"regex": "^Drop[0-9]+\\.xyz$", "category": "paste"},
-     ["watch-add", "--regex=^Drop[0-9]+\\.xyz$", "--category=paste", "--json"], 201),
-    ("DELETE", "/api/v1/watchlist/entries/regex?regex=x", None, ["watch-remove", "--regex=x", "--json"], 200),
-    ("PUT", "/api/v1/watchlist/entries/regex/note?regex=x", {"note": ""},
-     ["watch-set-note", "--regex=x", "--note=", "--json"], 200),
-    ("GET", "/api/v1/watchlist/legitimate", None, ["legitimate", "--json"], 200),
-    ("POST", "/api/v1/watchlist/legitimate", {"domain": "Mirror.Example", "note": "Spiegel"},
-     ["legitimate-add", "mirror.example", "--note=Spiegel", "--json"], 201),
-    ("DELETE", "/api/v1/watchlist/legitimate/mirror.example", None, ["legitimate-remove", "mirror.example", "--json"],
-     200),
-    ("PUT", "/api/v1/watchlist/legitimate/mirror.example/note", {"note": "x"},
-     ["legitimate-set-note", "mirror.example", "--note=x", "--json"], 200),
-    ("POST", "/api/v1/watchlist/legitimate", {"regex": "^m[0-9]\\.example$", "note": "n"},
-     ["legitimate-add", "--regex=^m[0-9]\\.example$", "--note=n", "--json"], 201),
-    ("DELETE", "/api/v1/watchlist/legitimate/regex?regex=x", None, ["legitimate-remove", "--regex=x", "--json"], 200),
-    ("PUT", "/api/v1/watchlist/legitimate/regex/note?regex=x", {"note": "x"},
-     ["legitimate-set-note", "--regex=x", "--note=x", "--json"], 200),
-    ("GET", "/api/v1/activity?kind=alert,build&vm=work&search=x%20y&lines=10", None,
-     ["activity", "--kind=alert,build", "--vm=work", "--search=x y", "--lines=10", "--json"], 200),
-    ("GET", "/api/v1/images", None, ["images", "--json"], 200),
-    ("POST", "/api/v1/builds", {"image": "all"}, ["build", "--all", "--json"], 202),
-    ("POST", "/api/v1/builds", {"image": "rust"}, ["build", "rust", "--json"], 202),
-    ("POST", "/api/v1/builds", {"image": "base", "reset": ["work", "priv"]},
-     ["build", "base", "--reset=work", "--reset=priv", "--json"], 202),
-    ("POST", "/api/v1/builds", {"image": "base", "reset": []}, ["build", "base", "--json"], 202),
-    ("POST", "/api/v1/updates", {}, ["update-now", "--json"], 202),
-    ("POST", "/api/v1/updates", {"reset": ["work", "priv"]},
-     ["update-now", "--reset=work", "--reset=priv", "--json"], 202),
-    ("GET", "/api/v1/images/base/log", None, ["build-log", "base", "--json"], 200),
-    ("GET", "/api/v1/images/base/log?build=20261101-120000&after_cursor=c1&lines=100", None,
-     ["build-log", "base", "20261101-120000", "--after-cursor=c1", "--lines=100", "--json"], 200),
-    ("GET", "/api/v1/images/base/containerfile", None, ["containerfile", "base", "--json"], 200),
-    ("GET", "/api/v1/images/rust-2/containerfile", None, ["containerfile", "rust-2", "--json"], 200),
-    ("GET", "/api/v1/github-app", None, ["github-app", "--json"], 200),
-    ("DELETE", "/api/v1/github-app/777", None, ["remove-github-app", "777", "--json"], 200),
-    ("GET", "/api/v1/settings", None, ["settings", "--json"], 200),
-    ("PATCH", "/api/v1/settings", {"reset_age_days": 10, "default_language": "en"},
-     ["set-settings", "reset_age_days=10", "default_language=en", "--json"], 200),
-    ("PATCH", "/api/v1/settings", {"auto_update": False}, ["set-settings", "auto_update=false", "--json"], 200),
-    ("PATCH", "/api/v1/settings", {"auto_update": "true"}, ["set-settings", "auto_update=true", "--json"], 200),
-    ("PATCH", "/api/v1/settings", {"default_container_image_cleanup": False, "default_container_image_cleanup_days": 14},
-     ["set-settings", "default_container_image_cleanup=false", "default_container_image_cleanup_days=14", "--json"], 200),
-]
+CONF = "etc/agentbox"
+WATCHLIST, LEGITIMATE, HARMLESS = f"{CONF}/watchlist.json", f"{CONF}/legitimate.json", f"{CONF}/harmless"
+FORBIDS = f"{CONF}/forbids.json"
+FEEDS = "var/lib/agentbox/feeds"
+# a family of mirrors, as a Regex entry is for one (ADR 0013)
+MIRRORS = r"^mirror[0-9]+\.vendor\.example$"
+CDNS = r"^cdn[0-9]+\.vendor\.example$"
+SPLIT = r"^a/b&c[0-9]+\.vendor\.example$"
+# where the installed Release keeps the Containerfiles (paths.VM_SOURCE), laid out as the repository
+RELEASE = "usr/share/agentbox/vm"
+# the VMs' changes in libvirt (fake_virsh.py records them with their domain)
+CHANGES = ("start", "shutdown", "destroy", "managedsave", "managedsave-remove")
 
 
-class EndpointTest(V1Test):
+class RoutesTest(NewVms, RealCliTest):
+    """work and priv on the Host of real_cli.py (lab and lab2 free to create), with the real
+    classifier and a Watchlist that gives evil.example a strong Signal; signed in. After each test
+    every call of agentbox it made is checked where argv is the contract
+    (assertCallsKeptTheContract)."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_vms()
+        self.add_classifier([watch("evil.example")])
+
     def setUp(self):
         super().setUp()
         self.login()
-        self.respond(ANSWER)
 
-    def test_each_endpoint_is_one_agentbox_call_with_the_actor(self):
-        for method, path, body, argv, status in ENDPOINTS:
-            with self.subTest(method=method, path=path):
-                before = len(self.raw_calls())
-                answer = self.request(method, path, body)
-                self.assertEqual(answer[:2], (status, ANSWER))
-                calls = self.raw_calls()[before:]
-                self.assertEqual(calls, [[argv[0], ACTOR, *argv[1:]]])
+    def tearDown(self):
+        try:
+            self.assertCallsKeptTheContract()
+        finally:
+            super().tearDown()
 
-    def test_vm_objects_pass_on_the_container_image_cleanup_fields(self):
-        shown = vm("work", container_image_cleanup=False, container_image_cleanup_days=14)
-        self.respond({"vms": [shown], "problems": []})
-        self.assertEqual(self.request("GET", "/api/v1/vms")[:2], (200, {"vms": [shown], "problems": []}))
-        self.respond(shown)
-        self.assertEqual(self.request("GET", "/api/v1/vms/work")[:2], (200, shown))
+    def assertCallsKeptTheContract(self):
+        """Every call of agentbox: one of its commands first and the actor right after it (the
+        sudoers rule takes agentbox only so; a read records no Activity, so only here does its actor
+        show), --json (so that a failure names its code, ADR 0012), and never --force (ADR 0009:
+        what needs it is the CLI's at the Host)."""
+        for argv in self.cli_calls():
+            self.assertRegex(argv[0], r"^[a-z][a-z-]*$", argv)
+            self.assertEqual(argv[1], f"--actor={ACTOR}", argv)
+            self.assertIn("--json", argv)
+            self.assertFalse([a for a in argv if a == "--force" or a.startswith("--force=")], argv)
 
-    def test_activity_entries_keep_their_code_and_parameters(self):
-        # #69: the UI words an entry from its code and parameters, a failure also from its error
-        # code; an entry from before has its description only
-        timeline = {"entries": [
-            {"time": "2026-11-09T12:00:00.000000Z", "vm": "work", "actor": "Firefox/Linux (127.0.0.1)",
-             "kind": "allowlist", "action": "allow", "outcome": "failed",
-             "description": "Allow evil.example: evil.example has strong Signals (exfil), which block it whatever the Allowlist says",
-             "code": "allow", "params": {"domain": "evil.example", "scope": "work"}, "error": "domain_suspicious",
-             "error_params": {"domain": "evil.example"}},
-            {"time": "2026-11-09T11:00:00.000000Z", "vm": None, "actor": "timer", "kind": "allowlist",
-             "action": "allowlist.expired", "outcome": "ok", "description": "Temporary Allowlist entry a.example "
-             "for all VMs expired (2026-11-09 11:00)", "code": "allowlist.expired",
-             "params": {"domain": "a.example", "scope": "all"}},
-            {"time": "2026-11-01T10:00:00.000000Z", "vm": "work", "actor": "x", "kind": "allowlist", "action": "allow",
-             "outcome": "ok", "description": "Freigabe example.org"}],
-            "truncated": False, "retention_days": 90}
-        self.respond(timeline)
-        self.assertEqual(self.request("GET", "/api/v1/activity")[:2], (200, timeline))
-        self.assertEqual(self.calls()[-1], ["activity", "--json"])
+    def at_the_host(self, *args, stdin=None):
+        """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
+        code, out, err = self.run_agentbox(*args, "--json", stdin=stdin)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
 
-    def test_changes_are_logged_without_content(self):
-        self.request("POST", "/api/v1/vms/work/reset", {})
-        self.request("GET", "/api/v1/vms")
+    def root_runs(self, *args, stdin=None):
+        """agentbox as root at the Host, for the state a test starts from: neither its Activity nor
+        what the fakes were called with counts."""
+        result = self.at_the_host(*args, stdin=stdin)
+        self.forget_activity()
+        self.forget_calls()
+        return result
+
+    def ok(self, method, path, body=None, status=200):
+        """The answer to a request that gets this status."""
+        answer = self.request(method, path, body)
+        self.assertEqual(answer[0], status, answer[1])
+        return answer[1]
+
+    def vm_record(self, vm="work"):
+        """A VM's record in the registry (record(), from real_cli, is a list file's text)."""
+        return vm_records.read(self.root, vm)
+
+    def entries(self, rel):
+        """The entries of a list record (watchlist.json, legitimate.json, forbids.json)."""
+        return json.loads(self.read(rel))["entries"]
+
+    def vm_calls(self):
+        """What changed the VMs in libvirt, in order: (command, domain)."""
+        return [(c["cmd"], c["dom"]) for c in self.calls() if c["cmd"] in CHANGES and "dom" in c]
+
+    def assertAbout(self, when, seconds):
+        """A time (epoch seconds) about this many seconds from now."""
+        self.assertAlmostEqual(when, time.time() + seconds, delta=60)
+
+
+class VmReadTest(RoutesTest):
+    @staticmethod
+    def but_now(answer):
+        """describe's answer without when it found how a VM responds: the time it asked."""
+        for each in answer.get("vms", [answer]):
+            each["responding"].pop("since")
+        return answer
+
+    def test_the_vms_and_one_vm_as_agentbox_describes_them(self):
+        self.root_runs("set-container-image-cleanup", "work", "off", "--days", "14")
+        listed = self.ok("GET", "/api/v1/vms")
+        self.assertEqual(self.but_now(listed), self.but_now(self.at_the_host("describe")))
+        self.assertEqual([v["name"] for v in listed["vms"]], ["work", "priv"])
+        shown = self.ok("GET", "/api/v1/vms/work")
+        self.assertEqual(self.but_now(shown), self.but_now(self.at_the_host("describe", "work")))
+        # the fields of the Container image cleanup pass through
+        self.assertEqual((shown["container_image_cleanup"], shown["container_image_cleanup_days"]), (False, 14))
+        self.assertEqual(self.actions(), [])
+
+    def test_a_vms_allowlist_as_agentbox_lists_it(self):
+        store_allowlist(self.path(CONF), entry("github.com", "all"), entry("docs.rs", "work"),
+                        entry("priv.example", "priv"))
+        shown = self.ok("GET", "/api/v1/vms/work/allowlist")
+        self.assertEqual(shown, self.at_the_host("allowlist", "work"))
+        listed = json.dumps(shown)
+        self.assertIn("github.com", listed)
+        self.assertIn("docs.rs", listed)
+        self.assertNotIn("priv.example", listed)
+        self.assertEqual(self.actions(), [])
+
+
+class LifecycleRouteTest(RoutesTest):
+    """Start, Pause, Restart, Reset and Focus: libvirt's state after each (fake_virsh.py)."""
+
+    def test_start_pause_and_restart(self):
+        self.scenario(vms={"priv": {"state": "shut off"}})
+        self.assertEqual(self.ok("POST", "/api/v1/vms/priv/start", {}),
+                         {"vm": "priv", "state": "running", "message": "priv is running"})
+        self.assertEqual(self.ok("POST", "/api/v1/vms/work/pause")["state"], "paused")
+        self.assertEqual(self.ok("POST", "/api/v1/vms/priv/restart", {})["state"], "running")
+        self.assertEqual(self.vm_calls()[:2], [("start", "agentbox-priv"), ("managedsave", "agentbox-work")])
+        self.assertEqual(self.vm_calls()[-1], ("start", "agentbox-priv"))
+        # work paused (saved by libvirt); priv running as libvirt says: whether Orca in it answers
+        # yet (running, else starting) is the wake's judgement and depends on this machine's speed
+        vms = {v["name"]: v for v in self.at_the_host("describe")["vms"]}
+        self.assertEqual((vms["work"]["state"], vms["priv"]["libvirt_state"]), ("paused", "running"))
+        self.assertEqual(self.actions(), [("start", "ok", ACTOR), ("pause", "ok", ACTOR), ("restart", "ok", ACTOR)])
+
+    def test_reset_with_and_without_a_start(self):
+        answer = self.ok("POST", "/api/v1/vms/work/reset", {})
+        self.assertEqual((answer["state"], answer["message"]),
+                         ("running", "work: fresh System disk (base-20261101.qcow2)\nwork started"))
+        self.assertEqual(self.vm_calls()[-1], ("start", "agentbox-work"))
+        self.forget_calls()
+        answer = self.ok("POST", "/api/v1/vms/priv/reset", {"start": False})
+        self.assertEqual((answer["state"], answer["message"]),
+                         ("shut off", "priv: fresh System disk (base-20261101.qcow2)"))
+        self.assertNotIn(("start", "agentbox-priv"), self.vm_calls())
+        self.assertEqual(self.actions(), [("reset", "ok", ACTOR)] * 2)
+        # the server's log names the change, not what agentbox answered, and no read
+        self.ok("GET", "/api/v1/vms")
         log = self.server_log()
         self.assertIn("127.0.0.1: work v1 POST post_reset -> ok", log)
+        self.assertNotIn("fresh System disk", log)
         self.assertNotIn("describe", log)
 
-    def test_values_stay_values(self):
-        self.request("POST", "/api/v1/vms", {"name": "lab", "image": "--delete-data-disk"})
-        self.request("PUT", "/api/v1/allowlist/work/x.org/note", {"note": "--json"})
-        self.assertEqual(self.calls(), [["create", "lab", "--image=--delete-data-disk", "--json"],
-                                        ["set-note", "work", "x.org", "--note=--json", "--json"]])
+    def test_focus_and_its_end(self):
+        answer = self.ok("POST", "/api/v1/vms/work/focus", {})
+        self.assertEqual((answer["focus"], answer["others"]), ("work", [{"vm": "priv", "state": "paused"}]))
+        self.assertEqual(self.vm_calls(), [("managedsave", "agentbox-priv")])
+        self.assertEqual(self.ok("DELETE", "/api/v1/focus"),
+                         {"focus": "off", "others": [], "message": "all VMs wake up again when needed"})
+        self.assertEqual(self.actions(), [("focus", "ok", ACTOR)] * 2)
+
+
+class VmSettingsRouteTest(RoutesTest):
+    """The memory limit, the Container image cleanup, the VM variables and Open web of a VM."""
+
+    def cleanup(self, vm="work"):
+        return {k: v for k, v in self.vm_record(vm).items() if k.startswith("container_image_cleanup")}
+
+    def test_memory_limit(self):
+        answer = self.ok("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
+        self.assertEqual((answer["memory_mib"], answer["previous_mib"]), (16384, 26624))
+        self.assertEqual((self.vm_record()["memory_mib"], self.vm_record("priv")["memory_mib"]), (16384, 26624))
+        self.assertEqual(self.actions(), [("set-memory", "ok", ACTOR)])
+
+    def test_container_image_cleanup_on_off_and_days(self):
+        answer = self.ok("PUT", "/api/v1/vms/work/container-image-cleanup", {"enabled": True, "days": 14})
+        self.assertEqual((answer["container_image_cleanup"], answer["container_image_cleanup_days"]), (True, 14))
+        self.assertEqual(self.cleanup(), {"container_image_cleanup_days": 14})
+        self.ok("PUT", "/api/v1/vms/work/container-image-cleanup", {"enabled": False})
+        self.assertEqual(self.cleanup(), {"container_image_cleanup": False, "container_image_cleanup_days": 14})
+        self.ok("PUT", "/api/v1/vms/work/container-image-cleanup", {"days": 7})
+        self.assertEqual(self.cleanup(), {"container_image_cleanup": False, "container_image_cleanup_days": 7})
+        self.assertEqual(self.cleanup("priv"), {})
+        self.assertEqual(self.actions(), [("set-container-image-cleanup", "ok", ACTOR)] * 3)
+
+    def test_vm_variables_are_the_whole_list(self):
+        self.root_runs("set-env", "work", "OLD=1")
+        # a value stays the value of its name, whatever it looks like
+        env = {"DATABASE_URL": "postgres://db/x", "FLAG": "--json", "E": ""}
+        self.assertEqual(self.ok("PUT", "/api/v1/vms/work/env", {"env": env})["env"], env)
+        self.assertEqual(self.vm_record()["env"], env)
+        self.assertEqual(self.ok("PUT", "/api/v1/vms/work/env", {"env": {}})["env"], {})
+        self.assertFalse(self.vm_record().get("env"))
+        self.assertEqual(self.actions(), [("set-env", "ok", ACTOR)] * 2)
+
+    def test_open_web_for_a_while_and_closed(self):
+        answer = self.ok("POST", "/api/v1/vms/work/open-web", {"minutes": 45})
+        self.assertAbout(answer["open_until"], 45 * 60)
+        self.assertEqual(self.read(f"{CONF}/open-work"), f"{answer['open_until']}\n")
+        # 30 minutes unless the request says otherwise
+        self.assertAbout(self.ok("POST", "/api/v1/vms/priv/open-web", {})["open_until"], 30 * 60)
+        self.assertEqual(self.ok("DELETE", "/api/v1/vms/work/open-web"),
+                         {"vm": "work", "message": "work: Open web closed"})
+        self.assertFalse(os.path.exists(self.path(f"{CONF}/open-work")))
+        self.assertEqual(self.actions(), [("open-web", "ok", ACTOR)] * 2 + [("close-web", "ok", ACTOR)])
+
+
+class SshKeyRouteTest(RoutesTest):
+    """The SSH keys of a VM besides test_control_room_vms.SshAccessTest: the name a key gets, and
+    removing one."""
+
+    def keys(self, vm="work"):
+        return [(k["fingerprint"], k["name"]) for k in self.vm_record(vm).get("ssh_keys", [])]
+
+    def test_a_key_is_named_by_its_comment_or_by_a_name_whatever_it_looks_like(self):
+        self.assertEqual(self.ok("POST", "/api/v1/vms/work/ssh-keys", {"key": LAPTOP, "name": ""}, 201)["name"],
+                         "laptop")
+        self.assertEqual(self.ok("POST", "/api/v1/vms/work/ssh-keys", {"key": PHONE, "name": " --mine "}, 201)["name"],
+                         "--mine")
+        self.assertEqual(self.keys(), [(LAPTOP_FP, "laptop"), (fingerprint(PHONE), "--mine")])
+        # the keys only on stdin, in no argument
+        self.assertEqual(self.cli_stdins(), [LAPTOP, PHONE])
+        for argv in self.cli_calls():
+            self.assertFalse(any(k.split()[1] in a for k in (LAPTOP, PHONE) for a in argv), argv)
+        self.assertEqual(self.actions(), [("ssh.key-added", "ok", ACTOR)] * 2)
+
+    def test_a_key_is_removed_by_its_fingerprint(self):
+        self.root_runs("add-ssh-key", "work", stdin=LAPTOP + "\n")
+        self.root_runs("add-ssh-key", "work", stdin=PHONE + "\n")
+        self.ok("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": LAPTOP_FP})
+        self.assertEqual(self.keys(), [(fingerprint(PHONE), "phone")])
+        self.assertEqual(self.actions(), [("ssh.key-removed", "ok", ACTOR)])
+
+
+class ForbidsRouteTest(RoutesTest):
+    """Forbids (ADR 0024): per VM, a domain each."""
+
+    def forbidden(self):
+        return {e["domain"]: e for e in self.entries(FORBIDS)}
+
+    def test_forbid_list_and_change(self):
+        self.ok("POST", "/api/v1/vms/work/forbids",
+                {"domain": "Telemetry.Example", "duration": "8h", "note": "--force"}, 201)
+        self.ok("POST", "/api/v1/vms/work/forbids", {"domain": "ads.example"}, 201)
+        self.ok("POST", "/api/v1/vms/work/forbids", {"domain": "t.example", "duration": "default"}, 201)
+        rows = self.forbidden()
+        self.assertEqual({d: (e["scope"], e["note"], e["added_by"]) for d, e in rows.items()},
+                         {"telemetry.example": ("work", "--force", ACTOR), "ads.example": ("work", "", ACTOR),
+                          "t.example": ("work", "", ACTOR)})
+        self.assertAbout(rows["telemetry.example"]["expires"], 8 * 3600)
+        self.assertIsNone(rows["ads.example"]["expires"])
+        # temporary: for as long as the Settings say (an hour by default)
+        self.assertAbout(rows["t.example"]["expires"], 3600)
+        listed = self.ok("GET", "/api/v1/vms/work/forbids")
+        at_the_host = self.at_the_host("forbids", "work")
+        for row in (*listed, *at_the_host):
+            row.pop("remaining")
+        self.assertEqual(listed, at_the_host)
+        self.assertEqual(sorted(r["domain"] for r in listed), ["ads.example", "t.example", "telemetry.example"])
+        self.ok("POST", "/api/v1/vms/work/forbids/t.example/extend", {"duration": "15min"})
+        self.assertAbout(self.forbidden()["t.example"]["expires"], 3600 + 900)
+        self.ok("POST", "/api/v1/vms/work/forbids/t.example/make-permanent", {})
+        self.ok("PUT", "/api/v1/vms/work/forbids/t.example/note", {"note": "ads"})
+        changed = self.forbidden()["t.example"]
+        self.assertEqual((changed["expires"], changed["note"]), (None, "ads"))
+        self.ok("DELETE", "/api/v1/vms/work/forbids/Ads.Example")
+        self.assertEqual(sorted(self.forbidden()), ["t.example", "telemetry.example"])
+        self.assertEqual(self.actions(), [(a, "ok", ACTOR) for a in (
+            "forbid", "forbid", "forbid", "forbid-extend", "forbid-make-permanent", "forbid-set-note", "unforbid")])
+
+
+class RegexRouteTest(RoutesTest):
+    """Regex entries in the Allowlist (ADR 0013): the pattern is the value of --regex, as given but
+    for the spaces around it; a path under /regex names it in ?regex=."""
+
+    def stored(self):
+        return stored_allowlist(self.path(CONF))
+
+    def test_a_pattern_is_checked_then_allowed_only_confirmed_as_given(self):
+        query = urlencode({"list": "allowlist", "regex": MIRRORS, "host": " Mirror7.Vendor.Example ", "scope": "work"})
+        checked = self.ok("GET", f"/api/v1/regex/check?{query}")
+        at_the_host = self.at_the_host("check-regex", "allowlist", f"--regex={MIRRORS}", "mirror7.vendor.example",
+                                       "--scope=work")
+        # how far back the proxy log was read: a week before each call
+        self.assertAlmostEqual(checked["preview"].pop("reaches_back"), at_the_host["preview"].pop("reaches_back"),
+                               delta=60)
+        self.assertEqual(checked, at_the_host)
+        self.assertEqual(checked["matches"], {"mirror7.vendor.example": True})
+        self.assertEqual(self.ok("GET", "/api/v1/regex/check?" + urlencode({"list": "watchlist", "regex": ".*"})),
+                         {"list": "watchlist", "regex": ".*", "scope": None, "matches": {}, "preview": None})
+        answer = self.ok("POST", "/api/v1/allowlist", {"scope": "work", "regex": f" \t{MIRRORS}\r\n", "duration": "1h",
+                                                       "confirm": True}, 201)
+        self.assertEqual((answer["regex"], answer["domain"]), (MIRRORS, None))
+        [stored] = self.stored()
+        self.assertEqual((stored["regex"], stored["scope"], stored["added_by"]), (MIRRORS, "work", ACTOR))
+        self.assertAbout(stored["expires"], 3600)
+        # never lowercased: agentbox refuses the capital, as the pattern was given
+        answer = self.request("POST", "/api/v1/allowlist", {"scope": "work", "regex": r"^Mirror[0-9]+\.example$",
+                                                            "confirm": True})
+        self.assertError(answer, 400, "invalid_pattern")
+        self.assertEqual(answer[1]["error"]["params"], {"reason": "uppercase"})
+        # a pattern that looks like an option is still the value of --regex
+        answer = self.ok("POST", "/api/v1/allowlist", {"scope": "all", "regex": "--force", "domain": None,
+                                                       "confirm": True}, 201)
+        self.assertEqual([(e["regex"], e["scope"]) for e in self.stored()], [("--force", "all"), (MIRRORS, "work")])
+        self.assertEqual(self.actions(), [("allow", "ok", ACTOR), ("allow", "failed", ACTOR), ("allow", "ok", ACTOR)])
+
+    def test_a_pattern_is_changed_and_removed_by_its_query_parameter(self):
+        now = int(time.time())
+        store_allowlist(self.path(CONF), rx(MIRRORS, "work", expires=now + 600), rx(CDNS, "all", expires=now + 600),
+                        rx(SPLIT, "work", expires=now + 600))
+        # a pattern with & and /, which a query split before it is decoded would cut
+        self.ok("POST", "/api/v1/allowlist/work/regex/extend?" + urlencode({"regex": SPLIT}), {"duration": "1h"})
+        self.assertAlmostEqual({e["regex"]: e for e in self.stored()}[SPLIT]["expires"], now + 600 + 3600, delta=60)
+        self.ok("DELETE", "/api/v1/allowlist/work/regex?" + urlencode({"regex": SPLIT}))
+        self.forget_activity()
+        self.ok("POST", "/api/v1/allowlist/work/regex/extend?" + urlencode({"regex": MIRRORS}), {"duration": "1h"})
+        self.ok("POST", "/api/v1/allowlist/all/regex/make-permanent?" + urlencode({"regex": CDNS}), {})
+        self.ok("PUT", "/api/v1/allowlist/all/regex/note?" + urlencode({"regex": CDNS}), {"note": "the CDN"})
+        rows = {e["regex"]: e for e in self.stored()}
+        self.assertAlmostEqual(rows[MIRRORS]["expires"], now + 600 + 3600, delta=60)
+        self.assertEqual((rows[CDNS]["expires"], rows[CDNS]["note"]), (None, "the CDN"))
+        self.ok("DELETE", "/api/v1/allowlist/work/regex?" + urlencode({"regex": MIRRORS}))
+        self.assertEqual([e["regex"] for e in self.stored()], [CDNS])
+        self.assertEqual(self.actions(), [(a, "ok", ACTOR) for a in ("extend", "make-permanent", "set-note",
+                                                                     "disallow")])
+
+
+class ListsRouteTest(RoutesTest):
+    """The Watchlist, the Legitimate domains and the Harmless marks (#20, #48): what would lift a
+    strong Signal needs --force, which only the CLI at the Host passes. The threat-intelligence list
+    is fetched (a Legitimate domain is checked against it)."""
+
+    def lay_out(self):
+        super().lay_out()
+        os.makedirs(self.path(FEEDS))
+        self.write(f"{FEEDS}/threat-intelligence", "bad.example\n")
+
+    def test_the_watchlist_and_a_domain_check(self):
+        self.assertEqual(self.ok("GET", "/api/v1/watchlist"), self.at_the_host("watchlist"))
+        report = self.ok("GET", "/api/v1/watchlist/check?domain=%20Evil.Example%20")
+        self.assertEqual(report, self.at_the_host("check-domain", "evil.example"))
+        self.assertEqual((report["domain"], report["strong"]), ("evil.example", True))
+        self.assertEqual(self.actions(), [])
+
+    def test_watchlist_entries_by_domain_and_by_pattern(self):
+        self.ok("POST", "/api/v1/watchlist/entries", {"domain": "Drop.Example", "category": "payload",
+                                                      "source": "Incident 11/2026", "note": "--force"}, 201)
+        drops = r"^drop[0-9]+\.xyz$"
+        self.ok("POST", "/api/v1/watchlist/entries", {"regex": drops, "category": "paste"}, 201)
+        rows = {e.get("domain") or e.get("regex"): e for e in self.entries(WATCHLIST)}
+        self.assertEqual({k: (e["category"], e["source"], e["note"]) for k, e in rows.items()},
+                         {"evil.example": ("exfil", "", ""), "drop.example": ("payload", "Incident 11/2026", "--force"),
+                          drops: ("paste", "", "")})
+        self.ok("PUT", "/api/v1/watchlist/entries/drop.example/note", {"note": ""})
+        self.ok("PUT", "/api/v1/watchlist/entries/regex/note?" + urlencode({"regex": drops}), {"note": "wide"})
+        rows = {e.get("domain") or e.get("regex"): e for e in self.entries(WATCHLIST)}
+        self.assertEqual((rows["drop.example"]["note"], rows[drops]["note"]), ("", "wide"))
+        # a weak category goes as it is; a strong one only with --force, at the Host
+        self.ok("DELETE", "/api/v1/watchlist/entries/drop.example")
+        answer = self.request("DELETE", "/api/v1/watchlist/entries/regex?" + urlencode({"regex": drops}))
+        self.assertError(answer, 409, "force_required")
+        self.assertEqual([e.get("domain") or e.get("regex") for e in self.entries(WATCHLIST)], ["evil.example", drops])
+        self.assertEqual(self.actions(), [(a, "ok", ACTOR) for a in ("watch-add", "watch-add", "watch-set-note",
+                                                                     "watch-set-note", "watch-remove")]
+                         + [("watch-remove", "failed", ACTOR)])
+
+    def test_legitimate_domains_by_domain_and_by_pattern(self):
+        self.ok("POST", "/api/v1/watchlist/legitimate", {"domain": "Mirror.Example", "note": "the mirror"}, 201)
+        self.ok("POST", "/api/v1/watchlist/legitimate", {"regex": MIRRORS, "note": "n"}, 201)
+        added = [(e.get("domain") or e.get("regex"), e["note"], e["added_by"]) for e in self.entries(LEGITIMATE)]
+        self.assertEqual(added, [("mirror.example", "the mirror", ACTOR), (MIRRORS, "n", ACTOR)])
+        self.ok("PUT", "/api/v1/watchlist/legitimate/mirror.example/note", {"note": "x"})
+        self.ok("PUT", "/api/v1/watchlist/legitimate/regex/note?" + urlencode({"regex": MIRRORS}), {"note": "y"})
+        self.assertEqual([(e.get("domain") or e.get("regex"), e["note"]) for e in self.entries(LEGITIMATE)],
+                         [("mirror.example", "x"), (MIRRORS, "y")])
+        listed = self.ok("GET", "/api/v1/watchlist/legitimate")
+        self.assertEqual(listed, self.at_the_host("legitimate"))
+        self.assertEqual([(r["domain"], r["regex"]) for r in listed if not r["builtin"]],
+                         [("mirror.example", None), (None, MIRRORS)])
+        self.ok("DELETE", "/api/v1/watchlist/legitimate/mirror.example")
+        self.ok("DELETE", "/api/v1/watchlist/legitimate/regex?" + urlencode({"regex": MIRRORS}))
+        self.assertEqual(self.entries(LEGITIMATE), [])
+        self.assertEqual(self.actions(), [(a, "ok", ACTOR) for a in (
+            "legitimate-add", "legitimate-add", "legitimate-set-note", "legitimate-set-note", "legitimate-remove",
+            "legitimate-remove")])
+
+    def test_harmless_marks_by_domain_and_by_pattern(self):
+        self.ok("PUT", "/api/v1/watchlist/harmless/Cdn.Example")
+        self.ok("PUT", "/api/v1/watchlist/harmless/regex?" + urlencode({"regex": CDNS}))
+        listed = self.ok("GET", "/api/v1/watchlist/harmless")
+        self.assertEqual(listed, self.at_the_host("harmless"))
+        self.assertEqual([(m["domain"], m["regex"]) for m in listed], [("cdn.example", None), (None, CDNS)])
+        self.ok("DELETE", "/api/v1/watchlist/harmless/cdn.example")
+        self.ok("DELETE", "/api/v1/watchlist/harmless/regex?" + urlencode({"regex": CDNS}))
+        self.assertEqual(self.ok("GET", "/api/v1/watchlist/harmless"), [])
+        self.assertEqual(self.actions(), [(a, "ok", ACTOR) for a in ("mark-harmless", "mark-harmless",
+                                                                     "unmark-harmless", "unmark-harmless")])
+
+    def test_never_forced(self):
+        """ADR 0009: what would make a destination with strong Signals reachable is refused, and only
+        `watch-add --force` at the Host creates a missing Watchlist (the proxy would pass connections
+        again): the Control Room passes no --force, whatever a request says."""
+        before = self.files()
+        for method, path, body in (
+                ("POST", "/api/v1/watchlist/entries", {"domain": "evil.example", "category": "payload", "force": True}),
+                ("POST", "/api/v1/watchlist/entries", {"domain": "evil.example", "category": "payload",
+                                                       "note": "--force"}),
+                ("DELETE", "/api/v1/watchlist/entries/evil.example", None),
+                # on the threat-intelligence list
+                ("POST", "/api/v1/watchlist/legitimate", {"domain": "bad.example", "force": True}),
+                ("POST", "/api/v1/watchlist/legitimate", {"domain": "bad.example", "note": "--force"})):
+            with self.subTest(method=method, path=path, body=body):
+                self.assertError(self.request(method, path, body), 409, "force_required")
+        self.assertEqual(self.files(), before)
+        os.remove(self.path(WATCHLIST))
+        answer = self.request("POST", "/api/v1/watchlist/entries", {"domain": "drop.example", "category": "payload",
+                                                                    "force": True})
+        self.assertError(answer, 409, "watchlist_recreate_force_required")
+        self.assertFalse(os.path.exists(self.path(WATCHLIST)))
+        self.assertEqual(len(self.cli_calls()), 6)
+        # the contract of argv, also checked after every test here
+        self.assertFalse([a for argv in self.cli_calls() for a in argv if a.startswith("--force")])
+
+
+class DetectionRouteTest(RoutesTest):
+    """What the proxy of work blocked and the Alerts it raised, from its log (the Host's journal,
+    fake_journalctl.py), and Alerts marked as seen."""
+
+    def lay_out(self):
+        super().lay_out()
+        write_passwd(self.root)         # the proxy's user, whose lines count
+
+    def setUp(self):
+        super().setUp()
+        self.journal([proxy_line("work", "BLOCKED pypi.org (not on the Allowlist)", 900),
+                      proxy_line("work", "BLOCKED a.example (not on the Allowlist)", 650),
+                      proxy_line("work", "ALERT a.example [young]", 600),
+                      proxy_line("work", "ALERT b.example [lookalike]", 300),
+                      proxy_line("priv", "BLOCKED docs.rs (not on the Allowlist)", 200)])
+
+    def seen(self):
+        return {a["domain"]: a["seen"] for a in self.at_the_host("alerts", "work")}
+
+    def test_blocked_destinations_and_alerts(self):
+        blocked = self.ok("GET", "/api/v1/vms/work/blocked")
+        self.assertEqual(blocked, self.at_the_host("blocked", "work"))
+        self.assertEqual([(b["domain"], b["suspicious"]) for b in blocked],
+                         [("a.example", ["young"]), ("pypi.org", [])])
+        alerts = self.ok("GET", "/api/v1/vms/work/alerts")
+        self.assertEqual(alerts, self.at_the_host("alerts", "work"))
+        self.assertEqual([(a["domain"], a["seen"]) for a in alerts], [("b.example", False), ("a.example", False)])
+        self.assertEqual(self.actions(), [])
+
+    def test_alerts_marked_as_seen_one_destination_or_all(self):
+        self.assertEqual(self.ok("POST", "/api/v1/vms/work/alerts/seen", {"domain": " A.Example "})["domain"],
+                         "a.example")
+        self.assertEqual(self.seen(), {"a.example": True, "b.example": False})
+        self.assertIsNone(self.ok("POST", "/api/v1/vms/work/alerts/seen", {})["domain"])
+        self.assertEqual(self.seen(), {"a.example": True, "b.example": True})
+        self.assertEqual(self.actions(), [("mark-seen", "ok", ACTOR)] * 2)
+
+
+class PairingsRouteTest(RoutesTest):
+    """Paired devices (#19): what Orca's devices wrapper in the VM answers (fake_virsh.py's
+    responses), and the Pairing code Orca wrote to the VM's journal."""
+
+    DEVICES = {"devices": [{"id": "phone-1", "name": "Pixel", "scope": "mobile", "paired_ms": 1761645600000,
+                            "last_seen_ms": 0}]}
+    # the VM's journal, where Orca wrote its Pairing code
+    PAIRING = {"entries": [vm_log_entry(f"Pairing: {CODE}", _SYSTEMD_UNIT="agentbox-orca.service")]}
+
+    def wrapper_calls(self):
+        return [c["arg"] for c in self.calls("guest-exec")
+                if c["path"] == "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-devices"]
+
+    def test_the_paired_devices(self):
+        self.scenario(responses=[{"stdout": json.dumps(self.DEVICES)}])
+        listed = self.ok("GET", "/api/v1/vms/work/pairings")
+        self.assertEqual(listed, self.at_the_host("pairings", "work"))
+        self.assertEqual([d["id"] for d in listed["devices"]], ["phone-1"])
+        self.assertEqual(self.actions(), [])
+
+    def test_a_single_device_cannot_be_removed(self):
+        self.scenario(responses=[{"stdout": json.dumps(self.DEVICES)}])
+        answer = self.request("POST", "/api/v1/vms/work/pairings/remove", {"device": "phone-1"})
+        self.assertError(answer, 501, "unpair_unsupported")
+        self.assertIn("agentbox revoke-pairings work --confirm work", answer[1]["error"]["detail"])
+        self.assertError(self.request("POST", "/api/v1/vms/work/pairings/remove", {"device": "laptop-1"}), 404,
+                         "device_not_found")
+        # nothing changed in the VM: Orca was only asked for its devices
+        self.assertEqual(self.wrapper_calls(), [["list"]] * 2)
+        self.assertEqual(self.actions(), [("unpair", "failed", ACTOR)] * 2)
+
+    def test_revoking_every_pairing(self):
+        # the codes before, then what the wrapper removed
+        revoked = {"removed": ["orca-devices.json"], "started": True}
+        self.scenario(responses=[self.PAIRING, {"stdout": json.dumps(revoked)}])
+        answer = self.ok("POST", "/api/v1/vms/work/pairings/revoke", {"confirm": "work"})
+        self.assertIn("all pairings revoked", answer["message"])
+        self.assertEqual(self.wrapper_calls(), [["revoke-all"]])
+        self.assertEqual(self.actions(), [("revoke-pairings", "ok", ACTOR)])
+
+    def test_the_pairing_code_goes_only_to_the_browser(self):
+        self.scenario(responses=[self.PAIRING])
+        self.assertEqual(self.ok("POST", "/api/v1/vms/work/pairing-code", {"confirm": True}),
+                         {"vm": "work", "code": CODE})
+        self.assertEqual(self.actions(), [("pair", "ok", ACTOR)])
+        for where in (self.server_log(), *(b"".join(j.raw()).decode() for j in (self.activity, self.journald))):
+            self.assertNotIn("Qq7_secret", where)
+
+
+class ImagesRouteTest(RoutesTest):
+    """Update now (#114) and the Containerfiles of the installed Release (#67); the Builds are in
+    test_control_room_images.py."""
+
+    request_file = images_tests.BuildTest.request_file
+    started = images_tests.BuildTest.started
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_build_unit()
+
+    def test_update_now(self):
+        answer = self.ok("POST", "/api/v1/updates", {"reset": ["work", "priv"]}, 202)
+        self.assertEqual((answer["unit"], answer["started"], answer["reset"]),
+                         ("agentbox-build@update.service", True, ["work", "priv"]))
+        self.assertEqual(self.request_file("update"), {"actor": ACTOR, "reset": ["work", "priv"],
+                                                       "images": {"work": "base", "priv": "base"}, "check": True})
+        # its unit has not taken the request yet
+        answer = self.request("POST", "/api/v1/updates", {})
+        self.assertError(answer, 409, "update_running")
+        os.remove(self.path(f"{BUILDS}/request-update.json"))
+        self.assertEqual(self.ok("POST", "/api/v1/updates", {}, 202)["reset"], [])
+        self.assertEqual(self.request_file("update"), {"actor": ACTOR, "reset": [], "images": {}, "check": True})
+        self.assertEqual(self.started(), ["agentbox-build@update.service"] * 2)
+        self.assertEqual(self.actions(), [("update-now", "ok", ACTOR), ("update-now", "failed", ACTOR),
+                                          ("update-now", "ok", ACTOR)])
+
+    def test_a_build_without_resets(self):
+        self.assertEqual(self.ok("POST", "/api/v1/builds", {"image": "base", "reset": []}, 202)["reset"], [])
+        self.assertEqual(self.request_file(), {"actor": ACTOR, "reset": []})
+
+    def test_the_containerfile_of_an_image(self):
+        for rel, text in (("vm/Containerfile", "FROM quay.io/fedora/fedora-bootc\n"),
+                          ("vm/images/rust-2/Containerfile", "ARG BASE\nFROM ${BASE}\nRUN dnf -y install rust\n")):
+            os.makedirs(os.path.dirname(self.path(f"{RELEASE}/{rel}")), exist_ok=True)
+            self.write(f"{RELEASE}/{rel}", text)
+        for image, text in (("base", "FROM quay.io/fedora/fedora-bootc\n"),
+                            ("rust-2", "ARG BASE\nFROM ${BASE}\nRUN dnf -y install rust\n")):
+            with self.subTest(image=image):
+                shown = self.ok("GET", f"/api/v1/images/{image}/containerfile")
+                self.assertEqual(shown, self.at_the_host("containerfile", image))
+                self.assertEqual((shown["image"], shown["text"]), (image, text))
+        answer = self.request("GET", "/api/v1/images/cuda/containerfile")
+        self.assertError(answer, 404, "containerfile_not_found")
+        self.assertEqual(self.actions(), [])
+
+
+class GitHubAppRouteTest(RoutesTest):
+    """One of several GitHub Apps goes (#58); setting one up is in test_control_room_credentials.py."""
+
+    GITHUB = f"{CONF}/github"
+
+    def test_removing_one_of_two_apps(self):
+        store_github_apps(self.path(self.GITHUB), (777, b"the key of 777\n"), (12345, b"the key of 12345\n"))
+        self.assertEqual(self.ok("DELETE", "/api/v1/github-app/777"), {"id": 777, "removed": True})
+        self.assertEqual(self.read(f"{self.GITHUB}/app.conf"), "APP_ID=12345\n")
+        self.assertEqual(sorted(os.listdir(self.path(self.GITHUB))), ["app-12345.pem", "app.conf"])
+        answer = self.request("DELETE", "/api/v1/github-app/777")
+        self.assertError(answer, 404, "github_app_not_found")
+        self.assertEqual(self.actions(), [("remove-github-app", "ok", ACTOR), ("remove-github-app", "failed", ACTOR)])
+
+
+class SettingsRouteTest(RoutesTest):
+    """Settings besides test_control_room_settings.py's."""
+
+    stored = settings_tests.SettingsTest.stored
+
+    def test_reset_age_language_and_the_cleanup_default(self):
+        self.ok("PATCH", "/api/v1/settings", {"reset_age_days": 10, "default_language": "en"})
+        self.assertEqual(self.stored(), {"reset_age_days": 10, "default_language": "en"})
+        self.ok("PATCH", "/api/v1/settings", {"default_container_image_cleanup": False,
+                                              "default_container_image_cleanup_days": 14})
+        self.assertEqual(self.stored(), {"reset_age_days": 10, "default_language": "en",
+                                         "default_container_image_cleanup": False,
+                                         "default_container_image_cleanup_days": 14})
+        self.assertEqual(self.actions(), [("set-settings", "ok", ACTOR)] * 2)
+
+
+class ActivityRouteTest(RoutesTest):
+    """#69: the UI words an Activity entry from its code and parameters, a failure also from its
+    error code: they pass through as agentbox reads them back (the filters are in
+    test_control_room.ActivityEndpointTest)."""
+
+    def lay_out(self):
+        super().lay_out()
+        write_passwd(self.root)
+
+    def test_entries_keep_their_code_and_parameters(self):
+        self.assertError(self.request("POST", "/api/v1/allowlist", {"scope": "work", "domain": "evil.example"}), 409,
+                         "domain_suspicious")
+        self.ok("POST", "/api/v1/vms/work/pause")
+        entries = self.activity.entries()
+        self.journal([read_back(e, 60 - i, f"c{i}") for i, e in enumerate(entries)])
+        timeline = self.ok("GET", "/api/v1/activity")
+        self.assertEqual(timeline, self.at_the_host("activity"))
+        paused, refused = timeline["entries"]
+        self.assertEqual((paused["code"], paused["outcome"]), ("pause", "ok"))
+        self.assertEqual({k: refused[k] for k in ("code", "params", "outcome", "error", "error_params")},
+                         {"code": "allow", "params": {"domain": "evil.example", "scope": "work"}, "outcome": "failed",
+                          "error": "domain_suspicious", "error_params": {"domain": "evil.example"}})
+
+
+class EndpointTest(RoutesTest):
+    """What the backend refuses itself: agentbox never runs, nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.before = self.files()
+
+    def tearDown(self):
+        try:
+            self.assertEqual(self.cli_calls(), [])
+            self.assertEqual(self.files(), self.before)
+        finally:
+            super().tearDown()
 
     def test_invalid_requests_never_reach_agentbox(self):
         cases = [
@@ -731,7 +1123,7 @@ class EndpointTest(V1Test):
             ("POST", "/api/v1/updates", {"reset": ["--all"]}, "invalid_field"),
             ("POST", "/api/v1/updates", {"reset": ["work"] * 65}, "invalid_field"),
             ("GET", "/api/v1/images/base/log?build=x", None, "invalid_build"),
-            ("PUT", "/api/v1/github-app", {"app_id": "12a", "private_key": PEM}, "invalid_app_id"),
+            ("PUT", "/api/v1/github-app", {"app_id": "12a", "private_key": "a key"}, "invalid_app_id"),
             ("DELETE", "/api/v1/github-app/0777", None, "invalid_app_id"),
             ("DELETE", "/api/v1/github-app/--json", None, "invalid_app_id"),
             ("PATCH", "/api/v1/settings", {}, "invalid_field"),
@@ -746,7 +1138,7 @@ class EndpointTest(V1Test):
             with self.subTest(path=path, body=body):
                 answer = self.request(method, path, body)
                 self.assertError(answer, 404 if code == "vm_not_found" else 400, code)
-        self.assertEqual(self.calls(), [])
+                self.assertRegex(answer[1]["error"]["message"], r"^[A-Z][\x20-\x7e]*$")
 
     def test_container_image_cleanup_validation_names_the_field(self):
         path = "/api/v1/vms/work/container-image-cleanup"
@@ -755,13 +1147,11 @@ class EndpointTest(V1Test):
                 answer = self.request("PUT", path, body)
                 self.assertError(answer, 400, "invalid_field")
                 self.assertEqual(answer[1]["error"].get("field"), field)
-        self.assertEqual(self.calls(), [])
 
     def test_vm_names_in_paths(self):
         for path in ("/api/v1/vms/Work", "/api/v1/vms/x/reset", "/api/v1/vms/--all/reset", "/api/v1/vms/../reset"):
             with self.subTest(path=path):
                 self.assertError(self.request("POST", path, {}), 404, "not_found")
-        self.assertEqual(self.calls(), [])
 
     def test_image_names_in_paths(self):
         for path in ("/api/v1/images/Base/containerfile", "/api/v1/images/-x/containerfile",
@@ -771,15 +1161,9 @@ class EndpointTest(V1Test):
                 self.assertError(self.request("GET", path), 404, "not_found")
         # read only
         self.assertError(self.request("POST", "/api/v1/images/base/containerfile", {}), 405, "method_not_allowed")
-        self.assertEqual(self.calls(), [])
 
 
 # --- errors from agentbox ---------------------------------------------------------------
-
-def failure(error, message, **params):
-    """What agentbox writes on stderr when a call with --json fails (agentbox/cli.py)."""
-    return json.dumps({"error": error, "message": message, "params": params})
-
 
 def server_module():
     loader = importlib.machinery.SourceFileLoader("agentbox_web", SERVER)
@@ -788,7 +1172,164 @@ def server_module():
     return module
 
 
-class ErrorTest(V1Test):
+def backend():
+    """The backend as a module, loaded once: its table of agentbox's codes (AGENTBOX_ERRORS)."""
+    global _server
+    if _server is None:
+        _server = server_module()
+    return _server
+
+
+_server = None
+
+
+class RefusalTest(RoutesTest):
+    """ADR 0012: the backend answers agentbox's refusal with the status of its code and its
+    English message, agentbox's own words only as detail, and the field and parameters the UI
+    words it with. Here the real CLI refuses, as it does at the Host for the same arguments."""
+
+    def refused(self, method, path, body=None):
+        """The answer to a request agentbox refused; its detail is what the CLI says at the Host to
+        the same arguments (run again as root there: a refusal changes nothing it would see)."""
+        calls = len(self.cli_calls())
+        answer = self.request(method, path, body)
+        [argv] = self.cli_calls()[calls:]
+        code, out, err = self.run_agentbox(*argv, stdin=self.cli_stdins()[-1])
+        self.assertNotEqual(code, 0, out)
+        said = json.loads(err.strip().splitlines()[-1])
+        self.assertEqual(answer[1]["error"]["code"], said["error"], answer[1])
+        self.assertEqual(answer[1]["error"].get("detail"), said["message"][:500])
+        return answer
+
+    def test_codes_become_statuses(self):
+        def stopped(t):
+            t.scenario(vms={"priv": {"state": "shut off"}})
+
+        def unreadable(rel):
+            return lambda t: t.write(rel, "broken")
+
+        cases = [
+            # (state before, method, path, body, status, code)
+            (None, "POST", "/api/v1/vms/lab/reset", {}, 404, "vm_not_found"),
+            (None, "POST", "/api/v1/vms", {"name": "work"}, 409, "vm_exists"),
+            (None, "POST", "/api/v1/vms", {"name": "status"}, 400, "name_reserved"),
+            (stopped, "GET", "/api/v1/vms/priv/logs", None, 409, "vm_not_running"),
+            (lambda t: t.scenario(agent_down=True), "GET", "/api/v1/vms/work/logs", None, 503,
+             "guest_agent_unavailable"),
+            (lambda t: t.scenario(responses=[{"stdout": "", "exitcode": 124}]), "GET", "/api/v1/vms/work/logs", None,
+             504, "vm_query_timeout"),
+            (lambda t: t.scenario(responses=[{"exitcode": 1, "stderr": "journalctl: broken"}]), "GET",
+             "/api/v1/vms/work/logs", None, 502, "vm_journal_failed"),
+            (None, "GET", "/api/v1/vms/work/logs?lines=x", None, 400, "invalid_argument"),
+            (None, "POST", "/api/v1/allowlist", {"scope": "work", "domain": "evil.example"}, 409, "domain_suspicious"),
+            (None, "POST", "/api/v1/allowlist/all/x.org/extend", {"duration": "1h"}, 404, "allowlist_entry_not_found"),
+            (unreadable(WATCHLIST), "POST", "/api/v1/allowlist", {"scope": "work", "domain": "x.org"}, 409,
+             "watchlist_unreadable"),
+            (None, "POST", "/api/v1/watchlist/entries", {"domain": "x.org", "category": "nope"}, 400,
+             "invalid_category"),
+            (None, "PUT", "/api/v1/watchlist/entries/x.org/note", {"note": ""}, 404, "watchlist_entry_not_found"),
+            (None, "DELETE", "/api/v1/watchlist/legitimate/github.com", None, 409, "builtin_entry"),
+            (None, "PUT", "/api/v1/watchlist/legitimate/x.org/note", {"note": "x"}, 404,
+             "legitimate_domain_not_found"),
+            (unreadable(LEGITIMATE), "POST", "/api/v1/watchlist/legitimate", {"domain": "x.org"}, 409,
+             "legitimate_unreadable"),
+            (None, "GET", "/api/v1/images/all/containerfile", None, 400, "invalid_image"),
+            (None, "DELETE", "/api/v1/github-app/777", None, 404, "github_app_not_found"),
+            (lambda t: t.scenario(vms={"work": {"start_fails": "active"}}), "POST", "/api/v1/vms/work/reset", {}, 500,
+             "reset_start_failed"),
+            (lambda t: t.scenario(vms={"work": {"pinned_backing": "/var/lib/agentbox/images/base-20261020.qcow2"}}),
+             "POST", "/api/v1/vms/work/reset", {}, 500, "build_mismatch"),
+            (lambda t: t.scenario(vms={"priv": {"state": "shut off", "start_fails": True}}), "POST",
+             "/api/v1/vms/priv/start", {}, 500, "action_failed"),
+        ]
+        for before, method, path, body, status, code in cases:
+            with self.subTest(code=code):
+                self.scenario()
+                self.write(WATCHLIST, record(watch("evil.example")))
+                if os.path.exists(self.path(LEGITIMATE)):
+                    os.remove(self.path(LEGITIMATE))
+                if before:
+                    before(self)
+                answer = self.refused(method, path, body)
+                self.assertError(answer, status, code)
+                self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[code][1])
+                self.assertNotIn("field", answer[1]["error"])
+                self.assertNotIn("params", answer[1]["error"])
+
+    def test_memory_limit_refusals(self):
+        # out of range (set-memory, create) names the field
+        for method, path, body in (("PUT", "/api/v1/vms/work/memory", {"memory_mib": 512}),
+                                   ("POST", "/api/v1/vms", {"name": "lab", "memory_mib": 512})):
+            with self.subTest(path=path):
+                answer = self.refused(method, path, body)
+                self.assertError(answer, 400, "invalid_memory")
+                self.assertEqual(answer[1]["error"]["field"], "memory_mib")
+        # a paused VM must be started first
+        self.root_runs("pause", "work")
+        answer = self.refused("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
+        self.assertError(answer, 409, "vm_paused")
+        self.assertNotIn("field", answer[1]["error"])
+        # saved, but libvirt refused the definition: the UI says that regenerate finishes it (not
+        # compared with a run at the Host: run again, the limit is saved and nothing is refused)
+        self.root_runs("start", "work")
+        self.scenario(virt_install_fails=["agentbox-work"])
+        answer = self.request("PUT", "/api/v1/vms/work/memory", {"memory_mib": 16384})
+        self.assertError(answer, 500, "memory_not_applied")
+        self.assertIn("agentbox regenerate finishes it", answer[1]["error"]["detail"])
+        self.assertEqual(self.vm_record()["memory_mib"], 16384)
+
+    def test_container_image_cleanup_refusals(self):
+        path = "/api/v1/vms/work/container-image-cleanup"
+        for vm, body, status, error, field in (
+                ("work", {"days": 400}, 400, "invalid_cleanup_days", "days"),
+                ("work", {"days": -1}, 400, "invalid_cleanup_days", "days"),
+                ("lab", {"enabled": True}, 404, "vm_not_found", None)):
+            with self.subTest(body=body, vm=vm):
+                answer = self.refused("PUT", path.replace("work", vm), body)
+                self.assertError(answer, status, error)
+                self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[error][1])
+                self.assertEqual(answer[1]["error"].get("field"), field)
+
+    def test_vm_variable_refusals_name_the_variable(self):
+        # the UI says which variable a Safeguard or Agent Box needs, or which is too long
+        for env, error, params in (({"NODE_OPTIONS": ""}, "env_name_reserved", {"name": "NODE_OPTIONS"}),
+                                   ({"BIG": "x" * 5000}, "env_too_large", {"name": "BIG"}),
+                                   ({f"V{i}": "x" for i in range(65)}, "env_too_large", None),
+                                   ({"A": "a\x1b[31mb"}, "invalid_env_value", {"name": "A"})):
+            with self.subTest(error=error, params=params):
+                answer = self.refused("PUT", "/api/v1/vms/work/env", {"env": env})
+                self.assertError(answer, 400, error)
+                self.assertEqual((answer[1]["error"]["field"], answer[1]["error"].get("params")), ("env", params))
+        self.assertFalse(self.vm_record().get("env"))
+
+    def test_ssh_access_refusals_pass_through(self):
+        self.root_runs("add-ssh-key", "work", stdin=LAPTOP + "\n")
+        for line, status, error in (("ssh-ed25519 AAAA", 400, "ssh_key_invalid"),
+                                    (key("ssh-dss"), 400, "ssh_key_type_refused"),
+                                    ('command="/bin/true" ' + PHONE, 400, "ssh_key_options_refused"),
+                                    (LAPTOP, 409, "ssh_key_duplicate")):
+            with self.subTest(error=error):
+                answer = self.refused("POST", "/api/v1/vms/work/ssh-keys", {"key": line})
+                self.assertError(answer, status, error)
+        answer = self.refused("POST", "/api/v1/vms/work/ssh-keys/remove", {"fingerprint": fingerprint(PHONE)})
+        self.assertError(answer, 404, "ssh_key_not_found")
+        self.assertEqual([k["fingerprint"] for k in self.vm_record()["ssh_keys"]], [LAPTOP_FP])
+
+    def test_what_a_pattern_breaks_goes_to_the_ui(self):
+        # which rule, or which host of the breadth check's sample, so the UI can word it
+        answer = self.refused("POST", "/api/v1/watchlist/entries", {"regex": "(a+)+", "category": "c2"})
+        self.assertError(answer, 400, "invalid_pattern")
+        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
+        answer = self.refused("POST", "/api/v1/allowlist", {"scope": "work", "regex": ".*", "confirm": True})
+        self.assertError(answer, 400, "pattern_too_broad")
+        self.assertEqual(answer[1]["error"]["params"], {"host": "google.com"})
+
+
+class ErrorTest(RealCliTest):
+    """How the backend reads agentbox's failure, with injected answers (respond): a crash, an
+    answer that is no JSON, a code or a parameter a route cannot bring about from the real CLI
+    here."""
+
     def setUp(self):
         super().setUp()
         self.login()
@@ -799,46 +1340,23 @@ class ErrorTest(V1Test):
 
     def test_codes_become_statuses(self):
         cases = [
-            ("vm_not_found", "No such VM: lab", 1, 404),
-            ("vm_exists", "lab exists already", 1, 409),
-            ("name_reserved", "The name status is reserved", 1, 400),
-            ("vm_not_running", "priv: the VM is not running (agentbox start priv)", 3, 409),
-            ("guest_agent_unavailable", "priv: the guest agent does not answer (timeout)", 4, 503),
-            ("vm_query_timeout", "x: query stopped in the VM after 20 s, narrow the filters", 5, 504),
-            ("vm_journal_failed", "priv: journalctl fails in the VM: x", 6, 502),
-            ("domain_suspicious", "evil.example has strong Signals (exfil), which block it whatever the Allowlist says, also with --force", 1, 409),
-            ("allowlist_entry_not_found", "all VMs: x.org is not on the Allowlist", 1, 404),
-            ("force_required", "x.org is on the Watchlist as exfil. Removing it only with --force", 1, 409),
-            ("watchlist_recreate_force_required", "Watchlist unreadable, the proxy lets nothing through: x missing; ... Creating it "
-                                                  "again only with --force", 1, 409),
-            ("builtin_entry", "github.com is built in and stays legitimate", 1, 409),
-            ("watchlist_entry_not_found", "x.org is not on the Watchlist", 1, 404),
-            ("legitimate_domain_not_found", "x.org is not an added Legitimate domain", 1, 404),
-            ("invalid_category", "--category must be exfil, c2", 1, 400),
-            ("watchlist_unreadable", "Watchlist unreadable, the proxy lets nothing through", 1, 409),
-            ("legitimate_unreadable", "Legitimate domains unreadable", 1, 409),
-            ("build_running", "a Build of base runs already", 1, 409),
-            ("update_running", "an update runs already", 1, 409),
-            ("vm_uses_other_image", "work uses Image rust, not base", 1, 409),
-            ("vm_pinned", "priv is pinned to Build 20261101", 1, 409),
-            ("build_not_found", "Build 20261101 of Image base does not exist", 1, 404),
-            ("containerfile_not_found", "no Containerfile for Image cuda", 1, 404),
-            ("invalid_image", "invalid Image: all", 1, 400),
-            ("claude_token_rejected", "Anthropic rejects the token: HTTP 401", 1, 422),
-            ("github_app_rejected", "GitHub rejects the App ID or key", 1, 422),
-            ("github_app_not_found", "GitHub App 777 is not set up", 1, 404),
-            ("unpair_unsupported", "work: Orca cannot remove a single device", 1, 501),
-            ("unknown_setting", "unknown setting: x", 1, 400),
-            ("invalid_argument", "invalid value for --since: yesterday", 2, 400),
-            ("vm_not_off", "work: the VM is not off (running), the System disk stays unchanged", 1, 409),
-            ("reset_start_failed", "work: fresh System disk, but the start fails", 1, 500),
-            ("build_mismatch", "work: the VM runs on another Build", 1, 500),
-            ("sudo_failed", "reset needs root: sudo agentbox reset work", 1, 500),
-            ("action_failed", "error: Failed to start domain 'agentbox-work'", 1, 500),
+            # needs a shutdown that ends with the VM running again, after the Host's shutdown timeout
+            ("vm_not_off", "work: the VM is not off (running), the System disk stays unchanged", 409),
+            # the backend refuses an unknown key itself, so agentbox's own refusal never comes back
+            ("unknown_setting", "unknown setting: x", 400),
+            # what the backend never passes: agentbox refuses it from the Control Room
+            ("control_room_refused", "--mine is only for the CLI at the Host", 500),
+            # the hourly cleanup raises them, no route
+            ("container_image_cleanup_missing", "work: the VM's Build has no Container image cleanup yet", 409),
+            ("container_image_cleanup_failed", "work: the Container image cleanup in the VM failed (x)", 502),
+            # the Build of a VM without SSH access in its Image, 16 keys or 64 KiB of them
+            ("ssh_missing", "work: the VM's Build has no SSH access yet", 409),
+            ("ssh_keys_too_many", "at most 16 SSH keys per VM", 409),
+            ("ssh_keys_too_large", "the SSH keys of a VM take at most 64512 bytes together", 409),
         ]
-        for error, message, exitcode, status in cases:
+        for error, message, status in cases:
             with self.subTest(error=error):
-                answer = self.fails(failure(error, message, vm="work"), exitcode)
+                answer = self.fails(failure(error, message, vm="work"))
                 self.assertError(answer, status, error)
                 # agentbox's own text only as detail
                 self.assertEqual(answer[1]["error"]["detail"], message)
@@ -891,112 +1409,57 @@ class ErrorTest(V1Test):
                 self.assertEqual(answer[1]["error"]["detail"], "a new refusal")
                 self.assertNotIn("field", answer[1]["error"])
 
-    def test_what_a_pattern_breaks_goes_to_the_ui(self):
-        # which rule, or which host of the breadth check's sample, so the UI can word it
+    def test_only_parameters_in_their_own_form_go_to_the_ui(self):
+        # the real ones: RefusalTest.test_what_a_pattern_breaks_goes_to_the_ui
         body = {"regex": "(a+)+", "category": "c2"}
-        answer = self.fails(failure("invalid_pattern", "--regex (a+)+: a quantifier ...", reason="nested-quantifier"),
-                            path="/api/v1/watchlist/entries", body=body)
-        self.assertError(answer, 400, "invalid_pattern")
-        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
-        answer = self.fails(failure("pattern_too_broad", "--regex .*: too broad", host="google.com"),
-                            path="/api/v1/watchlist/entries", body=body)
-        self.assertError(answer, 400, "pattern_too_broad")
-        self.assertEqual(answer[1]["error"]["params"], {"host": "google.com"})
-        # only those parameters, in their form; other codes pass none
         for stderr in (failure("invalid_pattern", "x", reason="<b>x</b>", pattern="(a+)+"),
                        failure("pattern_too_broad", "x", host=["google.com"]),
                        failure("vm_not_found", "No such VM: lab", vm="lab")):
             with self.subTest(stderr=stderr):
                 self.assertNotIn("params", self.fails(stderr, path="/api/v1/watchlist/entries", body=body)[1]["error"])
+        answer = self.fails(failure("invalid_pattern", "x", reason="nested-quantifier", pattern="(a+)+"),
+                            path="/api/v1/watchlist/entries", body=body)
+        self.assertEqual(answer[1]["error"]["params"], {"reason": "nested-quantifier"})
 
-    def test_an_invalid_setting_names_its_field(self):
-        # the UI shows the message next to that input: the setting comes from the parameters,
-        # and only a known key is a field
+    def test_an_invalid_setting_names_only_a_known_field(self):
+        # the real refusal: test_control_room_settings.SettingsApiTest.test_a_refusal_of_agentbox_is_passed_on
         settings = dict(method="PATCH", path="/api/v1/settings", body={"maintenance_time": "99:99"})
         answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value 99:99",
                                     setting="maintenance_time", value="99:99"), **settings)
         self.assertError(answer, 400, "invalid_setting")
         self.assertEqual(answer[1]["error"]["field"], "maintenance_time")
-        answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value", setting="nokey"),
-                            **settings)
-        self.assertNotIn("field", answer[1]["error"])
-        answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value"), **settings)
-        self.assertNotIn("field", answer[1]["error"])
-        answer = self.fails(failure("invalid_setting", "x", setting=["maintenance_time"]), **settings)
-        self.assertNotIn("field", answer[1]["error"])
+        for params in ({"setting": "nokey"}, {}, {"setting": ["maintenance_time"]}):
+            with self.subTest(params=params):
+                answer = self.fails(failure("invalid_setting", "maintenance_time: invalid value", **params), **settings)
+                self.assertError(answer, 400, "invalid_setting")
+                self.assertNotIn("field", answer[1]["error"])
 
-    def test_memory_limit_refusals(self):
-        # out of range (set-memory, create) names the field; a paused VM must be started first
-        for method, path, body in (("PUT", "/api/v1/vms/work/memory", {"memory_mib": 512}),
-                                   ("POST", "/api/v1/vms", {"name": "lab", "memory_mib": 512})):
-            with self.subTest(path=path):
-                message = "the memory limit (MiB) must be a whole number from 1024 to 64000"
-                answer = self.fails(failure("invalid_memory", message, value="512"), 1, method=method, path=path,
-                                    body=body)
-                self.assertError(answer, 400, "invalid_memory")
-                self.assertEqual(answer[1]["error"]["field"], "memory_mib")
-                self.assertEqual(answer[1]["error"]["detail"], message)
-        answer = self.fails(failure("vm_paused", "work is paused", vm="work"), 1, method="PUT",
-                            path="/api/v1/vms/work/memory", body={"memory_mib": 16384})
-        self.assertError(answer, 409, "vm_paused")
-        self.assertNotIn("field", answer[1]["error"])
-        # saved, but libvirt refused the definition: the UI says that regenerate finishes it
-        answer = self.fails(failure("memory_not_applied", "work: memory limit saved, but not applied", vm="work"),
-                            1, method="PUT", path="/api/v1/vms/work/memory", body={"memory_mib": 16384})
-        self.assertError(answer, 500, "memory_not_applied")
-
-    def test_container_image_cleanup_refusals(self):
-        cases = [
-            ("invalid_cleanup_days", "Days for the Container image cleanup out of range (1 to 365)", 400, "days"),
-            ("container_image_cleanup_missing", "The VM's Build has no Container image cleanup yet; build its Image "
-                                                "and reset the VM first", 409, None),
-            ("container_image_cleanup_failed", "The Container image cleanup in the VM failed", 502, None),
-            ("vm_not_found", "No such VM", 404, None),
-            ("invalid_argument", "Invalid value", 400, None),
-        ]
-        for error, message, status, field in cases:
+    def test_container_image_cleanup_refusals_the_route_cannot_bring_about(self):
+        for error, message, status in (
+                ("container_image_cleanup_missing", "The VM's Build has no Container image cleanup yet; build its "
+                                                    "Image and reset the VM first", 409),
+                ("container_image_cleanup_failed", "The Container image cleanup in the VM failed", 502)):
             with self.subTest(error=error):
-                detail = "agentbox said no"
-                answer = self.fails(failure(error, detail), 1, method="PUT",
+                answer = self.fails(failure(error, "agentbox said no"), 1, method="PUT",
                                     path="/api/v1/vms/work/container-image-cleanup", body={"enabled": True})
                 self.assertError(answer, status, error)
-                self.assertEqual(answer[1]["error"]["message"], message)
-                self.assertEqual(answer[1]["error"]["detail"], detail)
-                self.assertEqual(answer[1]["error"].get("field"), field)
+                self.assertEqual((answer[1]["error"]["message"], answer[1]["error"]["detail"]),
+                                 (message, "agentbox said no"))
+                self.assertNotIn("field", answer[1]["error"])
 
-    def test_vm_variable_refusals_name_the_variable(self):
-        # the UI says which variable a Safeguard or Agent Box needs, or which is too long
+    def test_vm_variable_refusals_name_only_a_name(self):
         env = dict(method="PUT", path="/api/v1/vms/work/env", body={"env": {"NODE_OPTIONS": ""}})
-        answer = self.fails(failure("env_name_reserved", "NODE_OPTIONS cannot be a VM variable", name="NODE_OPTIONS"),
-                            **env)
-        self.assertError(answer, 400, "env_name_reserved")
-        self.assertEqual((answer[1]["error"]["field"], answer[1]["error"]["params"]), ("env", {"name": "NODE_OPTIONS"}))
-        answer = self.fails(failure("env_too_large", "the value of BIG is 5000 bytes long", name="BIG",
-                                    max_bytes=4096), **env)
-        self.assertEqual((answer[0], answer[1]["error"]["params"]), (400, {"name": "BIG"}))
-        answer = self.fails(failure("env_too_large", "65 VM variables", max_variables=64), **env)
-        self.assertNotIn("params", answer[1]["error"])
-        for error in ("invalid_env_name", "invalid_env_value"):
-            with self.subTest(error=error):
-                self.assertError(self.fails(failure(error, "x"), **env), 400, error)
+        # the backend checks names as agentbox does, so agentbox's own invalid_env_name comes only so
+        self.assertError(self.fails(failure("invalid_env_name", "x"), **env), 400, "invalid_env_name")
         # a name only in the form of one
         answer = self.fails(failure("env_name_reserved", "x", name="<b>x</b>"), **env)
+        self.assertEqual(answer[1]["error"]["field"], "env")
         self.assertNotIn("params", answer[1]["error"])
 
-    def test_ssh_access_refusals_pass_through_with_the_command_that_finishes_them(self):
-        add = dict(path="/api/v1/vms/work/ssh-keys", body={"key": "ssh-rsa AAAA old"})
-        for error, status in (("ssh_key_invalid", 400), ("ssh_key_type_refused", 400), ("ssh_key_too_weak", 400),
-                              ("ssh_key_options_refused", 400), ("ssh_key_duplicate", 409),
-                              ("ssh_keys_too_many", 409), ("ssh_keys_too_large", 409), ("ssh_missing", 409),
-                              ("ssh_pending", 503), ("control_room_refused", 500)):
-            with self.subTest(error=error):
-                self.assertError(self.fails(failure(error, "x", vm="work"), **add), status, error)
-        remove = dict(path="/api/v1/vms/work/ssh-keys/remove",
-                      body={"fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"})
-        self.assertError(self.fails(failure("ssh_key_not_found", "x", vm="work"), **remove), 404, "ssh_key_not_found")
-        # the UI names the command that finishes a change saved but not applied, only in its own form
-        for finish in ("agentbox regenerate", "agentbox set-ssh work off",
-                       "agentbox remove-ssh-key work SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"):
+    def test_the_command_that_finishes_an_ssh_change_only_in_its_own_form(self):
+        remove = dict(path="/api/v1/vms/work/ssh-keys/remove", body={"fingerprint": LAPTOP_FP})
+        # the UI names the command that finishes a change saved but not applied
+        for finish in ("agentbox regenerate", "agentbox set-ssh work off", f"agentbox remove-ssh-key work {LAPTOP_FP}"):
             with self.subTest(finish=finish):
                 answer = self.fails(failure("ssh_not_applied", "x", vm="work", finish=finish), **remove)
                 self.assertError(answer, 500, "ssh_not_applied")
@@ -1138,47 +1601,6 @@ class ErrorTableTest(unittest.TestCase):
             with self.subTest(line=call.lineno):
                 self.assertTrue(any(isinstance(a, ast.Constant) and a.value == "--json" for a in call.args))
 
-
-# --- secrets ------------------------------------------------------------------------------
-
-class SecretTest(V1Test):
-    def setUp(self):
-        super().setUp()
-        self.login()
-
-    def test_claude_token_only_on_stdin(self):
-        self.respond({"vm": "work", "stored": True, "length": len(CLAUDE)})
-        status, obj, _ = self.request("PUT", "/api/v1/vms/work/claude-token", {"token": CLAUDE})
-        self.assertEqual((status, obj), (200, {"vm": "work", "stored": True, "length": len(CLAUDE)}))
-        self.assertEqual(self.calls(), [["set-claude-token", "work", "--no-prompt", "--json"]])
-        self.assertEqual(self.stdin(), [CLAUDE])
-        # agentbox echoing it in an error: never back, never logged
-        self.respond("", stderr=failure("claude_token_rejected", f"Anthropic rejects the token: {CLAUDE}",
-                                        vm="work", token=CLAUDE), exitcode=1)
-        answer = self.request("PUT", "/api/v1/vms/work/claude-token", {"token": CLAUDE})
-        self.assertError(answer, 422, "claude_token_rejected")
-        self.assertEqual(answer[1]["error"]["detail"], "Anthropic rejects the token: [hidden]")
-        self.assertNotIn(CLAUDE, json.dumps(answer[1]))
-        self.assertNotIn(CLAUDE, self.server_log())
-        self.assertNotIn(CLAUDE, json.dumps(self.journald.entries()))
-
-    def test_github_app_key_only_on_stdin(self):
-        self.respond("", stderr=failure("invalid_private_key", f"this is not an RSA key: {PEM.splitlines()[1]}"),
-                     exitcode=1)
-        answer = self.request("PUT", "/api/v1/github-app", {"app_id": 123456, "private_key": PEM})
-        self.assertError(answer, 400, "invalid_private_key")
-        self.assertEqual(self.calls(), [["set-github-app", "123456", "--no-prompt", "--json"]])
-        self.assertEqual(self.stdin(), [PEM])
-        for line in PEM.splitlines()[1:2]:
-            self.assertNotIn(line, json.dumps(answer[1]))
-            self.assertNotIn(line, self.server_log())
-
-    def test_pairing_code_goes_only_to_the_browser(self):
-        self.respond({"vm": "work", "code": CODE})
-        status, obj, _ = self.request("POST", "/api/v1/vms/work/pairing-code", {"confirm": True})
-        self.assertEqual((status, obj), (200, {"vm": "work", "code": CODE}))
-        self.assertEqual(self.calls(), [["pair", "work", "--json"]])
-        self.assertNotIn("Qq7_secret", self.server_log())
 
 
 # --- live events from agentbox watch -----------------------------------------------------------

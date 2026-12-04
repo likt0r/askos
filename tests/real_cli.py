@@ -82,6 +82,39 @@ def entry(domain, scope, expires=None, note="", added=1793700000, added_by="bewr
             "added_by": added_by}
 
 
+def rx(pattern, scope="all", expires=None, note=""):
+    """An Allowlist entry with a pattern in place of the domain (a Regex entry, ADR 0013)."""
+    return {"regex": pattern, "scope": scope, "expires": expires, "note": note, "added": 1793700000,
+            "added_by": "bewr"}
+
+
+def watch(domain, category="exfil", source="", note="", added=1793700000, added_by="bewr"):
+    """A Watchlist entry as watchlist.json stores it."""
+    return {"domain": domain, "category": category, "source": source, "note": note, "added": added,
+            "added_by": added_by}
+
+
+def watch_rx(pattern, category="exfil", source="", note=""):
+    """A Watchlist entry with a pattern in place of the domain."""
+    return {"regex": pattern, "category": category, "source": source, "note": note, "added": 1793700000,
+            "added_by": "bewr"}
+
+
+def legit(domain, note="", added=1793700000, added_by="bewr"):
+    """A Legitimate domain as legitimate.json stores it."""
+    return {"domain": domain, "note": note, "added": added, "added_by": added_by}
+
+
+def legit_rx(pattern, note=""):
+    """A Legitimate domain with a pattern in place of the domain."""
+    return {"regex": pattern, "note": note, "added": 1793700000, "added_by": "bewr"}
+
+
+def record(*entries):
+    """The text of a list record (watchlist.json, legitimate.json) with these entries."""
+    return json.dumps({"entries": list(entries)})
+
+
 def proxy_line(vm, message, age):
     """A line of VM vm's proxy log in the journal, age seconds old, written by the proxy's user."""
     return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c{vm}{age}",
