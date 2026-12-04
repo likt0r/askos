@@ -1241,7 +1241,8 @@ Host after every Build
     handed in and the same `config.toml` as the Host, and copies `disk.qcow2` into its output
     directory, within 2 hours. The Image's own `bootupctl` runs there, as root in a VM that can
     send nothing anywhere.
-  - **The disk**: root reads the header of the `disk.qcow2` it handed out with `qemu-img info -f
+  - **The disk** (`agentbox/disk_take.py`):
+    root reads the header of the `disk.qcow2` it handed out with `qemu-img info -f
     qcow2` (the format named, never guessed; 1 GiB of address space and 30 s of CPU) and refuses a
     qcow2 that names a backing file or an external data file, one that is encrypted, marked
     corrupt or larger than 160 GiB. The rewrite starts only with room under

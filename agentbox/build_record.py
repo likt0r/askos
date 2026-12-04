@@ -23,7 +23,7 @@ Its disk is paths.IMAGES/<image>-<build>.qcow2 (build_file): a new Build's id na
 file yet (new_id).
 
 Failed is the failure of a Build's own steps, which records it as "failed" or "rejected"
-(images.py), raised by the import (archive_import.py) as well.
+(images.py), raised by the import (archive_import.py) and the disk take (disk_take.py) as well.
 """
 import os
 import re

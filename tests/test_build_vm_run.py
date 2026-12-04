@@ -36,7 +36,7 @@ from test_recipes import RecipeTest, archive, file  # noqa: E402
 from test_registry import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import archive_import, build_vm, build_vm_run, generate, images, virsh  # noqa: E402
+from agentbox import archive_import, build_vm, build_vm_run, disk_take, generate, images, virsh  # noqa: E402
 
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
@@ -1153,7 +1153,7 @@ class DiskVmTest(BuildVmTest):
         self.ok_in_vm()
         [call] = [c for c in self.calls("qemu-img") if c["argv"][0] == "convert"]
         self.assertEqual(call["fsize"], (1 << 20) + (1 << 30))
-        self.assertEqual(images.CONVERT_MARGIN, 1 << 30)
+        self.assertEqual(disk_take.CONVERT_MARGIN, 1 << 30)
 
     def test_without_room_for_the_new_disk_the_build_fails_before_the_rewrite(self):
         self.env["AGENTBOX_BUILD_DISK_RESERVE_BYTES"] = str(1 << 60)
@@ -1345,7 +1345,7 @@ class ArchiveChildTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("qemu-img"), "qemu-img is not installed")
 class RealQemuImgTest(unittest.TestCase):
-    """The disk's check and rewrite (images._take_disk) with the Host's own qemu-img, on qcow2
+    """The disk's check and rewrite (disk_take.take) with the Host's own qemu-img, on qcow2
     files that name a backing file or an external data file, as a build VM could hand out."""
 
     def setUp(self):
@@ -1390,7 +1390,7 @@ class RealQemuImgTest(unittest.TestCase):
         # a plain convert would copy the backing file's blocks into the new disk
         self.assertEqual(self.raw_of(top)[:1 << 20], b"\xaa" * (1 << 20))
         out = os.path.join(self.dir, "new.qcow2")
-        self.assertIsNone(images.rewrite(top, out, 1 << 30))
+        self.assertIsNone(disk_take.rewrite(top, out, 1 << 30))
         self.assertIsNone(build_vm.qcow2_problem(out, 1 << 30))       # no backing file, no data file
         data = self.raw_of(out)
         self.assertEqual(data[:1 << 20], b"\0" * (1 << 20))
@@ -1404,7 +1404,7 @@ class RealQemuImgTest(unittest.TestCase):
     def test_the_rewrite_stops_at_its_size_limit(self):
         top = self.qcow2_of("big", {0: b"\x11", 1: b"\x22", 2: b"\x33"})
         out = os.path.join(self.dir, "small.qcow2")
-        problem = images.rewrite(top, out, 1 << 20)
+        problem = disk_take.rewrite(top, out, 1 << 20)
         # qemu-img ignores SIGXFSZ: its write fails with EFBIG, "File too large"
         self.assertEqual(problem, f"it would be larger than {1 << 20} bytes")
         self.assertLessEqual(os.path.getsize(out) if os.path.exists(out) else 0, 1 << 20)

@@ -22,7 +22,7 @@ builds the Base image, then every other Image), whose journal is its log
      build_vm on (ADR 0025, read once at the start of the run, the record's `build_vm`), this
      podman build runs in the Build's first build VM instead (online, build_vm_run.py), and the
      Host imports the image archive it hands out with skopeo copy under the name it chose for
-     the Build, never the archive's (the step import);
+     the Build, never the archive's (the step import, archive_import.py);
   3. safeguards.check reads the built filesystem (podman image mount) and discards the
      Build if a safeguard is missing or weakened; then the versions of its tools are read
      from the same files (versions.py);
@@ -33,7 +33,8 @@ builds the Base image, then every other Image), whose journal is its log
      Image's own bootupctl to install the bootloader, see ARCHITECTURE.md); with build_vm on,
      in the Build's second build VM (offline: no network device) from the image the Host
      checked, and the Host takes its disk.qcow2 only once qemu-img read its header (no backing
-     file, no data file, not encrypted) and only as a new qcow2 its own qemu-img writes from it;
+     file, no data file, not encrypted) and only as a new qcow2 its own qemu-img writes from it
+     (disk_take.py);
   5. the link images/<image>.qcow2 moves to it (one rename) and old Builds go.
 
 The pinned digests are read once at the start of a run; with one it needs not pinned yet
@@ -77,7 +78,6 @@ of the Release (or the commit) its current Build came from. Nothing is fetched f
 import json
 import os
 import re
-import resource
 import shutil
 import signal
 import stat
@@ -86,7 +86,7 @@ import sys
 import threading
 import time
 
-from . import activity, archive_import, build_record, build_vm, build_vm_run, digests, footprint, guest
+from . import activity, archive_import, build_record, build_vm, build_vm_run, digests, disk_take, footprint, guest
 from . import options, paths, programs, registry, safeguards, settings, state_files, times, version
 from . import states, versions, vm_change
 from .build_record import Failed
@@ -117,13 +117,6 @@ COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from befo
 STEP_LINE = re.compile(r"(?:\[(\d{1,4})/(\d{1,4})\] )?STEP (\d{1,4})/(\d{1,4}): ?(.*)")
 COMMAND_MAX = 200                 # characters of a step's command a running Build carries
 CONTAINERFILE_MAX = 64 * 1024     # bytes of a Containerfile `agentbox containerfile` shows at most
-CONVERT_SECONDS = 3600           # qemu-img convert of a build VM's disk
-DISK_RESERVE = paths.tunable("AGENTBOX_BUILD_DISK_RESERVE_BYTES", 10 << 30)       # left free by the rewrite
-# qemu-img convert as root on a disk a VM wrote: at most 4 GiB of address space (it aborts below
-# 2 GiB once its thread pool grows, qemu-img 10.2) and a file no larger than the disk's virtual
-# size and its metadata, nor than the room under images/ less DISK_RESERVE
-CONVERT_AS = 4 << 30
-CONVERT_MARGIN = 1 << 30         # qcow2 metadata beyond the guest's blocks: 20 MiB at 160 GiB
 DISK_CONFIG = """\
 # room for container images, node_modules, build caches (all disposable)
 [[customizations.filesystem]]
@@ -708,7 +701,7 @@ def _disk_in_build_vm(image, build, tag, out, rec, src, say):
     the Host checked, bootc-image-builder and the buildroot go in from the Host's storage, each
     by its platform image as the Host's own disk step names the buildroot, under local names;
     the same arguments and config.toml as on the Host. Its disk.qcow2 becomes the Build's disk
-    only as a new file the Host's qemu-img writes (_take_disk)."""
+    only as a new file the Host's qemu-img writes (disk_take.take)."""
     builder, why = digests.instance("bootc-image-builder", rec["builder_digest"])
     if why:
         raise Failed(why)
@@ -721,92 +714,9 @@ def _disk_in_build_vm(image, build, tag, out, rec, src, say):
     hand_in = [(tag, tag), (builder, local_builder), (buildroot, local_root)]
     try:
         build_vm_run.make_disk(image, build, job, hand_in, src, say,
-                               lambda disk: _take_disk(image, build, disk, out, say))
+                               lambda disk: disk_take.take(image, build, disk, out, say))
     except build_vm_run.Failed as f:
         raise _vm_failed(f) from None
-
-
-def _take_disk(image, build, disk, out, say):
-    """A build VM's disk.qcow2 as the Build's disk: its header read with the format named, never
-    guessed (build_vm.qcow2_check: a qcow2 naming no backing file and no external data file,
-    not encrypted, of at most build_vm_run.MAX_DISK), then rewritten into a new qcow2 in `out`
-    (rewrite), which moves into place in one rename. Only with room under images/ for as much
-    as the VM's file and DISK_RESERVE besides; the new file may grow to the disk's virtual size
-    (and CONVERT_MARGIN), never beyond the room there less DISK_RESERVE."""
-    problem, virtual = build_vm.qcow2_check(disk, build_vm_run.MAX_DISK)
-    if problem:
-        raise Failed(f"the build VM's disk is refused: {problem}")
-    archive_import.room_for("to write the Build's disk", [(paths.IMAGES, os.stat(disk).st_size)], DISK_RESERVE)
-    say(f"== {image}: the disk's header is checked; writing the Build's disk from it")
-    part = os.path.join(out, "disk.qcow2.part")
-    problem = rewrite(disk, part, min(virtual + CONVERT_MARGIN, archive_import.free_at(paths.IMAGES)[1] - DISK_RESERVE))
-    if problem:
-        raise Failed(f"the build VM's disk cannot be rewritten: {problem}")
-    # root's alone before it is read: the unprivileged qemu-img that wrote it can change it no more
-    if os.geteuid() == 0:
-        os.chown(part, 0, 0)
-    os.chmod(part, 0o600)
-    # what that qemu-img wrote is checked as the VM's disk was before it becomes the Build's
-    problem = build_vm.qcow2_problem(part, build_vm_run.MAX_DISK)
-    if problem:
-        raise Failed(f"the rewritten disk is refused: {problem}")
-    os.chmod(part, 0o644)
-    os.replace(part, build_record.build_file(image, build))
-
-
-def rewrite(disk, part, max_size):
-    """qemu-img convert of the qcow2 `disk` into a new qcow2 `part`: None, or what went wrong.
-
-    qemu-img parses bytes a VM chose, so it runs as build_vm_run.USER (setpriv), in a network
-    namespace of its own (root's unshare --net before that), with at most CONVERT_AS of address
-    space and files of at most max_size bytes. Root opens both files and hands them over as
-    file descriptors (/dev/fd/N): the VM's disk read-only, never through a link, and `part`,
-    which root makes (0600) and gives USER; USER needs no access to the directories they lie
-    in. The json: filename opens the disk with "backing": null, so no backing file is opened
-    even if one were named (an external data file it would still open: the caller's check
-    refuses one, and nothing changes the read-only output in between); the new file has
-    neither, and holds the guest's blocks and no header field the VM chose."""
-    uid, gid = build_vm_run.ids()
-    try:
-        src = os.open(disk, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as e:
-        return f"{disk} cannot be opened: {e.strerror or e}"
-    try:
-        dst = os.open(part, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except OSError as e:
-        os.close(src)
-        return f"{part} cannot be made: {e.strerror or e}"
-    try:
-        if os.geteuid() == 0:
-            os.fchown(dst, uid, gid)
-        source = "json:" + json.dumps({"driver": "qcow2", "file": {"driver": "file", "filename": f"/dev/fd/{src}"},
-                                       "backing": None})
-        argv = ["unshare", "--net", "--", "setpriv", f"--reuid={build_vm_run.USER}", f"--regid={build_vm_run.USER}",
-                "--clear-groups", "--no-new-privs", "--", "qemu-img", "convert", "-q", "-f", "qcow2", "-O", "qcow2",
-                source, f"/dev/fd/{dst}"]
-
-        def limits():
-            build_vm.lower({resource.RLIMIT_AS: CONVERT_AS, resource.RLIMIT_FSIZE: max(0, max_size)})
-        try:
-            r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                               timeout=CONVERT_SECONDS, preexec_fn=limits, pass_fds=(src, dst), cwd="/",
-                               env=dict(os.environ, LC_ALL="C"))
-        except FileNotFoundError:
-            return "unshare is missing"
-        except subprocess.TimeoutExpired:
-            return f"qemu-img convert does not end within {CONVERT_SECONDS} s"
-        except (OSError, subprocess.SubprocessError) as e:
-            return f"qemu-img convert cannot be started: {e}"
-        written = os.fstat(dst).st_size
-    finally:
-        os.close(src)
-        os.close(dst)
-    # at its file size limit qemu-img's write fails with EFBIG ("File too large"): it ignores SIGXFSZ
-    if r.returncode != 0 and ("File too large" in r.stderr or written >= max_size):
-        return f"it would be larger than {max_size} bytes"
-    if r.returncode != 0:
-        return f"qemu-img convert failed (exit {r.returncode}): " + clean(" ".join(r.stderr.split())[-200:], False)
-    return None
 
 
 def _failed(image, build, rec, tag, f, what, actor, reason, say):
