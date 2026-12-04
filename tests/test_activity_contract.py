@@ -41,7 +41,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from journal_writers import claude_route, proxy, token_service, writer  # noqa: E402
-from test_activity import JournalTest, journal_entry  # noqa: E402
+from real_cli import journal_entry  # noqa: E402
+from test_activity import JournalTest  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(REPO, "tests")

@@ -1,5 +1,5 @@
 """`agentbox owners`, `set-owners`, `set-claude-token` and `remove-claude-token` against a
-temporary root and a fake `curl` that stands in for Anthropic.
+temporary root and a fake `curl` that stands in for Anthropic (fake_anthropic_curl.py).
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -13,40 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AGENTBOX = os.path.join(ROOT, "bin", "agentbox")
-
-# Stand-in for curl: answers from scenario.json ({"answer": "...", "exit": 0}) and
-# records each call in calls.jsonl, with headers from `-H @-` read from stdin.
-FAKE_CURL = '''#!{python}
-import json, os, sys
-DIR = {dir!r}
-argv = sys.argv[1:]
-stdin = sys.stdin.read()
-headers, data, url, max_time, i = [], None, None, None, 0
-while i < len(argv):
-    a = argv[i]
-    if a == "-H":
-        v = argv[i + 1]
-        headers += [l for l in stdin.splitlines() if l] if v == "@-" else [v]
-        i += 2
-    elif a == "-d":
-        data, i = argv[i + 1], i + 2
-    elif a == "-m":
-        max_time, i = argv[i + 1], i + 2
-    elif a.startswith("-"):
-        i += 1
-    else:
-        url, i = a, i + 1
-with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
-    f.write(json.dumps({{"argv": argv, "stdin": stdin, "url": url, "max_time": max_time,
-                        "headers": headers, "data": data}}) + "\\n")
-with open(os.path.join(DIR, "scenario.json")) as f:
-    s = json.load(f)
-sys.stdout.write(s.get("answer", ""))
-sys.exit(s.get("exit", 0))
-'''
+from real_cli import AGENTBOX, fake  # noqa: E402
 
 TOKEN = "sk-ant-oat01-AbCdEf-123ghi_JKL"
 # as pasted: wrapped over several lines, with blanks, tabs and CRLF
@@ -71,22 +38,19 @@ class CredentialsTest(unittest.TestCase):
         os.makedirs(os.path.join(self.conf, "github"))
         os.makedirs(os.path.join(self.conf, "claude"))
         vm_records.write(self.dir)
-        os.mkdir(os.path.join(self.dir, "bin"))
-        curl = os.path.join(self.dir, "bin", "curl")
-        with open(curl, "w") as f:
-            f.write(FAKE_CURL.format(python=sys.executable, dir=self.dir))
-        os.chmod(curl, 0o755)
+        fake(os.path.join(self.dir, "bin", "curl"), "fake_anthropic_curl.py")
         self.scenario(answer=OK_ANSWER)
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def scenario(self, **s):
-        with open(os.path.join(self.dir, "scenario.json"), "w") as f:
+        """What Anthropic answers: {"answer": "...", "exit": 0} (fake_anthropic_curl.py)."""
+        with open(os.path.join(self.dir, "anthropic.json"), "w") as f:
             json.dump(s, f)
 
     def run_agentbox(self, *args, stdin=""):
-        env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"],
+        env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_DIR": self.dir,
                "AGENTBOX_ROOT": self.dir, "LANG": "C.UTF-8", "TZ": "UTC"}
         r = subprocess.run([AGENTBOX, *args], input=stdin, capture_output=True, text=True,
                            env=env, timeout=60)

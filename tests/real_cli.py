@@ -9,6 +9,8 @@ CLI as its agentbox), so both lay out the state the CLI finds the same way:
                         firewall-cmd, journalctl), first on PATH
   <dir>/scenario.json   what the fakes answer (fake_virsh.py)
   <dir>/journal.json    the Host's journal as journalctl reads it (fake_journalctl.py)
+  <dir>/anthropic.json  what Anthropic answers to a Claude token's check (anthropic(): fake_anthropic_curl.py)
+  <dir>/github.json     the GitHub App(s) GitHub knows and its answers (github(): fake_github_curl.py)
   <dir>/calls.jsonl     what they were called with, {"cmd": ..., "argv": [...]} per call
 
 Host is a mixin for a TestCase that sets self.dir and self.root (<dir>/root) and calls
@@ -16,6 +18,7 @@ lay_out() before the CLI runs.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
+import base64
 import json
 import os
 import stat
@@ -25,7 +28,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
-from journal_writers import proxy  # noqa: E402
+from journal_writers import proxy, writer  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
@@ -68,6 +71,71 @@ def proxy_line(vm, message, age):
     """A line of VM vm's proxy log in the journal, age seconds old, written by the proxy's user."""
     return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c{vm}{age}",
             "SYSLOG_IDENTIFIER": f"agentbox-proxy-{vm}", "MESSAGE": f"[{vm}] {message}", **proxy(vm)}
+
+
+def journal_entry(ident, message, age, **fields):
+    """A record of the Host's journal (journalctl -o json), `age` seconds old, by the
+    writer agentbox knows for the identifier unless `fields` say otherwise."""
+    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c-{ident}-{age}",
+            "_BOOT_ID": "b1", "PRIORITY": "5", "SYSLOG_IDENTIFIER": ident, "MESSAGE": message,
+            **writer(ident, fields.get("AGENTBOX_KIND")), **fields}
+
+
+def fw_cfg_line(name, value):
+    """A VM variable's or secret's line in the file QEMU passes in as fw_cfg (NAME=base64)."""
+    return f"{name}={base64.b64encode(value.encode()).decode()}"
+
+
+# --- GitHub Apps (agentbox/github.py) ---
+
+def openssl(*args, data=None):
+    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
+
+
+def app_key():
+    """A GitHub App's private key as GitHub hands it out: RSA, PKCS#1 PEM."""
+    return openssl("pkey", "-traditional", data=openssl("genpkey", "-algorithm", "RSA",
+                                                        "-pkeyopt", "rsa_keygen_bits:2048"))
+
+
+def public(pem):
+    """The public key (PEM) of a private key."""
+    return openssl("pkey", "-pubout", data=pem)
+
+
+def key_lines(pem):
+    """The base64 lines of a key: none of them may show up anywhere."""
+    return [line.strip() for line in pem.decode("utf-8", "replace").splitlines()
+            if len(line.strip()) >= 16 and not line.startswith("-----")]
+
+
+def installation(id, login, kind="Organization", selection="all", suspended=False):
+    """An installation of a GitHub App as GitHub's /app/installations lists it."""
+    return {"id": id, "account": {"login": login, "type": kind}, "repository_selection": selection,
+            "suspended_at": "2026-10-01T00:00:00Z" if suspended else None,
+            "html_url": f"https://github.com/organizations/{login}/settings/installations/{id}"}
+
+
+def store_github_apps(github_dir, *apps, conf=None):
+    """These Apps in github_dir (etc/agentbox/github), (App ID, key) each, and only these;
+    app.conf as given or naming them."""
+    for name in os.listdir(github_dir):
+        os.chmod(os.path.join(github_dir, name), 0o600)
+        os.remove(os.path.join(github_dir, name))
+    conf = conf or "".join(f"APP_ID={app_id}\n" for app_id, _ in apps).encode()
+    for name, data, mode in (("app.conf", conf, 0o640),
+                             *((f"app-{app_id}.pem", key, 0o400) for app_id, key in apps)):
+        f = os.path.join(github_dir, name)
+        with open(f, "wb") as fh:
+            fh.write(data)
+        os.chmod(f, mode)
+
+
+def github_knows(directory, app_id, public_key, **scenario):
+    """github.json of fake_github_curl.py in directory: GitHub knows the App app_id by its public
+    key (a path); scenario as that file describes it."""
+    with open(os.path.join(directory, "github.json"), "w") as f:
+        json.dump({"app_id": app_id, "public_key": public_key, **scenario}, f)
 
 
 def store_allowlist(conf, *entries):
@@ -117,6 +185,17 @@ class Host:
         os.symlink(SUSPICIOUS, self.path("usr/libexec/agentbox-suspicious"))
         self.write("etc/agentbox/watchlist.json", json.dumps({"entries": list(watchlist)}))
 
+    def anthropic(self, answer, exit=0):
+        """curl as Anthropic (fake_anthropic_curl.py): its answer to the check of a Claude token."""
+        fake(os.path.join(self.dir, "bin", "curl"), "fake_anthropic_curl.py")
+        with open(os.path.join(self.dir, "anthropic.json"), "w") as f:
+            json.dump({"answer": answer, "exit": exit}, f)
+
+    def github(self, app_id, public_key, **scenario):
+        """curl as GitHub (fake_github_curl.py), which knows the App app_id by its public key (a path)."""
+        fake(os.path.join(self.dir, "bin", "curl"), "fake_github_curl.py")
+        github_knows(self.dir, app_id, public_key, **scenario)
+
     def journal(self, entries):
         """The Host's journal as the fake journalctl reads it: entries as `journalctl -o json` prints them."""
         with open(os.path.join(self.dir, "journal.json"), "w") as f:
@@ -127,9 +206,10 @@ class Host:
         return {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
                 "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
 
-    def run_agentbox(self, *args):
-        """(exit status, stdout, stderr) of the CLI as root runs it at the Host."""
-        r = subprocess.run([AGENTBOX, *args], capture_output=True, text=True, env=self.cli_env(), timeout=60)
+    def run_agentbox(self, *args, stdin=None):
+        """(exit status, stdout, stderr) of the CLI as root runs it at the Host, with this text on stdin."""
+        r = subprocess.run([AGENTBOX, *args], input=stdin, capture_output=True, text=True, env=self.cli_env(),
+                           timeout=60)
         return r.returncode, r.stdout, r.stderr
 
     def path(self, rel):

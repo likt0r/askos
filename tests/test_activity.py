@@ -4,7 +4,8 @@ journal, the timeline of `agentbox activity` and its retention.
 The real CLI runs with AGENTBOX_ROOT pointing at a temporary root. Journal entries go to
 a stand-in for journald's socket under that root (fake_journald.py), the timeline comes
 from a fake journalctl (fake_journalctl.py), and virsh, qemu-img, ss, systemctl,
-virt-install and the Orca CLI are the usual fakes.
+virt-install and the Orca CLI are the usual fakes, curl stands in for Anthropic
+(fake_anthropic_curl.py).
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -26,7 +27,7 @@ import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import (CLAUDE, CLI, CONTROL_ROOM, FORGED, GH, MEMBER, PROXY, claude_route, proxy, token_service,  # noqa: E402
                              write_group, write_passwd, writer, written_by)
-from real_cli import AGENTBOX, REPO, fake, script  # noqa: E402
+from real_cli import AGENTBOX, REPO, fake, journal_entry, script  # noqa: E402
 
 DAY = 86400
 CODE = "orca://pair?code=Ab3_x-9"
@@ -37,11 +38,6 @@ FIREFOX = "Firefox/Linux (192.0.2.23)"
 CLASSIFIER = '''#!/bin/sh
 case "$1" in evil.*) echo exfil; exit 2;; esac
 echo
-'''
-# curl standing in for Anthropic: prints the answer in curl-answer (after reading the header from stdin)
-CURL = '''#!/bin/sh
-cat > /dev/null
-cat "{dir}/curl-answer"
 '''
 
 
@@ -68,7 +64,7 @@ class ActivityTest(unittest.TestCase):
             fake(os.path.join(self.dir, "bin", name), program)
         fake(self.path("opt/Orca/resources/bin/orca-ide"), "fake_orca.py")
         script(self.path("usr/libexec/agentbox-suspicious"), CLASSIFIER)
-        script(os.path.join(self.dir, "bin", "curl"), CURL.format(dir=self.dir))
+        fake(os.path.join(self.dir, "bin", "curl"), "fake_anthropic_curl.py")
         self.journald = self.journal_at("run/systemd/journal.agentbox/socket")
         self.env = {}
         self.scenario()
@@ -500,8 +496,8 @@ class SecretTest(ActivityTest):
             f.write("none\n")
 
     def answer(self, text):
-        with open(os.path.join(self.dir, "curl-answer"), "w") as f:
-            f.write(text)
+        with open(os.path.join(self.dir, "anthropic.json"), "w") as f:
+            json.dump({"answer": text}, f)
 
     def test_claude_token(self):
         self.answer('{"id":"msg_01","type":"message"}')
@@ -668,14 +664,6 @@ class ResetCheckTest(ActivityTest):
         self.assertEqual(self.run_agentbox("regenerate")[0], 0)
         with open(self.path("etc/systemd/system/agentbox-maintenance.service")) as f:
             self.assertIn("ExecStart=/usr/bin/agentbox --actor=timer maintenance\n", f.read())
-
-
-def journal_entry(ident, message, age, **fields):
-    """A record of the Host's journal (journalctl -o json), `age` seconds old, by the
-    writer agentbox knows for the identifier unless `fields` say otherwise."""
-    return {"__REALTIME_TIMESTAMP": str(int((time.time() - age) * 10**6)), "__CURSOR": f"c-{ident}-{age}",
-            "_BOOT_ID": "b1", "PRIORITY": "5", "SYSLOG_IDENTIFIER": ident, "MESSAGE": message,
-            **writer(ident, fields.get("AGENTBOX_KIND")), **fields}
 
 
 def recorded(age, kind, action, description, vm=None, actor=FIREFOX, outcome="ok", **fields):

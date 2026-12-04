@@ -106,8 +106,9 @@ class ControlRoomTest(unittest.TestCase):
     def start_server(self):
         """The server, its stderr in a new server.err; it may stop at once (wait_for_server)."""
         with open(self.stderr_path, "w") as err:
+            # stdin /dev/null, as systemd gives the service: a call of agentbox without input gets it
             self.server = subprocess.Popen([sys.executable, "-I", SERVER], env=self.server_env(),
-                                           stdout=subprocess.DEVNULL, stderr=err)
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
         self.addCleanup(self.stop_server, self.server)
 
     def tearDown(self):
@@ -208,20 +209,34 @@ class RealCliTest(real_cli.Host, ControlRoomTest):
     helpers (write, add_vms, scenario, or run_agentbox as root at the Host) and checks the
     outcome: the answer, the files after it (read, snapshot), the fakes' calls (calls) and the
     CLI's Activity (self.activity, its journal). Only `agentbox watch` stays fake_agentbox.py's
-    stream (watch.jsonl, watch.json)."""
+    stream (watch.jsonl, watch.json), and so do the answers a test injects with respond(): what
+    the real CLI never does, such as echo a secret."""
 
     def lay_out(self):
         super().lay_out()
         self.activity = Journald(self.path("run/systemd/journal.agentbox/socket"))
         self.addCleanup(self.activity.close)
         real_cli.script(self.sudo_agentbox(), f'''#!{sys.executable} -I
-# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user; each
-# call but watch is noted in cli-calls.jsonl (its arguments) for cli_calls()
+# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user. Each call
+# but watch is noted in cli-calls.jsonl, its arguments and what it got on stdin, for cli_calls()
+# and cli_stdins(); it then runs the real CLI with that stdin, or fake_agentbox.py while a test
+# injects an answer (respond).
 import json, os, sys
 if sys.argv[1:2] == ["watch"]:
     os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
+data = sys.stdin.buffer.read()
 with open({self.path_of_cli_calls()!r}, "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
+    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data.decode("utf-8", "surrogateescape")}}) + "\\n")
+if data:
+    # the same stdin again: a request's body is at most 8 KiB, which fits into a pipe
+    r, w = os.pipe()
+    os.write(w, data)
+    os.close(w)
+    os.dup2(r, 0)
+    os.close(r)
+if os.path.exists(os.path.join({self.injected()!r}, "response.json")):
+    os.environ["FAKE_AGENTBOX_DIR"] = {self.injected()!r}
+    os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
 os.environ["SUDO_USER"] = "agentbox-web"
 os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
 ''')
@@ -232,14 +247,36 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
     def path_of_cli_calls(self):
         return os.path.join(self.dir, "cli-calls.jsonl")
 
-    def cli_calls(self):
-        """The arguments of each agentbox call the server made, but watch, in order: what a
-        test checks where argv is the contract, or that a refused request ran nothing."""
+    def injected(self):
+        """Where fake_agentbox.py finds the answer a test injects (respond), apart from watch's files."""
+        return os.path.join(self.dir, "injected")
+
+    def recorded_cli_calls(self):
         try:
             with open(self.path_of_cli_calls()) as f:
                 return [json.loads(line) for line in f]
         except FileNotFoundError:
             return []
+
+    def cli_calls(self):
+        """The arguments of each agentbox call the server made, but watch, in order: what a
+        test checks where argv is the contract, or that a refused request ran nothing."""
+        return [c["argv"] for c in self.recorded_cli_calls()]
+
+    def cli_stdins(self):
+        """What each of these calls got on stdin, in the same order ("" for none): where a
+        secret goes, its only way to agentbox."""
+        return [c["stdin"] for c in self.recorded_cli_calls()]
+
+    def respond(self, stdout=None, stderr="", exitcode=0):
+        """From now on fake_agentbox.py answers agentbox's calls with this instead of the CLI: an
+        injected answer, for what the real CLI never does."""
+        os.makedirs(self.injected(), exist_ok=True)
+        r = {"stderr": stderr, "exitcode": exitcode}
+        if stdout is not None:
+            r["stdout"] = stdout if isinstance(stdout, str) else json.dumps(stdout)
+        with open(os.path.join(self.injected(), "response.json"), "w") as f:
+            json.dump(r, f)
 
     def server_env(self):
         return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
