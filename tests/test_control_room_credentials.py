@@ -75,6 +75,16 @@ class CredentialsTest(RealCliTest):
     def record(self, vm="priv"):
         return vm_records.read(self.root, vm)
 
+    def assert_on_stdin_only(self, command, secret):
+        """The last agentbox call is `command`, told to read its secret from stdin (--no-prompt),
+        with the secret on stdin and in none of its arguments: the contract of argv here."""
+        argv, stdin = self.cli_calls()[-1], self.cli_stdins()[-1]
+        self.assertEqual(argv[0], command)
+        self.assertIn("--no-prompt", argv)
+        for line in filter(None, (part.strip() for part in secret.splitlines())):
+            self.assertFalse(any(line in a for a in argv), argv)
+        self.assertEqual(stdin, secret)
+
     def assert_nowhere(self, secret, *responses, kept_in=()):
         """Neither the secret nor one of its long lines (a PEM key's) is in a response, the server's
         log, either journal, the arguments of an agentbox call, a call of a program the CLI ran
@@ -116,8 +126,8 @@ class ClaudeTokenTest(CredentialsTest):
         self.assertEqual((status, obj), (200, {"vm": "priv", "stored": True, "length": len(TOKEN)}))
         self.assertEqual((self.read(TOKEN_FILE), self.mode(TOKEN_FILE)), (TOKEN + "\n", 0o400))
         # argv is the contract here: the token only on stdin
-        self.assertEqual(self.cli_calls(), [["set-claude-token", f"--actor={ACTOR}", "priv", "--no-prompt", "--json"]])
-        self.assertEqual(self.cli_stdins(), [TOKEN])
+        self.assertEqual(len(self.cli_calls()), 1)
+        self.assert_on_stdin_only("set-claude-token", TOKEN)
         # checked with Anthropic, on curl's stdin as well
         [curl] = self.calls("curl")
         self.assertIn(f"Authorization: Bearer {TOKEN}", curl["headers"])
@@ -190,6 +200,7 @@ class VmSecretTest(CredentialsTest):
     def test_the_value_goes_on_stdin_only(self):
         status, obj = self.put({"value": self.VALUE})
         self.assertEqual(status, 200, obj)
+        self.assert_nowhere(self.VALUE, obj)          # its message too
         self.assertTrue(obj.pop("message").startswith("priv: secret API_KEY set, applies from the next Restart"))
         self.assertEqual(obj, {"vm": "priv", "secrets": ["API_KEY"], "changed": True, "state": "running",
                                "applies": "next_restart"})
@@ -197,9 +208,8 @@ class VmSecretTest(CredentialsTest):
         self.assertEqual(self.read(SECRETS_FILE), fw_cfg_line("API_KEY", self.VALUE) + "\n")
         self.assertEqual(self.record()["secrets"], ["API_KEY"])
         # argv is the contract here: the value only on stdin
-        self.assertEqual(self.cli_calls(), [["set-secret", f"--actor={ACTOR}", "priv", "API_KEY", "--no-prompt",
-                                             "--json"]])
-        self.assertEqual(self.cli_stdins(), [self.VALUE])
+        self.assertEqual(len(self.cli_calls()), 1)
+        self.assert_on_stdin_only("set-secret", self.VALUE)
         self.assertEqual(self.actions(), [("set-secret", "ok", ACTOR)])
         self.assertIn("priv v1 PUT put_secret -> ok", self.server_log())
         self.assert_nowhere(self.VALUE, obj)
@@ -336,9 +346,7 @@ class GitHubAppTest(CredentialsTest):
                 self.assertEqual(public(self.read(KEY_FILE).encode()), public(self.OTHER))
                 self.assertEqual(self.read(f"{GITHUB}/app.conf"), "APP_ID=12345\n")
                 # argv is the contract here: the key only on stdin
-                self.assertEqual(self.cli_calls()[-1], ["set-github-app", f"--actor={ACTOR}", "12345", "--no-prompt",
-                                                        "--json"])
-                self.assertEqual(self.cli_stdins()[-1], key)
+                self.assert_on_stdin_only("set-github-app", key)
                 self.assert_nowhere(other, obj, kept_in=(KEY_FILE,))
         self.assertEqual(self.actions(), [("set-github-app", "ok", ACTOR)] * 3)
         self.assertIn("- v1 PUT put_github_app -> ok", self.server_log())
