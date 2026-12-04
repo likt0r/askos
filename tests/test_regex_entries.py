@@ -35,6 +35,7 @@ import test_vms as vms_tests  # noqa: E402
 from client_hello import ACCESS_DENIED  # noqa: E402
 from journal_writers import proxy  # noqa: E402
 import proxy_layout  # noqa: E402
+from real_cli import legit_rx, rx, watch_rx  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
@@ -58,21 +59,6 @@ def load(path, name):
 
 sys.path.insert(0, REPO)
 from agentbox import list_records as RULES  # noqa: E402  the pattern rules
-
-
-def rx(pattern, scope="all", expires=None, note=""):
-    """An Allowlist entry with a pattern in place of the domain."""
-    return {"regex": pattern, "scope": scope, "expires": expires, "note": note, "added": 1793700000,
-            "added_by": "bewr"}
-
-
-def watch_rx(pattern, category="exfil", source="", note=""):
-    return {"regex": pattern, "category": category, "source": source, "note": note, "added": 1793700000,
-            "added_by": "bewr"}
-
-
-def legit_rx(pattern, note=""):
-    return {"regex": pattern, "note": note, "added": 1793700000, "added_by": "bewr"}
 
 
 # --- the rules ------------------------------------------------------------------------

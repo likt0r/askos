@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from client_hello import client_hello  # noqa: E402
 from fake_journald import Journald  # noqa: E402
+from real_cli import legit, record, watch  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROXY = os.path.join(ROOT, "proxy", "agentbox-proxy")
@@ -43,19 +44,6 @@ def write(path, data, mode=0o644):
         f.write(data if isinstance(data, bytes) else data.encode())
     os.chmod(tmp, mode)
     os.replace(tmp, path)
-
-
-def watch(domain, category="exfil", source="", note="", added=1793700000, added_by="bewr"):
-    return {"domain": domain, "category": category, "source": source, "note": note, "added": added,
-            "added_by": added_by}
-
-
-def legit(domain, note="", added=1793700000, added_by="bewr"):
-    return {"domain": domain, "note": note, "added": added, "added_by": added_by}
-
-
-def record(*entries):
-    return json.dumps({"entries": list(entries)})
 
 
 # --- Seam A: the CLI ----------------------------------------------------------------
