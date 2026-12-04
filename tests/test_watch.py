@@ -13,6 +13,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -1742,6 +1743,17 @@ class RespondingTest(WatchTest):
         self.more_looks()
         self.assertEqual(self.actions(), [])
         self.assertEqual(self.stderr().count("wakes-work.json"), 1, self.stderr())
+
+
+class EndTest(WatchTest):
+    def test_sigterm_and_sighup_end_watch_with_exit_0(self):
+        # the handlers watch() sets (_on_signals): without them a signal ends it with -15 or -1
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=sig.name):
+                self.start()
+                self.event("vms")
+                self.proc.send_signal(sig)
+                self.assertEqual(self.proc.wait(timeout=10), 0)
 
 
 class SignalTest(unittest.TestCase):

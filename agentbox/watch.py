@@ -117,7 +117,7 @@ def _end(code):
 def _stop(signum, frame):
     """SIGTERM and SIGHUP: end at once (#274). It takes no lock: the main thread it runs in, or
     another thread blocked writing to a full stdout, may hold _lock; copying the set of children
-    is one step under the GIL."""
+    is one step under the GIL. A line being written may end cut off; its reader skips it."""
     for p in list(_children):
         try:
             p.terminate()
