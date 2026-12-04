@@ -36,7 +36,7 @@ from test_recipes import RecipeTest, archive, file  # noqa: E402
 from test_registry import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import archive_import, build_vm, build_vm_run, disk_take, generate, images, virsh  # noqa: E402
+from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_take, generate, images, virsh  # noqa: E402
 
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
@@ -1046,7 +1046,7 @@ class DiskVmTest(BuildVmTest):
         self.assertEqual(sorted(disk), ["images/0.oci.tar", "images/1.oci.tar", "images/2.oci.tar", "job.json"])
         self.assertEqual(json.loads(disk["job.json"]), {
             "job": "disk", "image": "base", "build": build, "tag": tag, "builder": builder, "buildroot": root,
-            "config": images.DISK_CONFIG,
+            "config": build_ways.DISK_CONFIG,
             "images": [{"archive": f"images/{n}.oci.tar", "name": name} for n, name in enumerate((tag, builder, root))]})
         # the image the Host imported and checked, not the first VM's archive; the pinned images
         # by their platform images, from the Host's storage

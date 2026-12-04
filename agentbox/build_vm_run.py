@@ -3,10 +3,11 @@ online, runs the Image's `podman build` and hands out an image archive; the Host
 (archive_import.py) and checks it (images.py); the second, offline (no network device at all),
 makes the disk from the image the Host checked and hands out disk.qcow2, which the Host takes
 (disk_take.py). build_vm.py checks the image they boot. With the
-Setting build_vm on, every Build runs so (images.py), and the version check's daily package
-count runs in a build VM of its own, the pass "count" (count(), versions.py); off, both run on
-the Host. When a build VM cannot run, the Build fails (Failed, with a stable code for what the
-Host lacks); nothing falls back to the Host.
+Setting build_vm on, every Build runs so (images.py, through build_ways.BuildVmWay), and the
+version check's daily package count runs in a build VM of its own, the pass "count" (count(),
+BuildVmWay.count, versions.py); off, both run on the Host (build_ways.HostWay). When a build VM
+cannot run, the Build fails (Failed, with a stable code for what the Host lacks); nothing falls
+back to the Host.
 
 A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "build", "disk" or
 "count", PASSES):

@@ -1,6 +1,6 @@
 """The disk a second build VM hands out, taken as a Build's disk (ADR 0025, #144): the part of the
-step disk of a Build in build VMs (images.py) that runs on the Host once the build VM ended
-(build_vm_run.make_disk hands its disk.qcow2 to take()).
+step disk of a Build in build VMs (build_ways.BuildVmWay.make_disk) that runs on the Host once
+the build VM ended (build_vm_run.make_disk hands its disk.qcow2 to take()).
 
 Root reads the qcow2's header with the format named (build_vm.qcow2_check) and refuses a backing
 file, an external data file, encryption or a disk too large; then qemu-img, as

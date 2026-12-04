@@ -1188,9 +1188,11 @@ Host after every Build
   other. Builds run in them while the Setting `build_vm` is on, its built-in default
   ([Settings](#settings)); with it off they run on the Host as described above. A Build run
   reads it once at its start, like the other Settings it takes, so a change applies from the
-  next run, and its record keeps it (`build_vm`, also in `GET /images`). Turning it off is
-  root's on the CLI only (`sudo agentbox set-settings build_vm=false`): the Control Room shows
-  it and turns it on, never off. The first, online, runs
+  next run, and its record keeps it (`build_vm`, also in `GET /images`). Each step of the run's
+  Builds that runs Image code (the container build with the import, the disk) goes the way it
+  chose, on the Host or in build VMs, as a version check's package count goes the way that
+  check chose (`agentbox/build_ways.py`). Turning it off is root's on the CLI only (`sudo
+  agentbox set-settings build_vm=false`): the Control Room shows it and turns it on, never off. The first, online, runs
   `podman build` and hands out an image archive; the Host imports it and checks it; only then the
   second, offline, makes the disk from the image the Host checked, and the Host takes that disk
   only as a new file of its own. Such a Build records the steps `build` (the first build VM),

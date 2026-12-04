@@ -18,11 +18,12 @@ builds the Base image, then every other Image), whose journal is its log
      Containerfile downloads Orca from its GitHub release, vm/build/orca-release; nothing of
      Orca comes from the Host), a derived Image on the Base image's current Build; its output
      passes through build-run into the journal, and the latest `STEP n/m: <command>` line goes
-     into the running Build's record (`progress`, cleaned like the log); with the Setting
-     build_vm on (ADR 0025, read once at the start of the run, the record's `build_vm`), this
-     podman build runs in the Build's first build VM instead (online, build_vm_run.py), and the
-     Host imports the image archive it hands out with skopeo copy under the name it chose for
-     the Build, never the archive's (the step import, archive_import.py);
+     into the running Build's record (`progress`, cleaned like the log; build_podman.py); with
+     the Setting build_vm on (ADR 0025, read once at the start of the run, the record's
+     `build_vm`), this podman build runs in the Build's first build VM instead (online,
+     build_vm_run.py), and the Host imports the image archive it hands out with skopeo copy
+     under the name it chose for the Build, never the archive's (the step import,
+     archive_import.py);
   3. safeguards.check reads the built filesystem (podman image mount) and discards the
      Build if a safeguard is missing or weakened; then the versions of its tools are read
      from the same files (versions.py);
@@ -36,6 +37,9 @@ builds the Base image, then every other Image), whose journal is its log
      file, no data file, not encrypted) and only as a new qcow2 its own qemu-img writes from it
      (disk_take.py);
   5. the link images/<image>.qcow2 moves to it (one rename) and old Builds go.
+
+Steps 2 and 4 run Image code: each goes the way the Setting build_vm chooses once per run, on
+the Host or in build VMs (build_ways.py, RunInputs.way); this module keeps their order.
 
 The pinned digests are read once at the start of a run; with one it needs not pinned yet
 (fedora-bootc only for a run that builds the Base image), or with build_vm on and no checked
@@ -86,9 +90,9 @@ import sys
 import time
 from dataclasses import dataclass
 
-from . import activity, archive_import, build_podman, build_record, build_vm, build_vm_run, digests, disk_take
-from . import footprint, guest, options, paths, programs, registry, safeguards, settings, state_files, times
-from . import states, version, versions, vm_change
+from . import activity, build_podman, build_record, build_vm_run, build_ways, digests, footprint, guest, options
+from . import paths, programs, registry, safeguards, settings, state_files, states, times, version, versions
+from . import vm_change
 from .build_record import Failed
 from .commands import declare
 from .errors import Fail, die
@@ -106,19 +110,12 @@ STATUS = {"ok": "ok", "migrated": "from before", "running": "running", "failed":
 STEPS = ("pins", "source", "build", "import", "check", "disk", "done")    # import: in build VMs only
 TEMPLATE = "agentbox-build@.service"
 CONTAINER = "localhost/agentbox/{}:{}"
-STORAGE = archive_import.STORAGE
 RUN_LOCK = build_vm_run.RUN_LOCK                       # held for a whole Build: one at a time
 REQUEST_LOCK = os.path.join(paths.STATE, "build-request")  # held while a request file is written
 UPDATE = "update"           # the target of an update of everything: build-run update (#114)
 TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
 CONTAINERFILE_MAX = 64 * 1024     # bytes of a Containerfile `agentbox containerfile` shows at most
-DISK_CONFIG = """\
-# room for container images, node_modules, build caches (all disposable)
-[[customizations.filesystem]]
-mountpoint = "/"
-minsize = "80 GiB"
-"""
 
 
 def unit(target):
@@ -444,7 +441,8 @@ class RunInputs:
     package_min_age_days (`days`), orca_version (`orca`, "" for the newest release old enough)
     and playwright_version (`playwright`, likewise), the pinned digests (`pins`: {name: digest
     or None}, _pins), who started it (`actor`), its unit (`unit`), its `reason` ("update" for
-    an update's Builds, else None) and the Setting build_vm (`build_vm`)."""
+    an update's Builds, else None) and the way its Builds go, on the Host or in build VMs
+    (`way`, build_ways.of the Setting build_vm)."""
     days: int
     orca: str
     playwright: str
@@ -452,20 +450,20 @@ class RunInputs:
     actor: str
     unit: str
     reason: str | None
-    build_vm: bool
+    way: build_ways.HostWay | build_ways.BuildVmWay
 
 
 def _new_build(image, release, run, recipe_sha256=None):
     """A new Build id and its first, running record, with the inputs of the run (RunInputs):
-    its pinned digests and whether it runs in build VMs (the Setting build_vm of the run); a
-    derived Image's fedora-bootc is its Base Build's."""
+    its pinned digests and whether it runs in build VMs (the Setting build_vm of the run, its
+    way's); a derived Image's fedora-bootc is its Base Build's."""
     build = build_record.new_id(image)
     rec = build_record.new(image, build, status="running", step="build", started=int(time.time()), finished=None,
                            release=release, recipe_sha256=recipe_sha256, package_min_age_days=run.days,
                            orca_version=run.orca or None, playwright_version=run.playwright or None,
                            fedora_bootc_digest=run.pins["fedora-bootc"] if image == BASE else None,
                            builder_digest=run.pins["bootc-image-builder"], unit=run.unit, actor=run.actor,
-                           build_vm=run.build_vm)
+                           build_vm=run.way.setting)
     build_record.save(rec)
     return build, rec
 
@@ -479,21 +477,9 @@ def _build_container(image, src, release, run, rec, tag, say, recipe_data=None):
             + (f"{orca}, pinned in orca_version" if orca else "the newest release at least that old")
             + "; Playwright: " + (f"{playwright}, pinned in playwright_version)" if playwright
                                   else "the newest version at least that old)"))
-        if rec["build_vm"]:
-            # the VM gets the platform image of the pin from the Host's storage, under a local name
-            platform, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
-            if why:
-                raise Failed(why)
-            local = build_vm_run.FEDORA_BOOTC.format(rec["build"])
-            _in_build_vm(image, rec, tag, [("FEDORA_BOOTC", local), ("PACKAGE_MIN_AGE_DAYS", days),
-                                           ("ORCA_VERSION", orca), ("PLAYWRIGHT_VERSION", playwright)],
-                         "vm/Containerfile", src, [(platform, local)], src, say)
-            return None
-        # the version check pulled the pinned digest; never anything by its tag
-        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"FEDORA_BOOTC={fedora}",
-                      "--build-arg", f"PACKAGE_MIN_AGE_DAYS={days}",
-                      "--build-arg", f"ORCA_VERSION={orca}", "--build-arg", f"PLAYWRIGHT_VERSION={playwright}",
-                      "-t", tag, "-f", os.path.join(src, "vm", "Containerfile"), src, rec=rec)
+        build_args = [("PACKAGE_MIN_AGE_DAYS", days), ("ORCA_VERSION", orca), ("PLAYWRIGHT_VERSION", playwright)]
+        # no base tag: on the pinned fedora-bootc of the record
+        run.way.build_container(image, rec, tag, None, build_args, "vm/Containerfile", src, src, say)
         return None
     if isinstance(recipe_data, Fail):
         raise recipe_data             # the Recipe could not be taken at the start of the run
@@ -513,103 +499,10 @@ def _build_container(image, src, release, run, rec, tag, say, recipe_data=None):
         # One owned snapshot of the Recipe is handed over by a single call, never as a path.
         from . import recipes
         recipes.check(recipe_data)
-        if rec["build_vm"]:
-            _in_build_vm(image, rec, tag, [("BASE", base_tag)], None, recipe_data, [(base_tag, base_tag)], src, say)
-            return base
-        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
-                      "-t", tag, "-", input=recipe_data, rec=rec)
+        run.way.build_container(image, rec, tag, base_tag, [], None, recipe_data, src, say)
     else:
-        if rec["build_vm"]:
-            _in_build_vm(image, rec, tag, [("BASE", base_tag)], "Containerfile", context, [(base_tag, base_tag)],
-                         src, say)
-            return base
-        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
-                      "-t", tag, "-f", os.path.join(context, "Containerfile"), context, rec=rec)
+        run.way.build_container(image, rec, tag, base_tag, [], "Containerfile", context, src, say)
     return base
-
-
-def _vm_failed(f):
-    """A build VM's failure as the Build's: with its stable code when the Host lacks what a build
-    VM needs (no KVM, no checked image, not enough memory), recorded with that code; else its
-    reason as text."""
-    return Fail(f.message, error=f.error, **f.params) if f.error else Failed(f.message)
-
-
-def _in_build_vm(image, rec, tag, build_args, containerfile, context, hand_in, src, say):
-    """The podman build of _build_container in the Build's first build VM (build_vm_run.py, the
-    Setting build_vm on): the same build arguments, the same context (a Recipe's tar as it is),
-    the images it builds on handed in from the Host's storage; its log in the Build's journal,
-    its STEP lines the Build's progress. Then the image archive it hands out goes into the
-    Host's storage as `tag` (archive_import.import_image, the step import), and is deleted with
-    its output."""
-    steps = build_podman.Steps()
-
-    def seen(line):
-        found = steps.take(line)
-        if found:
-            rec["progress"] = found
-            build_record.save(rec)
-
-    def take(archive):
-        rec.update(step="import")
-        build_record.save(rec)
-        archive_import.import_image(image, rec["build"], archive, tag, say)
-
-    job = {"tag": tag, "build_args": [[k, str(v)] for k, v in build_args], "containerfile": containerfile}
-    try:
-        build_vm_run.build_image(image, rec["build"], job, context, hand_in, src, say, seen, take)
-    except build_vm_run.Failed as f:
-        raise _vm_failed(f) from None
-
-
-def _make_disk(image, build, tag, out, rec, src, say):
-    """Create the Image's System disk from its checked container image: bootc-image-builder by
-    its pinned digest, with the pristine fedora-bootc the Image is built on as the buildroot
-    (--build-container), so the bootc that installs the Image, osbuild's stages and the tools
-    that make the filesystems do not come from the Image. With build_vm on, in the
-    Build's second build VM (_disk_in_build_vm)."""
-    if rec["build_vm"]:
-        return _disk_in_build_vm(image, build, tag, out, rec, src, say)
-    builder = digests.reference("bootc-image-builder", rec["builder_digest"])
-    buildroot, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
-    if why:
-        raise Failed(why)
-    say(f"== {image}: all Safeguards present. Creating the disk ({builder}, buildroot {buildroot})")
-    with open(os.path.join(out, "config.toml"), "w") as f:
-        f.write(DISK_CONFIG)
-    build_podman.run("run", "--rm", "--privileged", "--pull=missing", "--security-opt", "label=type:unconfined_t",
-            "-v", f"{out}:/output", "-v", f"{os.path.join(out, 'config.toml')}:/config.toml:ro",
-            "-v", f"{STORAGE}:{STORAGE}", builder, "--type", "qcow2", "--rootfs", "xfs",
-            "--build-container", buildroot, "--config", "/config.toml", tag,
-            timeout=2 * 3600, what="bootc-image-builder")
-    disk = os.path.join(out, "qcow2", "disk.qcow2")
-    if not os.path.isfile(disk):
-        raise Failed("bootc-image-builder created no disk")
-    os.chmod(disk, 0o644)
-    os.replace(disk, build_record.build_file(image, build))
-
-
-def _disk_in_build_vm(image, build, tag, out, rec, src, say):
-    """The disk step in the Build's second build VM, offline (build_vm_run.make_disk): the image
-    the Host checked, bootc-image-builder and the buildroot go in from the Host's storage, each
-    by its platform image as the Host's own disk step names the buildroot, under local names;
-    the same arguments and config.toml as on the Host. Its disk.qcow2 becomes the Build's disk
-    only as a new file the Host's qemu-img writes (disk_take.take)."""
-    builder, why = digests.instance("bootc-image-builder", rec["builder_digest"])
-    if why:
-        raise Failed(why)
-    buildroot, why = digests.instance("fedora-bootc", rec["fedora_bootc_digest"])
-    if why:
-        raise Failed(why)
-    say(f"== {image}: all Safeguards present. Creating the disk in a build VM ({builder}, buildroot {buildroot})")
-    local_builder, local_root = build_vm_run.BUILDER.format(build), build_vm_run.FEDORA_BOOTC.format(build)
-    job = {"tag": tag, "builder": local_builder, "buildroot": local_root, "config": DISK_CONFIG}
-    hand_in = [(tag, tag), (builder, local_builder), (buildroot, local_root)]
-    try:
-        build_vm_run.make_disk(image, build, job, hand_in, src, say,
-                               lambda disk: disk_take.take(image, build, disk, out, say))
-    except build_vm_run.Failed as f:
-        raise _vm_failed(f) from None
 
 
 def _failed(image, build, rec, tag, f, what, actor, reason, say):
@@ -679,7 +572,7 @@ def _build_one(image, src, release, run, say, recipe=(None, None)):
     """Build one Image from the Release's files `src` (Release `release`) or its Recipe
     (`recipe`: the run's snapshot, (tar, SHA-256), else (None, None)) with the inputs of the run
     (RunInputs): the Base image with its package minimum age, Orca and Playwright, with its
-    pinned digests, in build VMs when its Setting build_vm is on; the Build's id when it became
+    pinned digests, on the Host or in build VMs by its way; the Build's id when it became
     the current Build, else False. The Activity entries of an update's Builds have the reason
     "update"."""
     recipe_data, recipe_sha256 = recipe
@@ -698,7 +591,7 @@ def _build_one(image, src, release, run, say, recipe=(None, None)):
             manifest, agents, tools = _check(image, tag, rec["package_min_age_days"], base)
             rec.update(step="disk", agents=agents, tools=tools, safeguards=manifest if image == BASE else None)
             build_record.save(rec)
-            _make_disk(image, build, tag, out, rec, src, say)
+            run.way.make_disk(image, build, tag, out, rec, src, say)
             rec.update(status="ok", step="done", finished=int(time.time()), container=image == BASE)
             build_record.save(rec)
             with state_files.locked(paths.IMAGES):
@@ -937,19 +830,19 @@ def _recipe_snapshot(name):
     return data, recipes.check(data)["sha256"]
 
 
-def _pins(base, in_vm, say):
+def _pins(base, way, say):
     """The pinned digests a run's Builds use ({name: digest or None}, digests.py), read once:
     bootc-image-builder always, fedora-bootc only for a run that builds the Base image (`base`;
     a derived Image takes its Base Build's). With one it needs not pinned yet (no version check
     has pulled it), or whose image is not in the Host's container storage (podman system prune;
     quay.io drops an old fedora-bootc digest, so podman could not pull it by itself), or, for
-    a run in build VMs (`in_vm`), without a checked build VM image (build_vm.current()), the
-    version check runs first, as Update now runs it: it pulls the pinned digest again or pins
-    the tag's current one, and fetches and checks the build VMs' image. Still none, or still not
-    there, fails the run (no build VM image: build_vm_no_image). A run without the
-    Base image fails at once when the fedora-bootc its Base Build is built on, its disk steps'
-    buildroot, is not there: quay.io no longer serves that digest once the tag moved on, so
-    only a new Base Build helps."""
+    a run whose way still lacks what it needs (`way`, build_ways.py: in build VMs a checked
+    build VM image), the version check runs first, as Update now runs it: it pulls the pinned
+    digest again or pins the tag's current one, and fetches and checks the build VMs' image.
+    Still none, or still not there, fails the run (way.require(): build_vm_no_image). A run
+    without the Base image fails at once when the fedora-bootc its Base Build is built on, its
+    disk steps' buildroot, is not there: quay.io no longer serves that digest once the tag moved
+    on, so only a new Base Build helps."""
     needed = [n for n in digests.NAMES if base or n != "fedora-bootc"]
 
     def absent(pins):
@@ -963,15 +856,13 @@ def _pins(base, in_vm, say):
     if gone:
         say(f"== The image of the pinned digest of {', '.join(gone)} is not on the Host: "
             "running the version check first")
-    no_image = in_vm and not build_vm.current()
-    if no_image:
-        say("== No checked build VM image yet: running the version check first")
-    if unpinned or gone or no_image:
+    lacking = way.lacks()
+    if lacking:
+        say(f"== {lacking}: running the version check first")
+    if unpinned or gone or lacking:
         _check_versions(say, count=False)        # it holds the run lock
         pins = digests.pinned()
-    if in_vm and not build_vm.current():
-        die("there is no checked build VM image: the version check could not fetch and check one "
-            "(systemctl start agentbox-versions; journalctl -u agentbox-versions)", error="build_vm_no_image")
+    way.require()
     missing = [digests.tagged(n) for n in needed if not pins[n]]
     if missing:
         die(f"no pinned digest of {', '.join(missing)}: the version check could not pin one "
@@ -1016,15 +907,15 @@ def _run(target, actor, say):
         work = os.path.join(paths.IMAGES, f".build-source-{build_record.stamp()}")
         os.makedirs(work)
         try:
-            step, in_vm = "source", None       # None: the Settings could not be read
+            step, way = "source", None       # None: the Settings could not be read
             try:
                 values = settings.load()
-                in_vm = values["build_vm"]
+                way = build_ways.of(values["build_vm"])      # once per run: every Build of it goes this way
                 step = "pins"
-                pins = _pins(target in ("all", BASE) or BASE in (wanted or []), in_vm, say)
+                pins = _pins(target in ("all", BASE) or BASE in (wanted or []), way, say)
                 step = "source"
                 run = RunInputs(values["package_min_age_days"], values["orca_version"], values["playwright_version"],
-                                pins, actor, unit(target), reason, in_vm)
+                                pins, actor, unit(target), reason, way)
                 src, release = take_source(work, say)
             except Fail as f:
                 # nothing to build with or from: one failed Build of the Image (the Base image for all)
@@ -1032,7 +923,8 @@ def _run(target, actor, say):
                 build = build_record.stamp()
                 build_record.save(build_record.new(image, build, status="failed", step=step, started=started,
                                                    finished=int(time.time()), unit=unit(target), actor=actor,
-                                                   build_vm=in_vm, error=f.message))
+                                                   build_vm=None if way is None else way.setting,
+                                                   error=f.message))
                 head = "No checked build VM image" if f.error == "build_vm_no_image" else \
                     "Pinned images missing" if step == "pins" else "No sources"
                 say(f"== {head}: {f.message}")
