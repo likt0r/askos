@@ -26,8 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import (CLAUDE, CLI, CONTROL_ROOM, FORGED, GH, MEMBER, PROXY, claude_route, proxy, token_service,  # noqa: E402
-                             write_group, write_passwd, writer, written_by)
-from real_cli import AGENTBOX, REPO, fake, journal_entry, script  # noqa: E402
+                             write_group, write_passwd, written_by)
+from real_cli import AGENTBOX, REPO, fake, journal_entry, read_back, script  # noqa: E402
 
 DAY = 86400
 CODE = "orca://pair?code=Ab3_x-9"
@@ -913,9 +913,7 @@ class TimelineTest(JournalTest):
         """What record() writes is what the timeline shows: the CLI's entries through the
         stand-in journald, read back as journalctl hands them over."""
         self.assertEqual(self.run_agentbox("--actor", FIREFOX, "extend", "all", "a.example", "--for", "8h")[0], 1)
-        written = [{**e, "__REALTIME_TIMESTAMP": str(int(time.time() * 10**6)), "__CURSOR": "c1", "_BOOT_ID": "b1",
-                    **writer("agentbox-activity", e["AGENTBOX_KIND"])} for e in self.entries()]
-        self.journal(written)
+        self.journal([read_back(e) for e in self.entries()])
         [entry] = self.timeline()["entries"]
         self.assertEqual({k: entry[k] for k in ("code", "params", "error", "error_params")}, {
             "code": "extend", "params": {"domain": "a.example", "scope": "all", "duration": "8h"},
