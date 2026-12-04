@@ -52,7 +52,7 @@ import test_control_room_images as images_tests  # noqa: E402
 import test_control_room_settings as settings_tests  # noqa: E402
 import vm_records  # noqa: E402
 from journal_writers import write_passwd  # noqa: E402
-from real_cli import (BUILDS, LAPTOP, LAPTOP_FP, PHONE, NewVms, fingerprint, key, proxy_line,  # noqa: E402
+from real_cli import (BUILDS, LAPTOP, LAPTOP_FP, PHONE, NewVms, entry, fingerprint, key, proxy_line,  # noqa: E402
                       read_back, record, rx, store_allowlist, store_github_apps, stored_allowlist, vm_log_entry,
                       watch)
 from test_control_room import ACTOR, RealCliTest, failure  # noqa: E402
@@ -372,6 +372,7 @@ FEEDS = "var/lib/agentbox/feeds"
 # a family of mirrors, as a Regex entry is for one (ADR 0013)
 MIRRORS = r"^mirror[0-9]+\.vendor\.example$"
 CDNS = r"^cdn[0-9]+\.vendor\.example$"
+SPLIT = r"^a/b&c[0-9]+\.vendor\.example$"
 # where the installed Release keeps the Containerfiles (paths.VM_SOURCE), laid out as the repository
 RELEASE = "usr/share/agentbox/vm"
 # the VMs' changes in libvirt (fake_virsh.py records them with their domain)
@@ -463,6 +464,17 @@ class VmReadTest(RoutesTest):
         self.assertEqual(self.but_now(shown), self.but_now(self.at_the_host("describe", "work")))
         # the fields of the Container image cleanup pass through
         self.assertEqual((shown["container_image_cleanup"], shown["container_image_cleanup_days"]), (False, 14))
+        self.assertEqual(self.actions(), [])
+
+    def test_a_vms_allowlist_as_agentbox_lists_it(self):
+        store_allowlist(self.path(CONF), entry("github.com", "all"), entry("docs.rs", "work"),
+                        entry("priv.example", "priv"))
+        shown = self.ok("GET", "/api/v1/vms/work/allowlist")
+        self.assertEqual(shown, self.at_the_host("allowlist", "work"))
+        listed = json.dumps(shown)
+        self.assertIn("github.com", listed)
+        self.assertIn("docs.rs", listed)
+        self.assertNotIn("priv.example", listed)
         self.assertEqual(self.actions(), [])
 
 
@@ -655,7 +667,13 @@ class RegexRouteTest(RoutesTest):
 
     def test_a_pattern_is_changed_and_removed_by_its_query_parameter(self):
         now = int(time.time())
-        store_allowlist(self.path(CONF), rx(MIRRORS, "work", expires=now + 600), rx(CDNS, "all", expires=now + 600))
+        store_allowlist(self.path(CONF), rx(MIRRORS, "work", expires=now + 600), rx(CDNS, "all", expires=now + 600),
+                        rx(SPLIT, "work", expires=now + 600))
+        # a pattern with & and /, which a query split before it is decoded would cut
+        self.ok("POST", "/api/v1/allowlist/work/regex/extend?" + urlencode({"regex": SPLIT}), {"duration": "1h"})
+        self.assertAlmostEqual({e["regex"]: e for e in self.stored()}[SPLIT]["expires"], now + 600 + 3600, delta=60)
+        self.ok("DELETE", "/api/v1/allowlist/work/regex?" + urlencode({"regex": SPLIT}))
+        self.forget_activity()
         self.ok("POST", "/api/v1/allowlist/work/regex/extend?" + urlencode({"regex": MIRRORS}), {"duration": "1h"})
         self.ok("POST", "/api/v1/allowlist/all/regex/make-permanent?" + urlencode({"regex": CDNS}), {})
         self.ok("PUT", "/api/v1/allowlist/all/regex/note?" + urlencode({"regex": CDNS}), {"note": "the CDN"})
