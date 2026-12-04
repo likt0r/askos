@@ -1575,10 +1575,10 @@ class CountTest(BuildVmTest):
             raise Blocked
             yield
         with mock.patch.object(paths, "STATE", self.dir), mock.patch.object(state_files, "locked", locked):
-            with self.assertRaises(Blocked):
-                images._run("base", "test", lambda line: None)
+            with self.assertRaises(Blocked), build_vm_run.run_lock():
+                pass
             self.assertFalse(state_files.held(build_vm_run.WANT))     # let go when the wait ended
-        self.assertEqual(seen, [(images.RUN_LOCK, True)])
+        self.assertEqual(seen, [(build_vm_run.RUN_LOCK, True)])
 
     def test_a_count_gives_way_while_it_still_hands_in_the_image(self):
         """Handing in the Base Build (skopeo) can take long: a waiting Build ends it at once."""

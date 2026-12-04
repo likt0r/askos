@@ -758,7 +758,7 @@ def build_run(args):
         _reset_after(picks, dict(results), actor, say)
 
 
-def _check_versions(say, count=True):
+def version_check(say, count=True):
     """The version check of Update now, as the Maintenance window runs it: the fetch as
     agentbox-feeds through its unit (systemctl start waits for it), then the root part
     (versions.check). What fails stays unknown and never stops the update. Without `count`
@@ -787,7 +787,7 @@ def _update_run(actor, picks, check, say):
     Build. A failed Build resets nothing."""
     try:
         if check:
-            _check_versions(say)
+            version_check(say)
         results = _run(UPDATE, actor, say)
     except KeyboardInterrupt:
         if picks:
@@ -860,7 +860,7 @@ def _pins(base, way, say):
     if lacking:
         say(f"== {lacking}: running the version check first")
     if unpinned or gone or lacking:
-        _check_versions(say, count=False)        # it holds the run lock
+        version_check(say, count=False)        # it holds the run lock
         pins = digests.pinned()
     way.require()
     missing = [digests.tagged(n) for n in needed if not pins[n]]

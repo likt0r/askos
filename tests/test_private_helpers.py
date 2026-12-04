@@ -5,14 +5,23 @@ without looking elsewhere. A helper another module needs gets a public name in t
 that owns it. The check reads the source with ast, so it catches `from .x import _y` as
 well as `x._y` after `from . import x`.
 
+#258: the tests reach no underscore name of the modules of a Build either, called, read or
+patched, but the import's child (archive_import._in_child), a mechanism with no interface.
+
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import ast
 import os
+import re
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.join(REPO, "agentbox")
+TESTS = os.path.join(REPO, "tests")
+# the modules of a Build (#258) and what of them a test may reach all the same
+BUILD = {"images", "build_record", "archive_import", "disk_take", "build_ways", "build_podman", "build_vm_run",
+         "build_vm", "versions"}
+NO_INTERFACE = {"archive_import._in_child"}
 
 
 def private(name):
@@ -53,6 +62,31 @@ def uses(source, own, modules):
     return sorted(found)
 
 
+def reaches(source, modules):
+    """(line, text) of every private name of `modules` a test's `source` reaches: through an
+    import (uses), through `self.<module>`, by name beside its module (mock.patch.object(<module>,
+    "_y"), a patcher's arguments) or by its dotted path ("agentbox.<module>._y"). Code a test runs
+    in a child of its own, as a string, is not read."""
+    found = uses(source, "tests", modules)
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and private(node.attr) and \
+                ast.unparse(node.value) in {f"self.{m}" for m in modules}:
+            found.append((node.lineno, f"{ast.unparse(node.value)}.{node.attr}"))
+        elif isinstance(node, (ast.Call, ast.Tuple, ast.List)):
+            # a module and a private name of it side by side: mock.patch.object(m, "_y"), getattr(m, "_y"),
+            # (m, "_y", value) for a patcher
+            items = node.args if isinstance(node, ast.Call) else node.elts
+            for module, name in zip(items, items[1:]):
+                if isinstance(name, ast.Constant) and isinstance(name.value, str) and private(name.value) \
+                        and ast.unparse(module).removeprefix("self.") in modules:
+                    found.append((node.lineno, f"{ast.unparse(module)}.{name.value}"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            m = re.fullmatch(r"agentbox\.(\w+)\.(_\w+).*", node.value)
+            if m and m.group(1) in modules and private(m.group(2)):
+                found.append((node.lineno, node.value))
+    return sorted(set(found))
+
+
 class PrivateHelperTest(unittest.TestCase):
     def modules(self):
         return {n[:-3] for n in os.listdir(PACKAGE) if n.endswith(".py")}
@@ -78,6 +112,24 @@ class PrivateHelperTest(unittest.TestCase):
 
     def test_a_module_may_use_its_own_private_helpers(self):
         self.assertEqual(uses("from . import own\nown._helper()\n", "own", {"own"}), [])
+
+    def test_no_test_reaches_a_private_name_of_a_build_module(self):
+        found = []
+        for name in sorted(os.listdir(TESTS)):
+            if name.endswith(".py") and name != os.path.basename(__file__):     # its own examples
+                with open(os.path.join(TESTS, name)) as f:
+                    found += [f"tests/{name}:{line}: {text}" for line, text in reaches(f.read(), BUILD)
+                              if text not in NO_INTERFACE]
+        self.assertEqual(found, [])
+
+    def test_the_check_of_the_tests_sees_every_form(self):
+        source = ("from agentbox import images, versions\nimages._run()\nself.images._take_back()\n"
+                  "mock.patch.object(images, '_request_file')\nmock.patch.object(self.versions, '_get')\n"
+                  "mock.patch('agentbox.images._pins')\nimages.STEPS\nmock.patch.object(images, 'RUN_LOCK')\n"
+                  "mock.patch.object(os, '_exit')\npatchers = [(images, '_request_file', None)]\n")
+        self.assertEqual(reaches(source, {"images", "versions"}),
+                         [(2, "images._run"), (3, "self.images._take_back"), (4, "images._request_file"),
+                          (5, "self.versions._get"), (6, "agentbox.images._pins"), (10, "images._request_file")])
 
 
 if __name__ == "__main__":

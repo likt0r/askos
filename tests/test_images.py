@@ -1366,16 +1366,25 @@ class StartTest(ImagesTest):
 
     # the CLI with `systemctl start` failing as systemctl cannot: not answering in time, or not
     # startable (a missing or non-executable program would be looked for further on PATH, up to
-    # the Host's own systemctl, so subprocess.run is replaced for that one call instead)
+    # the Host's own systemctl, so subprocess.run is replaced for that one call instead); not
+    # startable as well: "theirs", another caller's request written meanwhile, or "runs", the
+    # unit running after all (systemd queued it before the start failed)
     BROKEN_START = """
-import subprocess, sys
+import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
-how, real = sys.argv[2], subprocess.run
+how, real, started = sys.argv[2], subprocess.run, []
 def run(argv, *a, **kw):
     if argv[:2] == ["systemctl", "start"]:
+        started.append(argv)
         if how == "timeout":
             raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+        if how == "theirs":
+            with open(os.path.join(os.environ["AGENTBOX_ROOT"], "var/lib/agentbox/builds/request-base.json"),
+                      "w") as f:
+                f.write('{"actor": "timer", "reset": []}')
         raise PermissionError(13, "Permission denied")
+    if how == "runs" and started and argv[:2] == ["systemctl", "is-active"]:
+        return subprocess.CompletedProcess(argv, 0, "active\\n", "")
     return real(argv, *a, **kw)
 subprocess.run = run
 from agentbox.cli import main
@@ -1410,6 +1419,21 @@ sys.exit(main())
         self.assertIn("agentbox-build@base.service", out)
         self.assertTrue(self.exists("var/lib/agentbox/builds/request-base.json"))
 
+    def test_a_failed_start_takes_back_only_its_own_request_no_unit_takes(self):
+        """Another caller's request stays, and so does its own once the unit runs after all."""
+        request = self.path("var/lib/agentbox/builds/request-base.json")
+        for how in ("theirs", "runs"):
+            with self.subTest(how=how):
+                code, err = self.broken_start(how)
+                self.assertEqual(code, 1, err)
+                self.assertIn("cannot be started", err)
+                with open(request) as f:
+                    left = json.load(f)
+                # the other caller's (the timer's), else its own (the actor of this call)
+                self.assertEqual(left["actor"] == "timer", how == "theirs", left)
+                self.assertEqual(left["reset"], [])
+                os.remove(request)
+
     def test_invalid_calls_are_refused(self):
         for args in (["build"], ["build", "base", "--all"], ["build", "Base"], ["build", "all"], ["build", "-x"],
                      ["build", "base", "rust"], ["build", "../x"]):
@@ -1423,40 +1447,6 @@ sys.exit(main())
         code, out, err = self.run_agentbox("build", "base")
         self.assertEqual(code, 1)
         self.assertIn("run agentbox regenerate first", err)
-
-
-class TakeBackTest(unittest.TestCase):
-    """A failed start takes its request file back only while it is still its own and no unit of
-    the target runs to take it (images._take_back)."""
-
-    def setUp(self):
-        sys.path.insert(0, REPO)
-        from agentbox import images, paths
-        self.images = images
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.file = os.path.join(tmp.name, "request-base.json")
-        for args in ((paths, "STATE", tmp.name), (images, "REQUEST_LOCK", os.path.join(tmp.name, "lock")),
-                     (images, "_request_file", lambda t: self.file)):
-            patcher = mock.patch.object(*args)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def take_back(self, content, active=False):
-        with open(self.file, "wb") as f:
-            f.write(content)
-        with mock.patch.object(self.images.states, "build_running", return_value=active):
-            self.images._take_back("base", "agentbox-build@base.service", b"mine")
-        return os.path.exists(self.file)
-
-    def test_its_own_request_goes(self):
-        self.assertFalse(self.take_back(b"mine"))
-
-    def test_another_caller_s_request_stays(self):
-        self.assertTrue(self.take_back(b"theirs"))
-
-    def test_a_unit_that_runs_after_all_keeps_it(self):
-        self.assertTrue(self.take_back(b"mine", active=True))
 
 
 class UpdateTest(ImagesTest):

@@ -71,6 +71,7 @@ download.fedoraproject.org with its mirrors, the count's container the
 Fedora mirrors, the pulls quay.io. versions.json from before #113 named the Host's Orca and the
 newest release instead (orca.host, orca.release): Orca is unknown in it.
 """
+import functools
 import json
 import os
 import re
@@ -322,18 +323,16 @@ def _playwright_version(v):
     return v if isinstance(v, str) and settings.PLAYWRIGHT_VERSION.fullmatch(v) else None
 
 
+@functools.cache
 def orca_rules():
-    """vm/build/orca-release of the installed Release as a module (loaded once): the Build
-    container chooses Orca's release with it, and the fetch by the same functions. Only its
-    rules run here; GitHub's answers are read by the fetch as agentbox-feeds, never by root."""
-    global _orca
-    if _orca is None:
-        _orca = scripts.load(os.path.join(paths.VM_SOURCE, "vm", "build", "orca-release"), "orca_release",
-                             needs=ORCA_RULES)
-    return _orca
+    """vm/build/orca-release of the installed Release as a module (loaded once, until
+    orca_rules.cache_clear(); one that fails to load is not kept): the Build container chooses
+    Orca's release with it, and the fetch by the same functions. Only its rules run here;
+    GitHub's answers are read by the fetch as agentbox-feeds, never by root."""
+    return scripts.load(os.path.join(paths.VM_SOURCE, "vm", "build", "orca-release"), "orca_release",
+                        needs=ORCA_RULES)
 
 
-_orca = None
 # what orca_newest takes from vm/build/orca-release
 ORCA_RULES = ("REPO", "PAGES", "PER_PAGE", "Failed", "choose", "asset_ok", "version_of", "rpm_asset")
 
