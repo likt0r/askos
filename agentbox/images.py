@@ -83,16 +83,15 @@ import signal
 import stat
 import subprocess
 import sys
-import threading
 import time
 
-from . import activity, archive_import, build_record, build_vm, build_vm_run, digests, disk_take, footprint, guest
-from . import options, paths, programs, registry, safeguards, settings, state_files, times, version
-from . import states, versions, vm_change
+from . import activity, archive_import, build_podman, build_record, build_vm, build_vm_run, digests, disk_take
+from . import footprint, guest, options, paths, programs, registry, safeguards, settings, state_files, times
+from . import states, version, versions, vm_change
 from .build_record import Failed
 from .commands import declare
 from .errors import Fail, die
-from .sanitize import SECRET, clean, entry, redact
+from .sanitize import SECRET, clean, entry
 
 BASE = "base"
 NAME = settings.IMAGE                                  # also the names of default_image
@@ -112,10 +111,6 @@ REQUEST_LOCK = os.path.join(paths.STATE, "build-request")  # held while a reques
 UPDATE = "update"           # the target of an update of everything: build-run update (#114)
 TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
-# the line podman build writes as it begins an instruction of the Containerfile ("[1/2] " in
-# front in a multi-stage one, whose stages count on their own)
-STEP_LINE = re.compile(r"(?:\[(\d{1,4})/(\d{1,4})\] )?STEP (\d{1,4})/(\d{1,4}): ?(.*)")
-COMMAND_MAX = 200                 # characters of a step's command a running Build carries
 CONTAINERFILE_MAX = 64 * 1024     # bytes of a Containerfile `agentbox containerfile` shows at most
 DISK_CONFIG = """\
 # room for container images, node_modules, build caches (all disposable)
@@ -293,137 +288,15 @@ def prune(image, say):
 
 # --- running podman --------------------------------------------------------------------
 
-def _podman(*args, capture=False, timeout=600, what=None, input=None):
-    """podman with its output in the Build's journal (or captured); Failed when it fails."""
-    sys.stdout.flush()
-    binary = isinstance(input, (bytes, bytearray))
-    try:
-        r = subprocess.run(["podman", *args], input=input, stdout=subprocess.PIPE if capture else None,
-                           stderr=subprocess.PIPE if capture else None, text=not binary,
-                           errors=None if binary else "replace", timeout=timeout)
-    except FileNotFoundError:
-        raise Failed("podman is missing")
-    except subprocess.TimeoutExpired:
-        raise Failed(f"{what or 'podman ' + args[0]}: time limit exceeded")
-    if r.returncode != 0:
-        detail = clean((r.stderr or "").strip(), False)[-200:] if capture else ""
-        raise Failed(f"{what or 'podman ' + args[0]} failed (exit {r.returncode})" + (f": {detail}" if detail else ""))
-    return r.stdout if capture else None
-
-
-def step_line(line):
-    """{"step": n, "steps": m, "command"} of a line of podman build that begins step n of m of
-    the Containerfile ("STEP 7/19: RUN dnf ..."), else None. The command is the Build's output,
-    untrusted: one line without control characters, redacted as the build log is (tokens, keys
-    and Pairing codes hidden), at most COMMAND_MAX characters."""
-    m = STEP_LINE.fullmatch(line.rstrip("\r\n"))
-    if not m or not 1 <= int(m[3]) <= int(m[4]):
-        return None
-    command = redact(m[5])
-    if len(command) > COMMAND_MAX:
-        command = command[:COMMAND_MAX - 1] + "\u2026"
-    return {"step": int(m[3]), "steps": int(m[4]), "command": command}
-
-
-class Steps:
-    """podman's own STEP lines of one podman build. A RUN step's output can print anything,
-    a line like "STEP 9999/9999: ..." too, so a STEP line counts only as the next one podman
-    writes: step 1 first, then step n+1 of the same count in the same stage, or step 1 of the
-    next stage of a multi-stage Containerfile ("[i/k] STEP n/m: ...", the same k). Any other
-    STEP line is output of a step; at most it names the step that comes next."""
-
-    def __init__(self):
-        self.at = None               # (stage, stages, step, steps) of the last one taken
-
-    def take(self, line):
-        """The progress (step_line) when `line` is podman's next STEP line, else None."""
-        found = step_line(line)
-        if found is None:
-            return None
-        m = STEP_LINE.fullmatch(line.rstrip("\r\n"))
-        stage, stages = (int(m[1]), int(m[2])) if m[1] else (None, None)
-        if stage is not None and not 1 <= stage <= stages:
-            return None
-        n, total = found["step"], found["steps"]
-        if self.at is None:
-            ok = n == 1 and stage in (None, 1)
-        else:
-            last_stage, last_stages, last, last_total = self.at
-            ok = (stage, stages) == (last_stage, last_stages) and total == last_total and n == last + 1 \
-                or stage is not None and stages == last_stages and stage == last_stage + 1 and n == 1
-        if not ok:
-            return None
-        self.at = (stage, stages, n, total)
-        return found
-
-
 def progress(rec):
-    """Where the podman build of a Build record is (step_line of its latest STEP line) while the
-    Build runs its step build; None otherwise."""
+    """Where the podman build of a Build record is (build_podman.step_line of its latest STEP
+    line) while the Build runs its step build; None otherwise."""
     p = rec.get("progress")
     if rec.get("status") != "running" or rec.get("step") != "build" or not isinstance(p, dict):
         return None
     if not all(isinstance(p.get(k), int) for k in ("step", "steps")) or not isinstance(p.get("command"), str):
         return None
     return {"step": p["step"], "steps": p["steps"], "command": p["command"]}
-
-
-def _podman_build(*args, rec, input=None):
-    """podman build with its output passed on to the Build's journal line by line, the latest
-    STEP line of it in the running Build's record (`progress`); Failed when it fails."""
-    sys.stdout.flush()
-    try:
-        proc = subprocess.Popen(["podman", "build", *args], stdin=subprocess.PIPE if input is not None else None,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except FileNotFoundError:
-        raise Failed("podman is missing")
-
-    def relay():
-        # reads to the end whatever happens: podman would wait on a full pipe
-        begins, steps, failed = True, Steps(), False
-        for chunk in iter(lambda: proc.stdout.readline(65536), b""):
-            try:
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
-            except (OSError, ValueError):
-                pass
-            line, begins = begins, chunk.endswith(b"\n")     # whether the chunk begins a line
-            try:
-                found = steps.take(chunk.decode("utf-8", "replace")) if line else None
-                if found:
-                    rec["progress"] = found
-                    build_record.save(rec)
-            except Exception as e:    # the progress is lost, never the output: keep draining
-                if not failed:
-                    failed = True
-                    print(f"agentbox: the Build's progress could not be saved: {e}", file=sys.stderr, flush=True)
-
-    def feed():
-        try:
-            proc.stdin.write(input)
-            proc.stdin.close()
-        except OSError:
-            pass
-
-    threads = [threading.Thread(target=relay, daemon=True)]
-    if input is not None:
-        threads.append(threading.Thread(target=feed, daemon=True))
-    for t in threads:
-        t.start()
-    try:
-        code = proc.wait(timeout=4 * 3600)
-    except subprocess.TimeoutExpired:
-        code = None
-    finally:                      # also on an interruption (KeyboardInterrupt, _terminate)
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        for t in threads:         # a process podman left behind may hold the pipe open
-            t.join(timeout=30)
-    if code is None:
-        raise Failed("podman build: time limit exceeded")
-    if code != 0:
-        raise Failed(f"podman build failed (exit {code})")
 
 
 def _rmi(tag):
@@ -443,7 +316,7 @@ def image_exists(tag):
 
 def _layers(tag):
     try:
-        info = json.loads(_podman("image", "inspect", tag, capture=True, timeout=120))
+        info = json.loads(build_podman.run("image", "inspect", tag, capture=True, timeout=120))
         layers = info[0]["RootFS"]["Layers"]
     except (ValueError, LookupError, TypeError):
         raise Failed(f"podman image inspect {tag}: unexpected answer")
@@ -535,7 +408,7 @@ def _check(image, tag, days, base):
         mine, theirs = _layers(tag), _layers(CONTAINER.format(BASE, base["build"]))
         if mine[:len(theirs)] != theirs:
             problems.append(f"not built on the Base Build {base['build']} (FROM ${{BASE}})")
-    root = _podman("image", "mount", tag, capture=True, timeout=300).strip()
+    root = build_podman.run("image", "mount", tag, capture=True, timeout=300).strip()
     try:
         if not os.path.isabs(root) or not os.path.isdir(root):
             raise Failed("podman image mount: unexpected answer")
@@ -597,7 +470,7 @@ def _build_container(image, src, release, days, orca, playwright, rec, tag, say,
                          "vm/Containerfile", src, [(platform, local)], src, say)
             return None
         # the version check pulled the pinned digest; never anything by its tag
-        _podman_build("--pull=missing", "--no-cache", "--build-arg", f"FEDORA_BOOTC={fedora}",
+        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"FEDORA_BOOTC={fedora}",
                       "--build-arg", f"PACKAGE_MIN_AGE_DAYS={days}",
                       "--build-arg", f"ORCA_VERSION={orca}", "--build-arg", f"PLAYWRIGHT_VERSION={playwright}",
                       "-t", tag, "-f", os.path.join(src, "vm", "Containerfile"), src, rec=rec)
@@ -623,14 +496,14 @@ def _build_container(image, src, release, days, orca, playwright, rec, tag, say,
         if rec["build_vm"]:
             _in_build_vm(image, rec, tag, [("BASE", base_tag)], None, recipe_data, [(base_tag, base_tag)], src, say)
             return base
-        _podman_build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
+        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
                       "-t", tag, "-", input=recipe_data, rec=rec)
     else:
         if rec["build_vm"]:
             _in_build_vm(image, rec, tag, [("BASE", base_tag)], "Containerfile", context, [(base_tag, base_tag)],
                          src, say)
             return base
-        _podman_build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
+        build_podman.build("--pull=missing", "--no-cache", "--build-arg", f"BASE={CONTAINER.format(BASE, base_build)}",
                       "-t", tag, "-f", os.path.join(context, "Containerfile"), context, rec=rec)
     return base
 
@@ -649,7 +522,7 @@ def _in_build_vm(image, rec, tag, build_args, containerfile, context, hand_in, s
     its STEP lines the Build's progress. Then the image archive it hands out goes into the
     Host's storage as `tag` (archive_import.import_image, the step import), and is deleted with
     its output."""
-    steps = Steps()
+    steps = build_podman.Steps()
 
     def seen(line):
         found = steps.take(line)
@@ -684,7 +557,7 @@ def _make_disk(image, build, tag, out, rec, src, say):
     say(f"== {image}: all Safeguards present. Creating the disk ({builder}, buildroot {buildroot})")
     with open(os.path.join(out, "config.toml"), "w") as f:
         f.write(DISK_CONFIG)
-    _podman("run", "--rm", "--privileged", "--pull=missing", "--security-opt", "label=type:unconfined_t",
+    build_podman.run("run", "--rm", "--privileged", "--pull=missing", "--security-opt", "label=type:unconfined_t",
             "-v", f"{out}:/output", "-v", f"{os.path.join(out, 'config.toml')}:/config.toml:ro",
             "-v", f"{STORAGE}:{STORAGE}", builder, "--type", "qcow2", "--rootfs", "xfs",
             "--build-container", buildroot, "--config", "/config.toml", tag,

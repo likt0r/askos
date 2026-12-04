@@ -40,7 +40,7 @@ from vm_records import record  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from agentbox import safeguards  # noqa: E402
-from agentbox.images import Steps, step_line  # noqa: E402
+from agentbox.build_podman import Steps, step_line  # noqa: E402
 with open(os.path.join(REPO, "VERSION")) as f:
     RELEASE = f.read().strip()         # the Release of the CLI under test (a checkout's VERSION)
 COMMIT = "abcdef0123456789abcdef0123456789abcdef01"     # of main, named by Builds from before ADR 0010
