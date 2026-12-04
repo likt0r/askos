@@ -1,7 +1,8 @@
 """Control Room backend (`web/agentbox-web`): the logs of a VM, Activity (the actor on every
-agentbox call, sign-ins, the timeline). Its harness, ControlRoomTest, runs the server with a fake
-`agentbox` (fake_agentbox.py) and serves the other test_control_room_* modules; RealCliTest runs it
-with the real CLI as its agentbox instead (#264), as every test here that calls agentbox does.
+agentbox call, sign-ins, the timeline). Its harness, ControlRoomTest, runs the server with
+fake_agentbox.py as its agentbox, which plays only `agentbox watch`, and serves the other
+test_control_room_* modules; RealCliTest runs it with the real CLI as its agentbox instead (#264),
+as every test that calls agentbox does.
 The sign-ins (SignInActivityTest) are the server's own: no agentbox runs for them.
 
 The real server runs on 127.0.0.1 with a throwaway certificate and password and no UI
@@ -9,9 +10,10 @@ build; the tests only look at HTTP responses of the API (/api/v1, docs/control-r
 what the CLI did (the VM's journal it read, the Activity it recorded with the actor, the timeline
 it reads back), the server's stderr (which goes to the Host journal in production) and the entries
 it sends to a stand-in for journald's socket (fake_journald.py), never to the Host's journal. The
-arguments of the agentbox calls are checked where nothing else shows them: the command first (the
-sudoers rule) and the actor of a read, which records no Activity; and nothing runs for a request
-the server refuses itself. That the server reports an answer that is no JSON without its content is
+arguments of the agentbox calls are checked where nothing else shows them: after every test of
+RealCliTest each call against the sudoers rule and the call contract (assertCallsKeptTheContract),
+here also the actor of a read, which records no Activity; and nothing runs for a request the server
+refuses itself. That the server reports an answer that is no JSON without its content is
 tested with an injected answer (respond): the real CLI never gives one.
 
 Note: without the X-Agentbox header the server answers 403 without reading the request
@@ -140,33 +142,6 @@ class ControlRoomTest(unittest.TestCase):
         with open(self.stderr_path) as f:
             return f.read()
 
-    def respond(self, stdout=None, stderr="", exitcode=0):
-        r = {"stderr": stderr, "exitcode": exitcode}
-        if stdout is not None:
-            r["stdout"] = stdout if isinstance(stdout, str) else json.dumps(stdout)
-        with open(os.path.join(self.dir, "response.json"), "w") as f:
-            json.dump(r, f)
-
-    def raw_calls(self):
-        """argv of every agentbox call, as received."""
-        try:
-            with open(os.path.join(self.dir, "calls.jsonl")) as f:
-                return [json.loads(line) for line in f]
-        except FileNotFoundError:
-            return []
-
-    def calls(self):
-        """argv of every agentbox call without the --actor after the command."""
-        return [[c[0], *c[2:]] if len(c) > 1 and c[1].startswith("--actor=") else c for c in self.raw_calls()]
-
-    def stdins(self):
-        """What the calls that read a secret got on stdin."""
-        try:
-            with open(os.path.join(self.dir, "stdin.jsonl")) as f:
-                return [json.loads(line) for line in f]
-        except FileNotFoundError:
-            return []
-
     def request(self, method, path, body=None, header=True):
         """(status, JSON answer, response) of one request; body None sends none."""
         conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=self.ssl, timeout=60)
@@ -211,7 +186,8 @@ class RealCliTest(real_cli.Host, ControlRoomTest):
     outcome: the answer, the files after it (read, snapshot), the fakes' calls (calls) and the
     CLI's Activity (self.activity, its journal). Only `agentbox watch` stays fake_agentbox.py's
     stream (watch.jsonl, watch.json), and so do the answers a test injects with respond(): what
-    the real CLI never does, such as echo a secret."""
+    the real CLI never does, such as echo a secret. After every test each call the server made
+    must have kept the call contract (assertCallsKeptTheContract)."""
 
     def lay_out(self):
         super().lay_out()
@@ -279,8 +255,33 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
         with open(os.path.join(self.injected(), "response.json"), "w") as f:
             json.dump(r, f)
 
+    def tearDown(self):
+        try:
+            self.assertCallsKeptTheContract()
+        finally:
+            super().tearDown()
+
+    def assertCallsKeptTheContract(self):
+        """Every call of agentbox the server made, after every test: one that the sudoers rule
+        lets through (rpm/agentbox-web.sudoers, matched as sudo matches it), with one of the Control
+        Room's commands first and the actor right after it (a read records no Activity, so only here
+        does its actor show), --json (so that a failure names its code, ADR 0012), and never --force
+        (ADR 0009: what needs it is the CLI's at the Host)."""
+        for argv in self.cli_calls():
+            self.assertTrue(real_cli.sudo_allows(*argv), argv)
+            self.assertRegex(argv[0], r"^[a-z][a-z-]*$", argv)
+            self.assertRegex(argv[1] if len(argv) > 1 else "", r"^--actor=[^\n]+ \(127\.0\.0\.1\)\Z", argv)
+            self.assertIn("--json", argv)
+            self.assertFalse([a for a in argv if a.startswith("--force")], argv)
+
     def server_env(self):
         return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
+
+    def at_the_host(self, *args, stdin=None):
+        """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
+        code, out, err = self.run_agentbox(*args, "--json", stdin=stdin)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
 
     def actions(self):
         """(action, outcome, actor) of every entry the CLI recorded in the Activity."""
@@ -474,8 +475,6 @@ class ActorTest(RealCliTest):
         status, obj = self.request("POST", "/api/v1/vms/priv/pause", {})[:2]
         self.assertEqual((status, obj["vm"], obj["state"]), (200, "priv", "paused"), obj)
         self.assertEqual(self.actions(), [("pause", "ok", "Firefox/Linux (127.0.0.1)")])
-        # the sudoers rule takes agentbox only with the command first
-        self.assertEqual([c[0] for c in self.cli_calls()], ["pause"])
 
     def test_reading_calls_pass_it_too(self):
         """A read records no Activity: only its arguments show the actor."""
@@ -589,11 +588,9 @@ class ActivityEndpointTest(RealCliTest):
         """(status, answer) of GET /activity with this query."""
         return self.get("/api/v1/activity" + (f"?{query}" if query else ""))
 
-    def at_the_host(self, *args):
+    def activity_at_the_host(self, *args):
         """What agentbox activity --json says at the Host to these options."""
-        code, out, err = self.run_agentbox("activity", *args, "--json")
-        self.assertEqual(code, 0, err)
-        return json.loads(out)
+        return self.at_the_host("activity", *args)
 
     @staticmethod
     def actions_in(answer):
@@ -607,7 +604,7 @@ class ActivityEndpointTest(RealCliTest):
         self.recorded()
         status, obj = self.timeline()
         self.assertEqual(status, 200, obj)
-        self.assertEqual(obj, self.at_the_host())
+        self.assertEqual(obj, self.activity_at_the_host())
         self.assertEqual([(e["kind"], e["action"], e["outcome"], e["vm"], e["actor"]) for e in obj["entries"]],
                          [("allowlist", "close-web", "ok", "work", ACTOR), ("action", "pause", "ok", "priv", ACTOR),
                           ("signin", "signin", "ok", None, ACTOR)])
@@ -628,7 +625,7 @@ class ActivityEndpointTest(RealCliTest):
             with self.subTest(param=param):
                 status, obj = self.timeline(urlencode({param: value}))
                 self.assertEqual((status, self.actions_in(obj)), (200, actions), obj)
-                self.assertEqual(obj, self.at_the_host(f"--{param}={value}"))
+                self.assertEqual(obj, self.activity_at_the_host(f"--{param}={value}"))
         # the VM's own entries, not a search for its name: priv's pause names priv, no VM is "pri"
         self.assertEqual(self.actions_in(self.timeline("vm=pri")[1]), [])
         self.assertTrue(self.timeline("lines=1")[1]["truncated"])
@@ -647,7 +644,7 @@ class ActivityEndpointTest(RealCliTest):
         self.assertTrue(answer[1]["error"]["detail"].startswith("invalid value for --kind"), answer[1])
         # a search, not a second --actor (agentbox would refuse that); an empty vm is no filter
         status, obj = self.timeline("vm=&search=--actor=x")
-        self.assertEqual((status, obj), (200, self.at_the_host("--search=--actor=x")))
+        self.assertEqual((status, obj), (200, self.activity_at_the_host("--search=--actor=x")))
         self.assertEqual(obj["entries"], [])
 
     def test_repeated_parameter_is_refused(self):

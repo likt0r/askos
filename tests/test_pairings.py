@@ -1,5 +1,6 @@
 """#19: Paired devices of a VM (`agentbox pairings`, `unpair`, `revoke-pairings`) and the
-Control Room's pair action, against fake virsh (guest agent) and a fake Orca CLI.
+Control Room's pair action, against fake virsh (guest agent) and a fake Orca CLI; the Control
+Room's routes run the real CLI (PairActionTest, test_control_room.RealCliTest).
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -14,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_activity  # noqa: E402
 from test_activity import ActivityTest, vm_journal  # noqa: E402
 import test_control_room  # noqa: E402
-from test_control_room import ControlRoomTest  # noqa: E402
+from real_cli import vm_log_entry  # noqa: E402
+from test_control_room import ACTOR, RealCliTest  # noqa: E402
 
 setUpModule = test_control_room.setUpModule
 tearDownModule = test_control_room.tearDownModule
@@ -196,38 +198,55 @@ class PairingsTest(ActivityTest):
             self.assertEqual(subprocess.run([sys.executable, wrapper, "rm", "-rf"], capture_output=True).returncode, 2)
 
 
-class PairActionTest(ControlRoomTest):
+class PairActionTest(RealCliTest):
+    """The Control Room's pair action and revoke through the real CLI (#264): work on the Host of
+    real_cli.py, its Orca as fake virsh's guest agent answers (the VM's journal, the devices
+    wrapper)."""
+
+    def lay_out(self):
+        super().lay_out()
+        self.add_vms()
+
     def setUp(self):
         super().setUp()
         self.login()
-        self.respond({"vm": "work", "code": "orca://pair?code=SECRET"})
+
+    def wrapper_calls(self):
+        return [c["arg"] for c in self.calls("guest-exec") if c["path"] == DEVICES]
 
     def test_pair_needs_an_explicit_confirmation(self):
         for body in ({}, {"confirm": False}, {"confirm": "true"}, {"confirm": 1}, {"confirm": None}):
             with self.subTest(body=body):
                 self.assertError(self.request("POST", "/api/v1/vms/work/pairing-code", body), 400,
                                  "confirmation_required")
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.cli_calls(), [])
+        self.assertEqual(self.calls("guest-exec"), [])
 
     def test_confirmed_pair_returns_the_code_but_not_to_the_journal(self):
+        self.scenario(responses=[{"entries": [vm_log_entry(f"Pairing: {NEW}")]}])
         status, obj, _ = self.request("POST", "/api/v1/vms/work/pairing-code", {"confirm": True})
-        self.assertEqual((status, obj), (200, {"vm": "work", "code": "orca://pair?code=SECRET"}))
-        self.assertEqual(self.calls(), [["pair", "work", "--json"]])
-        self.assertNotIn("SECRET", self.server_log())
+        self.assertEqual((status, obj), (200, {"vm": "work", "code": NEW}))
+        self.assertEqual(self.actions(), [("pair", "ok", ACTOR)])
+        self.assertNotIn("NewNew2", self.server_log())
+        # nor in the CLI's Activity or the server's own journal
+        self.assertNotIn("NewNew2", json.dumps(self.activity.entries()))
+        self.assertNotIn("NewNew2", json.dumps(self.journald.entries()))
 
     def test_pairings_and_revoke(self):
-        self.respond({"vm": "work", "devices": [], "observer_known": False, "single_removal": False})
+        self.scenario(responses=[{"stdout": json.dumps(LISTING)}])
         status, obj = self.get("/api/v1/vms/work/pairings")
-        self.assertEqual((status, obj["vm"]), (200, "work"))
-        self.assertEqual(self.calls(), [["pairings", "work", "--json"]])
+        self.assertEqual((status, [d["id"] for d in obj["devices"]]), (200, ["obs-1", "phone-1"]), obj)
         for body in ({}, {"confirm": "priv"}, {"confirm": True}):
             with self.subTest(body=body):
                 self.assertError(self.request("POST", "/api/v1/vms/work/pairings/revoke", body), 400,
                                  "confirmation_required")
-        self.assertEqual(len(self.calls()), 1)
-        self.respond({"vm": "work", "observer_repaired": True, "message": "ok"})
-        self.assertEqual(self.request("POST", "/api/v1/vms/work/pairings/revoke", {"confirm": "work"})[0], 200)
-        self.assertEqual(self.calls()[-1], ["revoke-pairings", "work", "--confirm=work", "--json"])
+        self.assertEqual(len(self.cli_calls()), 1)
+        self.assertEqual(self.wrapper_calls(), [["list"]])
+        self.scenario(responses=[{"entries": [vm_log_entry(f"Pairing: {OLD}")]}, {"stdout": json.dumps(REVOKED)}])
+        status, obj, _ = self.request("POST", "/api/v1/vms/work/pairings/revoke", {"confirm": "work"})
+        self.assertEqual(status, 200, obj)
+        self.assertEqual(self.wrapper_calls(), [["list"], ["revoke-all"]])
+        self.assertEqual(self.actions(), [("revoke-pairings", "ok", ACTOR)])
 
 
 if __name__ == "__main__":

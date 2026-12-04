@@ -2,8 +2,8 @@
 (test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the Control Room's
 sudo rule calls it, with the real classifier and a Watchlist naming evil.example). The tests check
 the answer, the Allowlist after it (allowlist.json), and the CLI's Activity with its actor; the
-arguments of the calls only where they are the contract: never --force (ADR 0009), and nothing
-run for a refused request.
+arguments of the calls only where they are the contract: never --force (ADR 0009, checked after
+every test by RealCliTest.assertCallsKeptTheContract), and nothing run for a refused request.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -58,11 +58,6 @@ class AllowlistTest(RealCliTest):
     def assertAbout(self, expires, seconds):
         """A temporary entry's end, seconds from now."""
         self.assertAlmostEqual(expires, time.time() + seconds, delta=60)
-
-    def assertNeverForced(self):
-        """No call the Control Room made carried --force (ADR 0009): that is the CLI's at the Host."""
-        for argv in self.cli_calls():
-            self.assertFalse(any(a == "--force" or a.startswith("--force=") for a in argv), argv)
 
 
 class ListTest(AllowlistTest):
@@ -184,7 +179,6 @@ class AllowTest(AllowlistTest):
         self.assertEqual(self.stored(), [entry("evil.example", "priv", expires=later)])
         self.assertEqual(self.actions(), [("allow", "failed", ACTOR), ("extend", "failed", ACTOR),
                                           ("make-permanent", "failed", ACTOR)])
-        self.assertNeverForced()
 
     def test_while_the_watchlist_cannot_be_read_nothing_is_allowed(self):
         # only --force would store it unchecked, which only the CLI at the Host passes
@@ -199,7 +193,6 @@ class AllowTest(AllowlistTest):
                 self.assertError(self.request("POST", f"/api/v1/allowlist/priv/docs.rs/{path}", body), 409,
                                  "watchlist_unreadable")
         self.assertEqual(self.stored(), before)
-        self.assertNeverForced()
 
     def test_never_forced(self):
         for i, body in enumerate(({"force": True}, {"--force": True}, {"note": "--force"}, {"note": " --force"},
@@ -222,7 +215,6 @@ class AllowTest(AllowlistTest):
         self.assertEqual(len(self.cli_calls()), 9)
         self.assertEqual([a for a, _, _ in self.actions()],
                          ["allow"] * 5 + ["extend", "make-permanent", "set-note", "make-permanent"])
-        self.assertNeverForced()
 
     def test_odd_values_are_rejected_not_converted(self):
         for body in ({"domain": "--force"}, {"domain": "-x.example"}, {}, {"domain": ["a.example"]},

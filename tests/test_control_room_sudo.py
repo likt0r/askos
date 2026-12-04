@@ -6,27 +6,27 @@ never --force, before anything runs.
 BackendTest reads web/agentbox-web and finds every agentbox command it runs, which must be
 exactly that set and always the first argument. SudoersTest reads rpm/agentbox-web.sudoers: its
 command list is the same set, and its regular expression, matched as sudo matches it (the
-arguments joined with spaces), takes what the backend passes and nothing with another command
-or an option first. CallerTest runs the real CLI as test_activity.py does, with SUDO_USER as sudo
-sets it. (test_rpm.InstalledTest asks the installed sudo itself.)
+arguments joined with spaces; real_cli.sudo_allows), takes what the backend passes and nothing
+with another command or an option first; the backend's tests apply it to every call the backend
+makes (test_control_room.RealCliTest.assertCallsKeptTheContract). CallerTest runs the real CLI
+as test_activity.py does, with SUDO_USER as sudo sets it. (test_rpm.InstalledTest asks the installed sudo itself.)
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import ast
 import json
 import os
-import re
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from real_cli import sudo_allows, sudoers_rule  # noqa: E402
 from test_activity import FIREFOX, REPO, ActivityTest  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import cli, paths  # noqa: E402
+from agentbox import cli  # noqa: E402
 
 SERVER = os.path.join(REPO, "web", "agentbox-web")
-SUDOERS = os.path.join(REPO, "rpm", "agentbox-web.sudoers")
 # the backend's functions that run agentbox with the command as their first argument
 RUNNERS = ("run", "run_json")
 
@@ -118,24 +118,6 @@ def backend_commands():
     if unknown:
         raise AssertionError(f"web/agentbox-web runs agentbox with a command the test cannot tell, lines {unknown}")
     return commands
-
-
-def sudoers_rule():
-    """(the command list, the regular expression) of the one rule of rpm/agentbox-web.sudoers."""
-    with open(SUDOERS, encoding="utf-8") as f:
-        rules = [line for line in f.read().splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    assert len(rules) == 1, rules
-    m = re.fullmatch(rf"agentbox-web ALL=\(root\) NOPASSWD: {re.escape(paths.CLI)} (\^\(([a-z|-]+)\)\( \.\*\)\?\$)",
-                     rules[0])
-    assert m, rules[0]
-    return m.group(2).split("|"), m.group(1)
-
-
-def sudo_allows(*args):
-    """Whether the rule's regular expression takes these arguments as sudo matches them: joined
-    with spaces, as a POSIX extended expression, in which . also matches a newline and $ only
-    the very end (Python's $ would also match before a last newline: fullmatch instead)."""
-    return re.fullmatch(sudoers_rule()[1][1:-1], " ".join(args), re.DOTALL) is not None
 
 
 class BackendTest(unittest.TestCase):

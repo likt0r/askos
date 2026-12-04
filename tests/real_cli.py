@@ -34,11 +34,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 import vm_records  # noqa: E402
-from agentbox import sshkeys  # noqa: E402
+from agentbox import paths, sshkeys  # noqa: E402
 from journal_writers import proxy, writer  # noqa: E402
 
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
 TESTS = os.path.join(REPO, "tests")
+# the Control Room's sudoers rule (sudo_allows)
+SUDOERS = os.path.join(REPO, "rpm", "agentbox-web.sudoers")
 # the directories a Host has before its first VM, and the programs agentbox runs most
 DIRECTORIES = ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/agentbox/secrets", "etc/systemd/system")
 # (journalctl: the CLI reads the proxies' logs and Activity with it, never the Host's journal in tests)
@@ -321,6 +323,24 @@ def stored_allowlist(conf):
             return json.load(f)["entries"]
     except FileNotFoundError:
         return []
+
+
+def sudoers_rule():
+    """(the command list, the regular expression) of the one rule of rpm/agentbox-web.sudoers."""
+    with open(SUDOERS, encoding="utf-8") as f:
+        rules = [line for line in f.read().splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert len(rules) == 1, rules
+    m = re.fullmatch(rf"agentbox-web ALL=\(root\) NOPASSWD: {re.escape(paths.CLI)} (\^\(([a-z|-]+)\)\( \.\*\)\?\$)",
+                     rules[0])
+    assert m, rules[0]
+    return m.group(2).split("|"), m.group(1)
+
+
+def sudo_allows(*args):
+    """Whether the rule's regular expression takes these arguments as sudo matches them: joined
+    with spaces, as a POSIX extended expression, in which . also matches a newline and $ only
+    the very end (Python's $ would also match before a last newline: fullmatch instead)."""
+    return re.fullmatch(sudoers_rule()[1][1:-1], " ".join(args), re.DOTALL) is not None
 
 
 def one(entries, domain, scope):
