@@ -46,17 +46,18 @@ two parts, so that nothing from the internet is parsed as root:
              are to boot, signed by Fedora (build_vm.py); renewed when that release changes.
   packages  per Image whose current Build's container image is kept (the Base image),
              how many Fedora package updates are available for that Build: `dnf
-             check-update` in a container from it. With the Setting build_vm on in a build VM
-             (count_in_build_vm, build_vm_run.count), which takes the Build run lock without
-             waiting: while a Build runs the count is unknown, and once a Build run waits for
-             the lock (build_vm_run.WANT) no count starts and a running one gives way. Off
-             on the Host (podman as root, like the Build), named agentbox-check-<image>,
+             check-update` in a container from it, the way the Setting build_vm chooses once
+             per check (build_ways.py). On in a build VM (BuildVmWay.count,
+             build_vm_run.count), which takes the Build run lock without waiting: while a
+             Build runs the count is unknown, and once a Build run waits for the lock
+             (build_vm_run.WANT) no count starts and a running one gives way. Off on the Host
+             (HostWay.count: podman as root, like the Build), named agentbox-check-<image>,
              without capabilities and with a read-only root, for at most
-             CHECK_UPDATE_SECONDS; it never waits for a Build, and a Build never waits for it:
-             a Build that removes the container image meanwhile (podman rmi --force,
-             images._rmi) ends the count, which is then unknown. The check a Build run starts
-             itself (a missing pin or build VM image, check(count=False)) counts nothing and
-             keeps the counts of the check before.
+             build_ways.CHECK_UPDATE_SECONDS; it never waits for a Build, and a Build never
+             waits for it: a Build that removes the container image meanwhile (podman rmi
+             --force, images._rmi) ends the count, which is then unknown. The check a Build run
+             starts itself (a missing pin or build VM image, check(count=False)) counts nothing
+             and keeps the counts of the check before.
 
 With auto_update on (#114), `agentbox check-versions` then starts an update of every Image
 a new Build would update (images.start_automatic: agentbox-build@update, never while a Build
@@ -79,7 +80,7 @@ import subprocess
 import sys
 import time
 
-from . import build_vm, build_vm_run, digests, hostfacts, paths, programs, safeguards, scripts, settings, state_files
+from . import build_vm, build_ways, digests, hostfacts, paths, safeguards, scripts, settings, state_files
 from . import times
 from .commands import declare
 from .errors import Fail, die
@@ -122,9 +123,6 @@ MAX_PACKAGE_JSON = 1 << 20
 # the registry's full metadata of a package with all its versions (the abbreviated form
 # has no publish times); today a few MiB
 MAX_METADATA = 64 << 20
-CHECK_UPDATE_SECONDS = paths.tunable("AGENTBOX_CHECK_UPDATE_SECONDS", 5 * 60)
-# what dnf may write in the read-only container
-CHECK_TMPFS = ("/var/cache", "/var/lib/dnf", "/var/log")
 
 
 # --- what a Build contains ------------------------------------------------------------------
@@ -378,66 +376,6 @@ def orca_newest(cutoff, pin=None):
     return version, None
 
 
-def updates_listed(text):
-    """How many packages dnf check-update's output lists: one per line (name.arch, version,
-    repository) up to its obsoletes."""
-    names = set()
-    for line in text.splitlines():
-        if line.lower().startswith("obsolet"):
-            break
-        f = line.split()
-        if len(f) == 3 and "." in f[0]:
-            names.add(f[0])
-    return len(names)
-
-
-def count_in_build_vm(image, build, tag, say):
-    """(number of Fedora package updates, error) for the container image `tag` of the Image's
-    Build `build`, with build_vm on: `dnf check-update` in a build VM (build_vm_run.count), never
-    on the Host. It takes the Build run lock without waiting: while a Build runs, the count is
-    unknown, and a Build that starts meanwhile makes it give way."""
-    with build_vm_run.count_lock() as mine:
-        if not mine:
-            return None, "a Build runs: no count in a build VM until the next check"
-        if build_vm_run.gives_way():
-            return None, "a Build wants to run: the count gives way to it"
-        build_vm_run.leftovers(say)
-        try:
-            text = build_vm_run.count(image, build, tag, say)
-        except build_vm_run.Failed as f:
-            return None, clean(f.message, False)[:300]
-        except (Fail, OSError) as e:
-            return None, clean(e.message if isinstance(e, Fail) else f"{e.strerror or e}", False)[:300]
-    return updates_listed(text), None
-
-
-def count_updates(image, tag):
-    """(number of Fedora package updates, error) for the container image `tag` of the
-    Image, with build_vm off: `dnf check-update` in a container from it on the Host, which
-    exits 100 and lists one package per line (name.arch, version, repository) when there are
-    updates."""
-    name = f"agentbox-check-{image}"
-    # left over from a check that was killed
-    programs.quietly(["podman", "rm", "--force", "--ignore", name], 120)
-    argv = ["podman", "run", "--rm", f"--name={name}", "--pull=never", "--cap-drop=all",
-            "--security-opt=no-new-privileges", "--read-only", *(f"--tmpfs={d}" for d in CHECK_TMPFS),
-            tag, "dnf", "-q", "check-update"]
-    try:
-        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                           timeout=CHECK_UPDATE_SECONDS)
-    except FileNotFoundError:
-        return None, "podman is missing"
-    except (OSError, subprocess.TimeoutExpired):
-        programs.quietly(["podman", "rm", "--force", "--ignore", name], 120)
-        return None, "dnf check-update: time limit exceeded"
-    if r.returncode == 0:
-        return 0, None
-    if r.returncode != 100:
-        tail = clean((r.stderr or "")[-300:], multiline=False).strip()
-        return None, f"dnf check-update failed (exit {r.returncode})" + (f": {tail}" if tail else "")
-    return updates_listed(r.stdout), None
-
-
 # --- the record -------------------------------------------------------------------------------
 
 def load():
@@ -688,7 +626,7 @@ def _check(say, count=True):
     if not count:
         rec["packages"] = (load() or {}).get("packages") or {}
         say("Package updates: not counted while a Build runs; the counts of the check before stay")
-    in_vm = settings.load()["build_vm"]
+    way = build_ways.of(settings.load()["build_vm"])      # once per check: every count goes this way
     # everything but the new counts is saved before the counts start (the previous counts stay in
     # it): a count can take long (a build VM boots) and must not cost the rest if the service's
     # time runs out or it is killed meanwhile
@@ -702,11 +640,7 @@ def _check(say, count=True):
         # only the Base image keeps the container image of its current Build
         if not build or not images.image_exists(tag):
             continue
-        if in_vm and build_vm_run.gives_way():
-            # a Build waits for the run lock: no count (in a build VM) starts any more
-            n, error = None, "a Build wants to run: the count gives way to it"
-        else:
-            n, error = count_in_build_vm(image, build, tag, say) if in_vm else count_updates(image, tag)
+        n, error = way.count(image, build, tag, say)
         rec["packages"][image] = {"build": build, "updates": n, "error": error}
         say(f"Package updates for {image}-{build}: " + (str(n) if n is not None else "unknown")
             + (f" ({error})" if error else ""))

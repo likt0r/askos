@@ -1,6 +1,7 @@
 """The record of a Build (#17, #258): a JSON object in paths.BUILDS/<image>-<build>.json (0700
-directory), which images.py writes as the Build goes through its steps and the overview,
-watch.py and recipes.py read. It stays a plain dict; new() makes the only first form it has:
+directory), which images.py writes as the Build goes through its steps (with the progress of its
+podman build, build_podman.py, and the step import, build_ways.py) and the overview, watch.py and
+recipes.py read. It stays a plain dict; new() makes the only first form it has:
 
   image, build            the Image and the Build's id (stamp(): its start, in local time)
   status, step            "running" in its step, then "ok" at "done", or "failed" or
@@ -23,7 +24,8 @@ Its disk is paths.IMAGES/<image>-<build>.qcow2 (build_file): a new Build's id na
 file yet (new_id).
 
 Failed is the failure of a Build's own steps, which records it as "failed" or "rejected"
-(images.py), raised by the import (archive_import.py) and the disk take (disk_take.py) as well.
+(images.py), raised by the steps' modules as well (build_podman.py, build_ways.py,
+archive_import.py, disk_take.py).
 """
 import os
 import re

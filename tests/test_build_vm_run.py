@@ -36,7 +36,7 @@ from test_recipes import RecipeTest, archive, file  # noqa: E402
 from test_registry import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import archive_import, build_vm, build_vm_run, disk_take, generate, images, virsh  # noqa: E402
+from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_take, generate, images, virsh  # noqa: E402
 
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
@@ -197,6 +197,22 @@ class SettingTest(BuildVmTest):
         self.assertIs(new["build_vm"], True)
         self.assertEqual(len(self.podman("build")), 1)        # only the first, on the Host
 
+
+    def test_a_run_keeps_the_way_it_chose_when_the_setting_changes_meanwhile(self):
+        # chosen once at the run's start (build_ways.of): its later steps, the disk among them, go that way
+        self.ok("set-settings", "build_vm=false")
+        self.scenario(build_waits={"step": 1, "file": "go"})
+        p = self.build_in_background()
+        self.wait_for(lambda: ((self.overview()["base"]["running"] or {}).get("progress") or {}).get("step") == 1,
+                      "no progress")
+        self.ok("set-settings", "build_vm=true")
+        open(os.path.join(self.dir, "go"), "w").close()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        new = self.newest()
+        self.assertEqual((new["status"], new["build_vm"]), ("ok", False))
+        self.assertEqual(len(self.podman("build")), 1)
+        self.assertEqual([c for c in self.calls() if c["cmd"] in ("create", "systemd-run", "xorrisofs")], [])
 
 class BuildInVmTest(BuildVmTest):
     def test_the_podman_build_runs_in_the_build_vm_with_the_hosts_arguments(self):
@@ -1046,7 +1062,7 @@ class DiskVmTest(BuildVmTest):
         self.assertEqual(sorted(disk), ["images/0.oci.tar", "images/1.oci.tar", "images/2.oci.tar", "job.json"])
         self.assertEqual(json.loads(disk["job.json"]), {
             "job": "disk", "image": "base", "build": build, "tag": tag, "builder": builder, "buildroot": root,
-            "config": images.DISK_CONFIG,
+            "config": build_ways.DISK_CONFIG,
             "images": [{"archive": f"images/{n}.oci.tar", "name": name} for n, name in enumerate((tag, builder, root))]})
         # the image the Host imported and checked, not the first VM's archive; the pinned images
         # by their platform images, from the Host's storage

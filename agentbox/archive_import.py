@@ -1,6 +1,7 @@
 """The import of a build VM's image archive into the Host's storage (ADR 0025, #144): the
-step import of a Build in build VMs (images.py), between the first build VM, which hands out the
-archive (build_vm_run.build_image), and the Safeguard check of the image it leaves.
+step import of a Build in build VMs (build_ways.BuildVmWay.build_container), between the first
+build VM, which hands out the archive (build_vm_run.build_image), and the Safeguard check of the
+image it leaves.
 
 Root reads the archive in a child process under ARCHIVE_LIMITS (_in_child, _unpack), which the
 kernel kills when the run ends, writes the files of its one image into an OCI layout of its own,
