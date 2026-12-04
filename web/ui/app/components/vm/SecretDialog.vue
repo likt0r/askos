@@ -15,18 +15,13 @@ const props = defineProps<{
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
-const toast = useToast()
 
 const name = ref('')
 const value = ref('')
 const set = useChange('setSecret', { form: true })
 const unset = useChange('removeSecret', { form: true })
-const restartVm = useChange('restartVm', { form: true })
-const saving = computed(() => set.busy.value || unset.busy.value)
-const restarting = restartVm.busy
-const failure = computed(() => set.shown.value ?? unset.shown.value ?? restartVm.shown.value)
-// changed for a VM that runs or is paused: the dialog then offers the Restart
-const saved = ref(false)
+// changed for a VM that runs or is paused (`saved`): the dialog then offers the Restart
+const { saving, restarting, busy, failure, canRestart, saved, reset, save: saveLater, restart } = useLaterChange<true>(() => props.vm, open, [set, unset])
 
 const maxBytes = MAX_ENV_VALUE_BYTES
 
@@ -34,10 +29,7 @@ const maxBytes = MAX_ENV_VALUE_BYTES
 watch(open, () => {
   name.value = props.secret ?? ''
   value.value = ''
-  set.reset()
-  unset.reset()
-  restartVm.reset()
-  saved.value = false
+  reset()
 })
 
 const adding = computed(() => props.secret === null)
@@ -48,41 +40,19 @@ const shownProblem = computed(() => (problem.value === 'name' && !name.value ? n
 const ready = computed(() => removing.value || problem.value === null)
 const off = computed(() => props.vm.state === 'stopped' || props.vm.libvirt_state === null)
 const working = computed(() => props.vm.agents?.working ?? 0)
-const canRestart = computed(() => lifecycleActions(props.vm).restart)
-const busy = computed(() => saving.value || restarting.value)
 const title = computed(() => (adding.value
   ? t('vm.secrets.titleAdd', { name: props.vm.name })
   : t(removing.value ? 'vm.secrets.titleRemove' : 'vm.secrets.titleReplace', { name: props.vm.name, secret: props.secret })))
 
 async function send() {
-  if (!ready.value || busy.value) return
+  if (!ready.value) return
   const vm = props.vm.name
   const secret = name.value.trim()
-  const r = removing.value
-    ? await unset.run({ vm, name: secret })
-    : await set.run({ vm, name: secret, value: value.value })
-  if (!r.ok) return
-  value.value = ''
-  const applies = (r.data as { applies?: string | null } | null)?.applies
-  if (applies === 'next_restart') {
-    saved.value = true
-    return
-  }
-  open.value = false
-  toast.add({
-    title: t(removing.value ? 'vm.secrets.removed' : 'vm.secrets.saved', { name: vm, secret }),
-    description: applies === 'next_start' ? t('vm.secrets.atNextStart') : undefined,
-    color: 'success',
-    icon: 'i-lucide-check',
-  })
-}
-
-async function restart() {
-  if (busy.value) return
-  const vm = props.vm.name
-  if (!(await restartVm.run(vm)).ok) return
-  open.value = false
-  toast.add({ title: t('vm.actions.done.restart', { name: vm }), color: 'success', icon: 'i-lucide-check' })
+  const sent = await saveLater(
+    () => (removing.value ? unset.run({ vm, name: secret }) : set.run({ vm, name: secret, value: value.value })), true,
+    () => ({ title: t(removing.value ? 'vm.secrets.removed' : 'vm.secrets.saved', { name: vm, secret }), atNextStart: t('vm.secrets.atNextStart') }))
+  // the value is not kept once it is sent
+  if (sent) value.value = ''
 }
 </script>
 
