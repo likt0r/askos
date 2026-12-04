@@ -477,8 +477,10 @@ class LifecycleRouteTest(RoutesTest):
         self.assertEqual(self.ok("POST", "/api/v1/vms/priv/restart", {})["state"], "running")
         self.assertEqual(self.vm_calls()[:2], [("start", "agentbox-priv"), ("managedsave", "agentbox-work")])
         self.assertEqual(self.vm_calls()[-1], ("start", "agentbox-priv"))
-        self.assertEqual({v["name"]: v["state"] for v in self.at_the_host("describe")["vms"]},
-                         {"work": "paused", "priv": "running"})
+        # work paused (saved by libvirt); priv running as libvirt says: whether Orca in it answers
+        # yet (running, else starting) is the wake's judgement and depends on this machine's speed
+        vms = {v["name"]: v for v in self.at_the_host("describe")["vms"]}
+        self.assertEqual((vms["work"]["state"], vms["priv"]["libvirt_state"]), ("paused", "running"))
         self.assertEqual(self.actions(), [("start", "ok", ACTOR), ("pause", "ok", ACTOR), ("restart", "ok", ACTOR)])
 
     def test_reset_with_and_without_a_start(self):
