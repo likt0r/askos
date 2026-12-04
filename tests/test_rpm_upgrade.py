@@ -57,8 +57,8 @@ def generated_patterns():
 
 
 class GeneratedUnitsTest(unittest.TestCase):
-    """The checkout's `agentbox regenerate` for two VMs, with fake virsh, virt-install, qemu-img
-    and systemctl, as in test_registry.py."""
+    """The checkout's `agentbox regenerate` for two VMs, one with SSH access, with fake virsh,
+    virt-install, qemu-img and systemctl, as in test_registry.py."""
 
     def test_removal_takes_every_unit_regenerate_writes_and_none_of_the_package(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +72,8 @@ class GeneratedUnitsTest(unittest.TestCase):
                 with open(os.path.join(tmp, "bin", name), "w") as f:
                     f.write(f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, program)}" "$@"\n')
                 os.chmod(os.path.join(tmp, "bin", name), 0o755)
-            vm_records.write(root)
+            # work with SSH access: its SSH port's units too (ADR 0020)
+            vm_records.write(root, vm_records.record("work", 1, ssh_access=True), vm_records.record("priv", 2))
             vm_records.write_host_setup(root)
             env = {"PATH": os.path.join(tmp, "bin") + ":" + os.environ["PATH"], "FAKE_DIR": tmp,
                    "FAKE_VIRSH_DIR": tmp, "AGENTBOX_ROOT": root, "LANG": "C.UTF-8", "TZ": "UTC"}
@@ -83,6 +84,7 @@ class GeneratedUnitsTest(unittest.TestCase):
         patterns = generated_patterns()
         self.assertIn("agentbox-proxy-work.service", written)
         self.assertIn("agentbox-maintenance.timer", written)
+        self.assertIn("agentbox-ssh-work.socket", written)
         self.assertEqual([n for n in written if not any(fnmatch.fnmatchcase(n, p) for p in patterns)], [])
         # never the Control Room, the VM network rules (agentbox-vmnet) or the expiry timer
         self.assertEqual([n for n in PACKAGE_UNITS if any(fnmatch.fnmatchcase(n, p) for p in patterns)], [])
