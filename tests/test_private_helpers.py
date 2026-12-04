@@ -64,21 +64,30 @@ def uses(source, own, modules):
 
 def reaches(source, modules):
     """(line, text) of every private name of `modules` a test's `source` reaches: through an
-    import (uses), through `self.<module>`, by name beside its module (mock.patch.object(<module>,
-    "_y"), a patcher's arguments) or by its dotted path ("agentbox.<module>._y"). Code a test runs
-    in a child of its own, as a string, is not read."""
+    import (uses), through `self.<module>` or another module (images.build_ways._y), by name beside
+    its module (mock.patch.object(<module>, "_y"), with keywords or a patcher's arguments) or by its
+    dotted path ("agentbox.<module>._y"). Code a test runs in a child of its own, as a string, is
+    not read."""
     found = uses(source, "tests", modules)
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute) and private(node.attr) and \
-                ast.unparse(node.value) in {f"self.{m}" for m in modules}:
+                ast.unparse(node.value).split(".")[-1] in modules:
+            # self.<module>._y, or a module reached through another: images.build_ways._y
             found.append((node.lineno, f"{ast.unparse(node.value)}.{node.attr}"))
-        elif isinstance(node, (ast.Call, ast.Tuple, ast.List)):
+        if isinstance(node, ast.Call):
+            # mock.patch.object(target=<module>, attribute="_y")
+            kw = {k.arg: k.value for k in node.keywords}
+            target, attribute = kw.get("target"), kw.get("attribute")
+            if target is not None and isinstance(attribute, ast.Constant) and isinstance(attribute.value, str) \
+                    and private(attribute.value) and ast.unparse(target).split(".")[-1] in modules:
+                found.append((node.lineno, f"{ast.unparse(target)}.{attribute.value}"))
+        if isinstance(node, (ast.Call, ast.Tuple, ast.List)):
             # a module and a private name of it side by side: mock.patch.object(m, "_y"), getattr(m, "_y"),
             # (m, "_y", value) for a patcher
             items = node.args if isinstance(node, ast.Call) else node.elts
             for module, name in zip(items, items[1:]):
                 if isinstance(name, ast.Constant) and isinstance(name.value, str) and private(name.value) \
-                        and ast.unparse(module).removeprefix("self.") in modules:
+                        and ast.unparse(module).split(".")[-1] in modules:
                     found.append((node.lineno, f"{ast.unparse(module)}.{name.value}"))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             m = re.fullmatch(r"agentbox\.(\w+)\.(_\w+).*", node.value)
@@ -126,10 +135,13 @@ class PrivateHelperTest(unittest.TestCase):
         source = ("from agentbox import images, versions\nimages._run()\nself.images._take_back()\n"
                   "mock.patch.object(images, '_request_file')\nmock.patch.object(self.versions, '_get')\n"
                   "mock.patch('agentbox.images._pins')\nimages.STEPS\nmock.patch.object(images, 'RUN_LOCK')\n"
-                  "mock.patch.object(os, '_exit')\npatchers = [(images, '_request_file', None)]\n")
+                  "mock.patch.object(os, '_exit')\npatchers = [(images, '_request_file', None)]\n"
+                  "mock.patch.object(target=images, attribute='_pins')\nimages.versions._get()\n"
+                  "mock.patch.object(images.versions, '_orca')\n")
         self.assertEqual(reaches(source, {"images", "versions"}),
                          [(2, "images._run"), (3, "self.images._take_back"), (4, "images._request_file"),
-                          (5, "self.versions._get"), (6, "agentbox.images._pins"), (10, "images._request_file")])
+                          (5, "self.versions._get"), (6, "agentbox.images._pins"), (10, "images._request_file"),
+                          (11, "images._pins"), (12, "images.versions._get"), (13, "images.versions._orca")])
 
 
 if __name__ == "__main__":

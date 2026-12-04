@@ -79,6 +79,9 @@ import tarfile
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_witness  # noqa: E402
+
 DIR = os.environ["FAKE_DIR"]
 STORE = os.path.join(DIR, "podman")
 
@@ -452,6 +455,9 @@ def load(path, name=None):
 
 
 def record(call):
+    witness = fake_witness.seen(DIR)
+    if witness is not None:
+        call["witness"] = witness
     with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
         f.write(json.dumps(call) + "\n")
 

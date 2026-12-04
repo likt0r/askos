@@ -24,7 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_build_vm_run import BuildVmTest  # noqa: E402
-from test_images import IMAGES, OLD, RELEASE  # noqa: E402
+from test_images import BUILDER_REF, IMAGES, OLD, RELEASE  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -134,6 +134,22 @@ class StepOutcomes:
 
     def let_podman_build_go(self, build):
         raise NotImplementedError
+
+    def runs_of(self, step):
+        """The calls the Host records when the way's step `step` starts its program."""
+        raise NotImplementedError
+
+    def test_each_step_is_in_the_record_while_its_program_runs(self):
+        # what `agentbox images`, watch and the Control Room show of a running Build, and the step
+        # a Build killed meanwhile is marked failed at (images._cleanup)
+        self.scenario(witness=self.path("var/lib/agentbox/builds") + "/base-*.json")
+        self.built()
+        for step in self.STEPS[:-1]:
+            with self.subTest(step=step):
+                runs = self.runs_of(step)
+                self.assertTrue(runs, f"no program of the step {step} ran")
+                for call in runs:
+                    self.assertIn(["running", step], list(call["witness"].values()), call)
 
     def test_a_build_becomes_the_current_one_with_its_container_image_and_its_disk(self):
         out = self.built()
@@ -263,6 +279,12 @@ class HostWayTest(StepOutcomes, BuildVmTest):
     def let_podman_build_go(self, build):
         open(os.path.join(self.dir, "go"), "w").close()
 
+    def runs_of(self, step):
+        podman = self.calls("podman")
+        return {"build": [c for c in podman if c["argv"][:1] == ["build"]],
+                "check": [c for c in podman if c["argv"][:2] == ["image", "mount"]],
+                "disk": [c for c in podman if c["argv"][:1] == ["run"] and BUILDER_REF in c["argv"]]}[step]
+
 
 class BuildVmWayTest(StepOutcomes, BuildVmTest):
     """The Setting build_vm on, its default: the steps that run Image code in build VMs; the Host
@@ -287,6 +309,15 @@ class BuildVmWayTest(StepOutcomes, BuildVmTest):
 
     def let_podman_build_go(self, build):
         open(os.path.join(self.guest(build=build), "go"), "w").close()
+
+    def runs_of(self, step):
+        vms = self.calls("create")             # the build VM, then the disk VM
+        return {"build": vms[:1],
+                # skopeo copy into the Host's storage, with a tmpdir of its own (the hand-in, a copy
+                # out of it, belongs to the step build)
+                "import": [c for c in self.calls("skopeo") if c["argv"][:1] == ["--tmpdir"]],
+                "check": [c for c in self.calls("podman") if c["argv"][:2] == ["image", "mount"]],
+                "disk": vms[1:]}[step]
 
 
 if __name__ == "__main__":

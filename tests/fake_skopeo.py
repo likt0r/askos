@@ -47,8 +47,7 @@ def main(argv):
                                 for d, _, names in os.walk(layout) for f in names)
         with open(os.path.join(layout, "index.json")) as f:
             call["index"] = json.load(f)
-    with open(os.path.join(fake_podman.DIR, "calls.jsonl"), "a") as f:
-        f.write(json.dumps(call) + "\n")
+    fake_podman.record(call)
     if argv[:2] == ["copy", "--quiet"] and len(argv) == 4 and argv[2].startswith("containers-storage:") \
             and argv[3].startswith("oci-archive:"):
         ref = argv[2][len("containers-storage:"):]
