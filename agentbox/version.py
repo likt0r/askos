@@ -5,11 +5,10 @@ package (paths.VERSION): release-it writes it when a Release is cut, the RPM ins
 and the Control Room backend reads the same file with release(). A checkout that is not a Release says
 0.0.0.
 """
-import json
 import re
 
 from . import paths
-from .commands import declare
+from .commands import Result, declare
 from .errors import die
 
 VERSION_FILE = paths.VERSION
@@ -59,10 +58,8 @@ def version(args):
     unknown = [a for a in args if a != "--json"]
     if unknown:
         die(f"unknown option: {unknown[0]}", 2, error="invalid_argument", option=unknown[0])
-    if "--json" in args:
-        print(json.dumps({"release": release()}))
-    else:
-        print(f"agentbox {release()}")
+    found = release()
+    return Result({"release": found}, f"agentbox {found}")
 
 
 DECLARATIONS = {

@@ -1,5 +1,44 @@
-"""A command's declaration: its handler, arguments, access and Activity behavior."""
+"""A command's declaration: its handler, arguments, access and Activity behavior, and the
+result a handler returns for the dispatcher (cli.main) to print."""
 from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Result:
+    """What a command's handler returns; cli.main prints it, with --json `data` as one JSON
+    line, else `text`. text: a str, lines (any iterable of str), a function of `data` that
+    gives either, or None for nothing. A handler that returns None printed itself (a stream)."""
+    data: object
+    text: object = None
+
+
+def arity(arguments):
+    """(least, most) positional arguments of a declaration's `arguments`, written as in its
+    usage: "<vm>" one, "[<target>]" one or none, "<owner>..." one or more, "[<vm>...]" any
+    number; most is None for no limit. Optional ones follow the required ones, and only the
+    last one repeats; anything else is a mistake in the declaration (ValueError)."""
+    least, most, optional = 0, 0, False
+    for i, name in enumerate(arguments):
+        inner = name
+        many = inner.endswith("...")
+        inner = inner.removesuffix("...")
+        bracketed = inner.startswith("[") and inner.endswith("]")
+        if bracketed:
+            inner = inner[1:-1]
+            many = many or inner.endswith("...")
+            inner = inner.removesuffix("...")
+        if not inner or any(c in inner for c in "[] ") or inner.endswith("..."):
+            raise ValueError(f"not an argument: {name!r}")
+        if many and i != len(arguments) - 1:
+            raise ValueError(f"only the last argument repeats: {name!r}")
+        if bracketed:
+            optional = True
+        elif optional:
+            raise ValueError(f"a required argument after an optional one: {name!r}")
+        else:
+            least += 1
+        most = None if many or most is None else most + 1
+    return least, most
 
 
 @dataclass(frozen=True)
@@ -24,13 +63,27 @@ class Declaration:
     option_offset: int = 0
     # no message repeats an unknown option or a value (a secret's commands)
     hide_arguments: bool = False
+    # the positional arguments as the usage writes them (arity), counting those before
+    # option_offset; the dispatcher refuses another number with "usage: <usage>". None: the
+    # handler checks them itself
+    arguments: tuple = None
+    # the handler reports progress: it is called as handler(parsed, say) (cli.Say)
+    says: bool = False
+
+    @property
+    def arity(self):
+        """(least, most) positional arguments, most None for no limit; None when undeclared."""
+        return None if self.arguments is None else arity(self.arguments)
 
 
 def declare(handler, usage, *, options=None, needs_root=True, control_room=False, control_room_options=None,
             control_room_positional=None, read_only=False, own_entries=False, kind="action", describe=None,
             option_exit=2, prefix="", positional=True, allow_unknown=False, option_offset=0,
-            hide_arguments=False):
+            hide_arguments=False, arguments=None, says=False):
     """Keep all command facts beside its handler; usage is also the operator reference."""
+    if arguments is not None:
+        arguments = tuple(arguments)
+        arity(arguments)             # a mistake in them fails here, when the module is imported
     return Declaration(handler, usage, options or {}, needs_root, control_room, control_room_options,
                        control_room_positional, read_only, own_entries, kind, describe, option_exit, prefix,
-                       positional, allow_unknown, option_offset, hide_arguments)
+                       positional, allow_unknown, option_offset, hide_arguments, arguments, says)

@@ -93,6 +93,16 @@ class JsonFailureTest(LifecycleTest):
             shown = set(re.findall(r"--([a-z][a-z-]*)", syntax))
             self.assertEqual(shown, set(declaration.options), line)
 
+    def test_declared_arguments_are_in_the_usage_in_their_order(self):
+        for name, declaration in cli.DECLARATIONS.items():
+            if declaration.arguments is None:
+                continue
+            with self.subTest(command=name):
+                rest = declaration.usage.removeprefix(f"agentbox {name}")
+                for argument in declaration.arguments:
+                    self.assertIn(argument, rest, declaration.usage)
+                    rest = rest[rest.index(argument) + len(argument):]
+
     def test_the_global_option_fails_the_same_way(self):
         said = self.failure("--actor=", "status", exit_code=2)
         self.assertEqual(said["error"], "invalid_argument")
