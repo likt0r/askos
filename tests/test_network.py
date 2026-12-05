@@ -449,6 +449,27 @@ class UnknownVmTest(NetworkTest):
         self.assertEqual(self.conf_files(), ["open-work"])
 
 
+class JsonAnywhereTest(NetworkTest):
+    """--json before or between the arguments is --json, as the parse finds it: the VM and the
+    minutes are the arguments, not the words in their places (that was "No such VM: --json")."""
+
+    def test_the_same_result_wherever_json_is(self):
+        self.journal(JOURNAL)
+        self.write_conf("watchlist.json", b'{"entries": []}\n')
+        for command, args in (("blocked", ["work"]), ("alerts", ["work"])):
+            with self.subTest(command=command):
+                at_end = self.run_agentbox(command, *args, "--json")
+                self.assertEqual(at_end[0], 0)
+                self.assertEqual(self.run_agentbox(command, "--json", *args), at_end)
+        for args in (["--json", "work", "30"], ["work", "--json", "30"]):
+            with self.subTest(args=args):
+                code, out, err = self.run_agentbox("open-web", *args)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out)["open_until"], int(self.read_conf("open-work")))
+        self.assertEqual(self.run_agentbox("close-web", "--json", "work"),
+                         (0, '{"vm": "work", "message": "work: Open web closed"}\n', ""))
+
+
 
 def load_proxy():
     """proxy/agentbox-proxy as a module, the way it loads the classifier."""
