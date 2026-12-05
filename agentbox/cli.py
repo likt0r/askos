@@ -111,36 +111,47 @@ class Say:
     """say(line) for a command that reports progress (Declaration.says): in text mode each
     line is printed at once; with --json the lines are collected, for the "message" of the
     command's result (unless declared said_in_json=False), or for stderr before its failure
-    (cli.main)."""
+    (cli.main). say.warn(line): a line text mode prints at once on stderr (a failure the
+    command goes on after, reset-check); with --json the command's result carries it, and it
+    is no part of the message."""
 
     def __init__(self, as_json):
         self.as_json = as_json
         self.lines = []
+        self.printed = []           # what text mode prints, warnings among it, in order
 
     def __call__(self, line):
         self.lines.append(line)
+        self.printed.append(line)
         if not self.as_json:
             print(line, flush=True)
 
+    def warn(self, line):
+        self.printed.append(line)
+        if not self.as_json:
+            print(line, file=sys.stderr, flush=True)
+
     def message(self):
-        """The lines as one text, None without any (as the commands' "message" has it)."""
+        """The said lines as one text, None without any (as the commands' "message" has it)."""
         return "\n".join(self.lines) if self.lines else None
 
     def unsaid(self):
         """With --json, what text mode would have printed, on stderr: a failure after progress
         still shows how far the command got (before the failure's line, which the Control
         Room reads as the last JSON line of stderr)."""
-        if self.as_json and self.lines:
-            print("\n".join(self.lines), file=sys.stderr, flush=True)
+        if self.as_json and self.printed:
+            print("\n".join(self.printed), file=sys.stderr, flush=True)
 
 
 def show(result, as_json, say=None):
     """Print a handler's Result: with --json its data as one line of JSON (with say, a dict
-    that gets the said lines as "message"), else its text."""
+    that gets the said lines as "message"), else its text. Its failure is cli.main's."""
     if not isinstance(result, Result):
         raise TypeError(f"a handler returns a Result or None, not {type(result).__name__}")
+    if result.failure is not None and not isinstance(result.failure, Fail):
+        raise TypeError(f"a Result's failure is a Fail, not {type(result.failure).__name__}")
     if as_json:
-        data = result.data
+        data = result.data() if callable(result.data) else result.data
         if say is not None:
             if not isinstance(data, dict) or "message" in data:
                 raise TypeError("the result of a command that says its progress is a dict without \"message\"")
@@ -234,6 +245,10 @@ def main(argv=None):
                 result = declaration.handler(parsed)
             if result is not None:
                 show(result, result_json, say if declaration.said_in_json else None)
+                if result.failure is not None:
+                    # printed with the result: what was said is not shown again
+                    say = None
+                    raise result.failure
         return 0
     except Fail as f:
         sys.stdout.flush()

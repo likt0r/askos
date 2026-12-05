@@ -36,12 +36,18 @@ def json_line(value, **kw):
 @dataclass(frozen=True)
 class Result:
     """What a command's handler returns; cli.main prints it, with --json `data` as one JSON
-    line, else `text`. text: a str, lines (any iterable of str), a function of `data` that
+    line, else `text`. data: the value, or a function of no arguments that gives it, called
+    only with --json (what only the JSON shows is read only for it: a VM's state after a
+    start). text: a str, lines (any iterable of str), a function of `data` (as given) that
     gives either, or None for nothing. A text function runs only in text mode, to its end: a
-    warning it prints on stderr after its lines belongs to the text (images, build-log). A
-    handler that returns None printed itself (a stream)."""
+    warning it prints on stderr after its lines belongs to the text (images, build-log).
+    failure: a Fail for a command that prints its result and still fails (revoke-pairings,
+    reset-check): after the result, cli.main reports it as any failure (stderr, its exit and
+    error code) and Activity records the command as failed. A handler that returns None
+    printed itself (a stream)."""
     data: object
     text: object = None
+    failure: object = None
 
 
 def outcome(message, **fields):
