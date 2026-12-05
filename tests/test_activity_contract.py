@@ -47,7 +47,7 @@ from test_activity import JournalTest  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(REPO, "tests")
 sys.path.insert(0, REPO)
-from agentbox import activity, cli, credentials, list_records, maintenance, registry, stale  # noqa: E402
+from agentbox import activity, cli, credentials, host_units, list_records, maintenance, registry, stale  # noqa: E402
 
 FIXTURES = os.path.join(REPO, "web", "ui", "test", "fixtures")
 ENTRIES = os.path.join(FIXTURES, "activity-entries.json")
@@ -382,7 +382,7 @@ class ContractTest(JournalTest):
         """The trusted fields journald adds for the writer that may write the entry (activity.trusted):
         a Pause by an Alert comes from root in the watcher's unit."""
         fields = writer(e.get("SYSLOG_IDENTIFIER", "agentbox-activity"), e.get("AGENTBOX_KIND"))
-        return {**fields, "_SYSTEMD_UNIT": activity.ALERT_WATCH_UNIT} if e.get("AGENTBOX_KIND") == "alert" else fields
+        return {**fields, "_SYSTEMD_UNIT": host_units.ALERT_WATCH} if e.get("AGENTBOX_KIND") == "alert" else fields
 
     def timeline(self, recorded):
         """The entries as `agentbox activity --json` hands them to the Control Room, one per form."""

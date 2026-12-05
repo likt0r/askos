@@ -90,9 +90,9 @@ import sys
 import time
 from dataclasses import dataclass
 
-from . import activity, build_podman, build_record, build_vm_run, build_ways, digests, footprint, guest, options
-from . import paths, programs, registry, safeguards, settings, state_files, states, times, version, versions
-from . import vm_change
+from . import activity, build_podman, build_record, build_vm_run, build_ways, digests, footprint, guest, host_units
+from . import options, paths, programs, registry, safeguards, settings, state_files, states, times, version
+from . import versions, vm_change
 from .build_record import Failed
 from .commands import declare
 from .errors import Fail, die
@@ -108,18 +108,21 @@ STATUS = {"ok": "ok", "migrated": "from before", "running": "running", "failed":
 # a run that fails before its Builds records one failed Build at "pins" (the pinned images and the build VMs' image it
 # needs, _pins) or "source" (the Release, the Settings); a Build runs "build" to "done"
 STEPS = ("pins", "source", "build", "import", "check", "disk", "done")    # import: in build VMs only
-TEMPLATE = "agentbox-build@.service"
 CONTAINER = "localhost/agentbox/{}:{}"
 RUN_LOCK = build_vm_run.RUN_LOCK                       # held for a whole Build: one at a time
 REQUEST_LOCK = os.path.join(paths.STATE, "build-request")  # held while a request file is written
 UPDATE = "update"           # the target of an update of everything: build-run update (#114)
 TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
+# a Build's unit as journald names it
+UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "[a-z0-9-]{1,32}"))
+# the version check as systemctl and journalctl take it
+VERSION_CHECK = build_ways.VERSION_CHECK          # the version check, as a message names it
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
 CONTAINERFILE_MAX = 64 * 1024     # bytes of a Containerfile `agentbox containerfile` shows at most
 
 
 def unit(target):
-    return f"agentbox-build@{target}.service"
+    return host_units.instance(host_units.BUILD, target)
 
 
 def current_link(image):
@@ -764,11 +767,11 @@ def version_check(say, count=True):
     (versions.check). What fails stays unknown and never stops the update. Without `count`
     (a run that holds the run lock, _pins) it counts no package updates and keeps the counts of
     the check before."""
-    say(f"== Checking versions: asking npm, GitHub, quay.io and fedoraproject.org ({versions.FETCH_UNIT}, "
+    say(f"== Checking versions: asking npm, GitHub, quay.io and fedoraproject.org ({host_units.VERSIONS_FETCH}, "
         "as agentbox-feeds)")
     try:
         # longer than the unit's own limit: systemd ends the fetch before the root part reads its files
-        r = programs.systemctl("start", versions.FETCH_UNIT, timeout=versions.FETCH_SECONDS + 60, ok=None)
+        r = programs.systemctl("start", host_units.VERSIONS_FETCH, timeout=versions.FETCH_SECONDS + 60, ok=None)
         if r.returncode != 0:
             say("Fetch failed: " + programs.summary(r))
     except Fail as f:
@@ -866,11 +869,11 @@ def _pins(base, way, say):
     missing = [digests.tagged(n) for n in needed if not pins[n]]
     if missing:
         die(f"no pinned digest of {', '.join(missing)}: the version check could not pin one "
-            "(systemctl start agentbox-versions; journalctl -u agentbox-versions)", error="action_failed")
+            f"(systemctl start {VERSION_CHECK}; journalctl -u {VERSION_CHECK})", error="action_failed")
     gone = absent(pins)
     if gone:
         die(f"the image of the pinned digest of {', '.join(gone)} is not on the Host and the version check "
-            "could not pull it (systemctl start agentbox-versions; journalctl -u agentbox-versions)",
+            f"could not pull it (systemctl start {VERSION_CHECK}; journalctl -u {VERSION_CHECK})",
             error="action_failed")
     if not base:
         build = current(BASE)
@@ -1072,8 +1075,8 @@ def start(target, resets=(), **request):
     """Start the unit of a Build (an Image, all, or update), naming in its request file who
     asked (the actor of this call), the VMs to reset after it and what else its run needs;
     returns the unit. A unit of that target that runs already is refused."""
-    if not os.path.exists(os.path.join(paths.SYSTEMD, TEMPLATE)):
-        die(f"{TEMPLATE} is missing, run agentbox regenerate first", error="not_set_up")
+    if not os.path.exists(os.path.join(paths.SYSTEMD, host_units.BUILD)):
+        die(f"{host_units.BUILD} is missing, run agentbox regenerate first", error="not_set_up")
     name = unit(target)
     if states.build_running(name):
         if target == UPDATE:
@@ -1251,7 +1254,7 @@ def overview():
 def _update_line(image):
     """What a new Build of the Image would bring, for people."""
     if image["update"] is None:
-        return "Update: unknown (checked daily; now: systemctl start agentbox-versions)"
+        return f"Update: unknown (checked daily; now: systemctl start {VERSION_CHECK})"
     changes = [versions.NAMES.get(u, u) for u in image["updates"] if u != "packages"]
     packages = image["package_updates"]
     if packages:
@@ -1329,7 +1332,7 @@ def images_cmd(args):
         print(f"Available (checked {when}, at least {offered['package_min_age_days']} days old{pin}): "
               + ", ".join(parts))
     else:
-        print("Available: not checked yet (daily; now: systemctl start agentbox-versions)")
+        print(f"Available: not checked yet (daily; now: systemctl start {VERSION_CHECK})")
     pins = [f"{p['image']} {digests.short(p['digest'])} (since {times.local(times.epoch(p['since']))})"
             if p else f"{digests.tagged(n)} none yet" for n, p in offered["digests"].items()]
     print("Pinned for the next Build: " + ", ".join(pins))
@@ -1412,7 +1415,7 @@ LOG_CHECKS = {"after-cursor": guest.CHECKS["after-cursor"], "lines": guest.CHECK
 def _log_entries(info, opts):
     """The journal lines of a Build: its unit, from its start to its end."""
     name = info.get("unit")
-    if not isinstance(name, str) or not re.fullmatch(r"agentbox-build@[a-z0-9-]{1,32}\.service", name) \
+    if not isinstance(name, str) or not UNIT.fullmatch(name) \
             or not isinstance(info.get("started"), int):
         return [], False
     limit = int(opts.get("lines", "200"))

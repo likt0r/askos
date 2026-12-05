@@ -57,8 +57,11 @@ class FollowTest(unittest.TestCase):
         self.write_journal()
 
     def scenario(self, **s):
-        with open(os.path.join(self.dir, "scenario.json"), "w") as f:
+        # whole, by one rename: a fake journalctl starting meanwhile reads the old or the new one
+        tmp = os.path.join(self.dir, "scenario.json.new")
+        with open(tmp, "w") as f:
             json.dump(s, f)
+        os.replace(tmp, os.path.join(self.dir, "scenario.json"))
 
     def calls(self):
         """The argv of every journalctl started by now."""

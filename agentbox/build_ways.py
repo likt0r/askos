@@ -28,7 +28,8 @@ else its reason as text (build_record.Failed).
 import os
 import subprocess
 
-from . import archive_import, build_podman, build_record, build_vm, build_vm_run, digests, disk_take, paths, programs
+from . import archive_import, build_podman, build_record, build_vm, build_vm_run, digests, disk_take, host_units, paths
+from . import programs
 from .build_record import Failed
 from .errors import Fail, die
 from .sanitize import clean
@@ -41,6 +42,8 @@ minsize = "80 GiB"
 """
 STORAGE = archive_import.STORAGE
 CHECK_UPDATE_SECONDS = paths.tunable("AGENTBOX_CHECK_UPDATE_SECONDS", 5 * 60)
+# the version check as systemctl and journalctl take it
+VERSION_CHECK = host_units.stem(host_units.VERSIONS)
 # what dnf may write in the read-only container
 CHECK_TMPFS = ("/var/cache", "/var/lib/dnf", "/var/log")
 
@@ -151,7 +154,7 @@ class BuildVmWay:
     def require(self):
         if not build_vm.current():
             die("there is no checked build VM image: the version check could not fetch and check one "
-                "(systemctl start agentbox-versions; journalctl -u agentbox-versions)", error="build_vm_no_image")
+                f"(systemctl start {VERSION_CHECK}; journalctl -u {VERSION_CHECK})", error="build_vm_no_image")
 
     @staticmethod
     def _failed(f):

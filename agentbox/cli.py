@@ -10,12 +10,15 @@ import os
 import sys
 
 from . import activity, alert_watch, allowlist, container_images, credentials, describe, detection, forbids, generate
-from . import github, guest
+from . import github, guest, host_units
 from . import images, lifecycle, lists, maintenance, network, options, pairings, paths, recipes, settings, setup, transfer
 from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch
 from .errors import Fail
 
-USAGE = """\
+# the Builds' template without its suffix, as systemctl and journalctl take it
+_BUILD = host_units.stem(host_units.BUILD)
+
+USAGE = f"""\
 Controls the agent VMs on this Host.
   agentbox [--actor TEXT] <command> ...              who causes the command (Activity); else the user;
                                                      also right after <command>
@@ -178,10 +181,10 @@ Controls the agent VMs on this Host.
   agentbox containerfile <image> [--json]            the Image's Containerfile in the installed Release (what
                                                      its next Build takes), as text
   agentbox build <image>|--all [--reset <vm>]... [--json]
-                Build from the installed Release (unit agentbox-build@<image>)
+                Build from the installed Release (unit {_BUILD}<image>)
                 Update: a Build and, if it succeeds, a Reset of these VMs onto it (sessions in them
                 end, the Data disk stays; a failed Build resets nothing)
-  agentbox update-now [--reset <vm>]... [--json]    Update now (unit agentbox-build@update): check versions,
+  agentbox update-now [--reset <vm>]... [--json]    Update now (unit {_BUILD}update): check versions,
                                                      build every Image with an update, then Reset these VMs
   agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]
                                                      log of a Build (the running or newest one)
@@ -195,7 +198,7 @@ Controls the agent VMs on this Host.
   agentbox recipe-remove <name> [--json]               remove a Recipe and its versions; its Builds stay
   agentbox set-image <vm> <image> [--build B] [--json]
                 a VM's Image, pinned to an earlier Build or not; applies from the next Reset
-  agentbox build-run <image>|all                     (unit agentbox-build@) run a Build
+  agentbox build-run <image>|all                     (unit {_BUILD}) run a Build
   agentbox fetch-versions [--json]                   (Maintenance window, as agentbox-feeds) ask npm, GitHub,
                                                      quay.io and fedoraproject.org for the versions and digests
                                                      available, and download a new build VM image
@@ -204,7 +207,7 @@ Controls the agent VMs on this Host.
                                                      bootc-image-builder, check and keep the build VM image,
                                                      package updates of the current Builds; with auto_update
                                                      then an Update of the Images with an update; everything
-                                                     again: systemctl start agentbox-versions.service
+                                                     again: systemctl start {host_units.VERSIONS}
   agentbox settings [--json]                         Settings (defaults, what applies only later)
   agentbox set-settings KEY=VALUE... [--json]        change Settings (VALUE default: the default); all or
                                                      nothing, dependent timers and units are generated
@@ -213,7 +216,7 @@ Controls the agent VMs on this Host.
                                                      GitHub tokens, pairing, Builds, automatic Resets, Settings
 
 With --json, a failure also goes to stderr as one JSON object:
-  {"error": "<code>", "message": "<text>", "params": {...}}"""
+  {{"error": "<code>", "message": "<text>", "params": {{...}}}}"""
 
 MODULES = (lifecycle, version, describe, setup, watch, alert_watch, vms, pairings, transfer, guest, credentials, network,
            allowlist, forbids, detection, lists, generate, settings, github, images, recipes, versions, activity, maintenance,

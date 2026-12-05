@@ -972,7 +972,7 @@ class InterruptionTest(BuildVmTest):
                  + build_vm_run.DESTROY_WAIT + build_vm_run.STOP_SECONDS + 2 * build_vm_run.CHECK_SECONDS
                  + build_vm_run.UMOUNT_SECONDS)
         self.assertEqual(build_vm_run.TEARDOWN_SECONDS, worst)
-        stop = re.search(r"^TimeoutStopSec=(\d+)s$", generate.BUILD_SERVICE, re.MULTILINE)
+        stop = re.search(r"^TimeoutStopSec=(\d+)s$", generate.BUILD_SERVICE_TEXT, re.MULTILINE)
         self.assertGreaterEqual(int(stop.group(1)), worst + 60)
 
     def test_the_next_run_removes_what_a_killed_run_left(self):
