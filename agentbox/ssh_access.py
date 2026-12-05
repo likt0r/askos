@@ -353,7 +353,7 @@ def set_ssh(args):
         _record(action, name, what)
     if "json" in opts:
         print(json_line({"vm": name, "enabled": on, "port": port, "keys": keys, "changed": applies is not None,
-                          "state": state, "applies": applies, "message": message}))
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -418,8 +418,8 @@ def add_ssh_key(args):
         else f"SSH access is off (agentbox set-ssh {name} on)")
     if "json" in opts:
         print(json_line({"vm": name, "fingerprint": key["fingerprint"], "name": key["name"], "type": key["type"],
-                          "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}))
+                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -545,9 +545,9 @@ def _add_many(positional, opts):
     message = "\n".join(lines)
     if as_json:
         print(json_line({"vm": name, "from": source, "folder": folder, "added": [_public(k) for k in added],
-                          "skipped": [{**_public(k), "error": k["error"], "message": k["message"]} for k in refused],
-                          "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}))
+                         "skipped": [{**_public(k), "error": k["error"], "message": k["message"]} for k in refused],
+                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -733,9 +733,9 @@ def remove_ssh_key(args):
             else "; SSH access is off")
     if "json" in opts:
         print(json_line({"vm": name, "fingerprint": removed["fingerprint"], "name": removed["name"],
-                          "type": removed["key"] and sshkeys.key_type(removed["key"]),
-                          "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}))
+                         "type": removed["key"] and sshkeys.key_type(removed["key"]),
+                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -772,8 +772,8 @@ def ssh(args):
     waiting = pending(name)
     if "json" in opts:
         print(json_line({"vm": name, "enabled": on, "port": port,
-                          "host_key_fingerprint": sshkeys.fingerprint(host) if host else None,
-                          "known_hosts": known, "keys": keys, "pending": waiting}))
+                         "host_key_fingerprint": sshkeys.fingerprint(host) if host else None,
+                         "known_hosts": known, "keys": keys, "pending": waiting}))
         return
     lines = [f"{name}: SSH access {'on' if on else 'off'}, port {port}"
              + (f" ({_connect(rec)})" if on else f" (agentbox set-ssh {name} on)")]

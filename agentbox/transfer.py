@@ -494,7 +494,7 @@ def import_cmd(args):
     skipped = [{"path": clean(s["path"], False), "reason": s["reason"]} for s in packed["skipped"]]
     if as_json:
         print(json_line({"vm": ctx, "folder": shown, "target": target, "path": f"{CODE}/{target}", **result,
-                          "skipped": skipped, "skipped_count": packed["skipped_count"]}))
+                         "skipped": skipped, "skipped_count": packed["skipped_count"]}))
         return
     print(f"{ctx}: {shown} is in ~/code/{target} ({result['files']} files, {times.size(result['bytes'], 'GiB')})")
     if packed["skipped_count"]:

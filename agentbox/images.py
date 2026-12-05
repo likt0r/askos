@@ -1400,8 +1400,8 @@ def containerfile_cmd(args):
     if "json" in opts:
         from . import recipes
         print(json_line({"image": image, "path": source, "release": release, "url": url,
-                          "recipe_sha256": recipes.sha256(image) if is_recipe else None,
-                          "text": text, "size": size, "truncated": truncated}))
+                         "recipe_sha256": recipes.sha256(image) if is_recipe else None,
+                         "text": text, "size": size, "truncated": truncated}))
         return
     sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
     if truncated:
@@ -1456,9 +1456,9 @@ def build_log(args):
     entries, truncated = _log_entries(info, opts)
     if "json" in opts:
         print(json_line({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
-                          "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [], "entries": entries,
-                          "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
-                          "truncated": truncated}))
+                         "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [], "entries": entries,
+                         "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
+                         "truncated": truncated}))
         return
     at = progress(info)
     print(f"Build {image}-{info['build']}: {STATUS.get(info['status'], info['status'])}"

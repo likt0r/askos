@@ -233,7 +233,7 @@ def logs(args):
     if as_json:
         public = [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries]
         print(json_line({"vm": ctx, "entries": public, "cursor": public[-1]["cursor"] if public else None,
-                          "truncated": truncated}))
+                         "truncated": truncated}))
     else:
         for e in entries:
             t = times.parse(e["time"])

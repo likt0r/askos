@@ -337,7 +337,7 @@ def _set(args):
     later = {k: SPEC[k].later for k in diff if SPEC[k].later}
     if "--json" in args:
         print(json_line({"changed": {k: {"from": o, "to": n} for k, (o, n) in diff.items()},
-                          "applies_later": later, "regenerated": result}))
+                         "applies_later": later, "regenerated": result}))
         return
     if not diff:
         print("unchanged")

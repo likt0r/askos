@@ -501,7 +501,7 @@ def focus_cmd(args):
         say("all VMs wake up again when needed")
     if as_json:
         print(json_line({"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others],
-                          "message": message(lines)}))
+                         "message": message(lines)}))
 
 
 def reset_check(as_json=False):

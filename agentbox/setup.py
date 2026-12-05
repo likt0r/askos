@@ -418,8 +418,8 @@ def setup(args):
     if opts["json"]:
         kept = "owner_user_added" if record is not None else "kept"
         print(json_line({"mode": new["mode"], "url": url, "host_setup": kept if again else "written",
-                          "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
-                          "warnings": steps.warnings}))
+                         "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
+                         "warnings": steps.warnings}))
         return
     reach = (f"Network mode, reachable from {new['home_network']}." if new["mode"] == hostsetup.NETWORK
              else "Local-only, reachable from this machine only.")

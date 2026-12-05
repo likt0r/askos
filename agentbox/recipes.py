@@ -524,7 +524,7 @@ def recipe_versions_cmd(args):
             previous_summary, previous_version = summary, version
     if "json" in opts:
         print(json_line({"name": name, "current_sha256": current_summary["sha256"],
-                          "versions": result}))
+                         "versions": result}))
         return
     if not result:
         print(f"Recipe {name}: no kept versions.")

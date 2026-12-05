@@ -254,12 +254,12 @@ def create(args):
     say(f"{name} created. Pair with: agentbox pair {name} (starts the VM)")
     if "json" in opts:
         print(json_line({"vm": name, **{k: rec[k] for k in ("network", "orca_port", "image", "memory_mib",
-                                                              "data_disk_gib", "container_image_cleanup",
-                                                              "container_image_cleanup_days", "github_owners")},
-                          "allowlist_from": source, "ssh_keys_from": ssh_source,
-                          "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
-                                       for k in keys],
-                          "message": lifecycle.message(lines)}))
+                                                             "data_disk_gib", "container_image_cleanup",
+                                                             "container_image_cleanup_days", "github_owners")},
+                         "allowlist_from": source, "ssh_keys_from": ssh_source,
+                         "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
+                                      for k in keys],
+                         "message": lifecycle.message(lines)}))
 
 
 # --- delete ------------------------------------------------------------------
@@ -279,7 +279,7 @@ def delete(args):
     say(f"{name} deleted")
     if "json" in opts:
         print(json_line({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed,
-                          "message": lifecycle.message(lines)}))
+                         "message": lifecycle.message(lines)}))
 
 
 # --- set-memory --------------------------------------------------------------
@@ -317,7 +317,7 @@ def set_memory(args):
                    f"until then the running VM keeps its memory")
     if "json" in opts:
         print(json_line({"vm": name, "memory_mib": memory, "previous_mib": before, "changed": changed,
-                          "state": state, "applies": applies, "message": message}))
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -357,10 +357,10 @@ def set_container_cleanup(args):
                f"{name}: Container image cleanup {_cleanup_text(*now)} (was {was})")
     if "json" in opts:
         print(json_line({"vm": name, "container_image_cleanup": now[0],
-                          "container_image_cleanup_days": now[1],
-                          "previous": {"container_image_cleanup": before_on,
-                                       "container_image_cleanup_days": before_days},
-                          "changed": changed, "message": message}))
+                         "container_image_cleanup_days": now[1],
+                         "previous": {"container_image_cleanup": before_on,
+                                      "container_image_cleanup_days": before_days},
+                         "changed": changed, "message": message}))
     else:
         print(message)
 
@@ -427,7 +427,7 @@ def _env_answer(name, opts, before, after, state, applies, defined, what):
     message = _applies_message(name, said, applies, defined, "VM variables")
     if "json" in opts:
         print(json_line({"vm": name, "env": after, "changed": applies is not None, "state": state,
-                          "applies": applies, "message": message}))
+                         "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -469,7 +469,7 @@ def env(args):
     refused, secrets_refused = vmenv.refused(variables), vmenv.refused(dict.fromkeys(secrets))
     if "json" in opts:
         print(json_line({"vm": name, "env": variables, "refused": refused, "secrets": secrets,
-                          "secrets_refused": secrets_refused}))
+                         "secrets_refused": secrets_refused}))
         return
     if not variables and not secrets:
         print(f"{name}: no VM variables and no secrets")
@@ -575,7 +575,7 @@ def _secret_answer(name, opts, secrets, changed, defined, state, said):
                                defined, "secrets")
     if "json" in opts:
         print(json_line({"vm": name, "secrets": secrets, "changed": applies is not None, "state": state,
-                          "applies": applies, "message": message}))
+                         "applies": applies, "message": message}))
     else:
         print(message)
 

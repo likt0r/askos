@@ -105,7 +105,7 @@ def pairings(args):
     rows, observer = devices(ctx)
     if "json" in opts:
         print(json_line({"vm": ctx, "devices": rows, "observer_known": observer is not None,
-                          "single_removal": False}))
+                         "single_removal": False}))
         return
     if not rows:
         print(f"{ctx}: no Paired devices")

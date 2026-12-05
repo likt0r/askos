@@ -990,7 +990,7 @@ def activity(args):
     entries, truncated, days = timeline(opts)
     if as_json:
         print(json_line({"entries": [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries],
-                          "truncated": truncated, "retention_days": days}))
+                         "truncated": truncated, "retention_days": days}))
         return
     for e in entries:
         when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["_usec"] / 1e6))
