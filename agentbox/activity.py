@@ -50,8 +50,8 @@ import sys
 import threading
 import time
 
-from . import durations, footprint, guest, ids, journal, options, paths, proxy_log, registry, settings, stale, times
-from . import vmenv
+from . import durations, footprint, guest, host_units, ids, journal, options, paths, proxy_log, registry, settings
+from . import stale, times, vmenv
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import clean, field, message_text, redact
@@ -498,12 +498,12 @@ def journald_conf(days):
 # which anyone can write, so their readers ask journalctl only for entries of their
 # user (_uids()); `agentbox watch` counts what it leaves out.
 JOURNAL_GROUP = "agentbox-journal"
-CONTROL_ROOM = ("agentbox-web", "agentbox-web.service")
+CONTROL_ROOM = ("agentbox-web", host_units.WEB)
 SIGN_INS = {"signin", "signin.failed", "signin.link", "signin.link-refused", "signin.locked",
             "signout"}                                                  # web/agentbox-web
 PROXY_USER, TOKEN_USER, CLAUDE_USER = "agentbox-proxy", "agentbox-gh", "agentbox-claude"   # rpm/agentbox.sysusers
 CLI_KINDS = set(KINDS) - {"signin", "alert", "github", "claude"}        # what record() is given
-ALERT_WATCH_UNIT, ALERT_PAUSED = "agentbox-alert-watch.service", "alert.paused"   # alert_watch.py
+ALERT_PAUSED = "alert.paused"                                           # alert_watch.py
 SERVICE = re.compile(r"agentbox-(proxy|gh|claude)-(" + registry.NAME.pattern + ")")
 SERVICE_UNIT = re.compile(r"agentbox-(proxy-[^@/]+|ghvm-[^@/]+@[^/]*|claude-[^@/]+@[^/]*)\.service")
 PASSWD, GROUP = paths.host("/etc/passwd"), paths.host("/etc/group")
@@ -568,7 +568,7 @@ def trusted(e):
         if kind == "alert":
             # a Pause by an Alert: only root in the watcher's unit, which runs for as long as
             # it writes, so journald always knows the unit
-            return uid == "0" and unit == ALERT_WATCH_UNIT and action == ALERT_PAUSED
+            return uid == "0" and unit == host_units.ALERT_WATCH and action == ALERT_PAUSED
         # never the services, by user and (should /etc/passwd not tell) by unit
         if (uid in (_uid(PROXY_USER), _uid(TOKEN_USER), _uid(CLAUDE_USER))
                 or isinstance(unit, str) and SERVICE_UNIT.fullmatch(unit)):

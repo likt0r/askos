@@ -134,7 +134,8 @@ find %{buildroot}%{_datadir}/agentbox -type d -exec chmod 0755 {} +
 find %{buildroot}%{_datadir}/agentbox -type f -perm /111 -exec chmod 0755 {} +
 find %{buildroot}%{_datadir}/agentbox -type f ! -perm /111 -exec chmod 0644 {} +
 
-# units that come with the package; agentbox regenerate writes the others to /etc
+# units that come with the package (agentbox/host_units.py names them, tests/test_rpm.py); agentbox
+# regenerate writes the others to /etc
 install -d -m 0755 %{buildroot}%{_unitdir}/systemd-journald@agentbox.socket.d
 install -m 0644 rpm/units/agentbox-web.service rpm/units/agentbox-vmnet.service \
     rpm/units/agentbox-allowlist-expire.service rpm/units/agentbox-allowlist-expire.timer \

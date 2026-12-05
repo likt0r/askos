@@ -18,8 +18,8 @@ import subprocess
 import tempfile
 import time
 
-from . import activity, build_vm_run, classifier, detection, firewall, generate, hostsetup, list_records, paths, programs
-from . import settings, state_files, states
+from . import activity, build_vm_run, classifier, detection, firewall, generate, host_units, hostsetup, list_records
+from . import paths, programs, settings, state_files, states
 from .errors import die
 
 # the hand-maintained lists the self-test classifies with
@@ -43,13 +43,10 @@ JOURNALD_GROUP = "systemd-journal"
 # marker (generate.mark_pending): sockets lost their group, so running writers lost their log streams
 STREAMS_LOST = "journal-streams"
 # the Control Room writes sign-ins with agentbox-journal as supplementary group
-JOURNAL_WRITERS = "agentbox-web.service"
+JOURNAL_WRITERS = host_units.WEB
 # what the VMs reach on the Host, each on its own network: the resolver, the proxy and the
 # token service with its GitHub part and its Anthropic route
 VM_PORTS = ("53/udp", "53/tcp", "443/tcp", "9100/tcp", "9101/tcp")
-EXPIRY_TIMER = "agentbox-allowlist-expire.timer"
-CONTAINER_IMAGE_CLEANUP_TIMER = "agentbox-container-image-cleanup.timer"
-ALERT_WATCH = "agentbox-alert-watch.service"
 # the VMs' proxies (agentbox regenerate writes one unit per VM)
 PROXIES = "agentbox-proxy-*.service"
 LIBVIRT_GUESTS_UNIT = "libvirt-guests.service"
@@ -384,7 +381,7 @@ def vm_rules():
     service on its network (vm-input.nft): without it VMs are not restricted after a reboot.
     Enabled before any VM can start; started here when the rules are there, else agentbox
     regenerate writes them and starts it before it brings up a VM network."""
-    return enable(generate.VMNET, start=os.path.exists(generate.VM_RULES))
+    return enable(host_units.VMNET, start=os.path.exists(generate.VM_RULES))
 
 
 def libvirt_guests():
@@ -395,17 +392,17 @@ def libvirt_guests():
 
 def expiry_timer():
     """The timer that removes expired Temporary allowlist entries, every minute."""
-    return enable(EXPIRY_TIMER)
+    return enable(host_units.EXPIRY_TIMER)
 
 
 def container_image_cleanup_timer():
     """The timer of the Container image cleanup in the running VMs, every hour."""
-    return enable(CONTAINER_IMAGE_CLEANUP_TIMER)
+    return enable(host_units.CONTAINER_IMAGE_CLEANUP_TIMER)
 
 
 def alert_watch():
     """The watcher that pauses a VM on an Alert with a strong Signal (alert_watch.py)."""
-    return enable(ALERT_WATCH)
+    return enable(host_units.ALERT_WATCH)
 
 
 def build_vms(warn):
@@ -432,5 +429,5 @@ def first_feeds():
     first due; only while none was ever fetched (no status.json)."""
     if os.path.exists(os.path.join(paths.FEEDS, "status.json")):
         return []
-    programs.systemctl("start", "--no-block", f"{generate.FEEDS}.service", timeout=300)
+    programs.systemctl("start", "--no-block", host_units.FEEDS, timeout=300)
     return ["the first Feeds are being fetched (journalctl -t agentbox-feeds)"]

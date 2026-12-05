@@ -35,7 +35,7 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from agentbox import activity, build_vm, build_vm_run, generate, hoststeps, paths  # noqa: E402
+from agentbox import activity, build_vm, build_vm_run, footprint, generate, host_units, hoststeps, paths  # noqa: E402
 
 RPM = os.path.join(REPO, "rpm")
 UNITS = os.path.join(RPM, "units")
@@ -124,17 +124,46 @@ class PackageTest(unittest.TestCase):
                                    "agentbox-allowlist-expire.service", "agentbox-allowlist-expire.timer",
                                    "agentbox-container-image-cleanup.service", "agentbox-container-image-cleanup.timer",
                                    "agentbox-journal.conf", "agentbox-vmnet.service", "agentbox-web.service"])
-        self.assertLessEqual({hoststeps.EXPIRY_TIMER, hoststeps.CONTAINER_IMAGE_CLEANUP_TIMER, hoststeps.ALERT_WATCH,
-                              generate.VMNET, "agentbox-web.service"}, set(shipped))
-        self.assertNotIn("AGENTBOX_WEB_BIND", read("rpm", "units", "agentbox-web.service"))
+        self.assertLessEqual({host_units.EXPIRY_TIMER, host_units.CONTAINER_IMAGE_CLEANUP_TIMER, host_units.ALERT_WATCH,
+                              host_units.VMNET, host_units.WEB}, set(shipped))
+        self.assertNotIn("AGENTBOX_WEB_BIND", read("rpm", "units", host_units.WEB))
         # all of them installed, the journald drop-in where systemd looks for it
         for name in shipped:
             self.assertRegex(self.spec, rf"rpm/units/{re.escape(name)}\b")
         self.assertIn("%{_unitdir}/systemd-journald@agentbox.socket.d/", self.spec)
         # the rules agentbox regenerate writes, loaded at boot and taken away when stopped
-        vmnet = meaningful(read("rpm", "units", generate.VMNET))
+        vmnet = meaningful(read("rpm", "units", host_units.VMNET))
         self.assertIn(f"ExecStart=/usr/sbin/nft -f {generate.VM_RULES}", vmnet)
         self.assertIn("ExecStop=/usr/sbin/nft delete table inet agentbox_vm", vmnet)
+
+    def test_the_spec_lists_the_units_host_units_names_shipped(self):
+        """agentbox/host_units.py names every unit of the package: rpm/units holds them (beside the
+        journald drop-in), the spec installs them and lists them in %files, and its scriptlets stop
+        on removal and restart on update each that runs on its own, all but agentbox-vmnet (whose
+        rules keep the VM networks closed) and the services their timers start."""
+        named = [v for v in vars(host_units).values() if isinstance(v, str) and v.endswith((".service", ".timer"))]
+        self.assertEqual(sorted(named), sorted(host_units.SHIPPED + host_units.GENERATED))
+        self.assertEqual(set(host_units.SHIPPED) & set(host_units.GENERATED), set())
+        shipped = sorted(host_units.SHIPPED)
+        self.assertEqual(sorted(n for n in os.listdir(UNITS) if n != "agentbox-journal.conf"), shipped)
+        install = re.search(r"^install -m 0644 rpm/units/.*?%\{buildroot\}%\{_unitdir\}/$", self.spec,
+                            re.MULTILINE | re.DOTALL).group(0)
+        self.assertEqual(sorted(re.findall(r"rpm/units/(\S+)", install)), shipped)
+        self.assertEqual(sorted(re.findall(r"^%\{_unitdir\}/(agentbox-\S+)$", spec_sections(self.spec, ("files",)),
+                                           re.MULTILINE)), shipped)
+        started_by_timers = {t.replace(".timer", ".service") for t in shipped if t.endswith(".timer")}
+        running = sorted(set(shipped) - {host_units.VMNET} - started_by_timers)
+        scriptlets = spec_sections(self.spec, SCRIPTLETS)
+        for macro in ("systemd_preun", "systemd_postun_with_restart"):
+            self.assertEqual(sorted(re.search(rf"^%{macro} (.*)$", scriptlets, re.MULTILINE).group(1).split()), running)
+
+    def test_the_package_script_removes_the_units_host_units_names_generated(self):
+        """rpm/agentbox-package's list of the units agentbox regenerate writes: each VM's (the templates
+        of agentbox/footprint.py, the VM's name a pattern) and those agentbox/host_units.py names
+        generated (tests/test_rpm_upgrade.py runs regenerate against it)."""
+        per_vm = [footprint.UNIT_TEMPLATES[kind].format(vm="*") for kind in footprint.UNIT_KINDS]
+        listed = re.search(r'^generated="([^"]*)"', read("rpm", "agentbox-package"), re.MULTILINE).group(1).split()
+        self.assertEqual(sorted(listed), sorted(per_vm + list(host_units.GENERATED)))
 
     def test_the_units_name_the_files_of_the_package(self):
         for name in ("agentbox-web.service", "agentbox-allowlist-expire.service", "agentbox-container-image-cleanup.service",

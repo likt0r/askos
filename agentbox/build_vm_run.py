@@ -92,7 +92,7 @@ import tarfile
 import tempfile
 import time
 
-from . import build_vm, domain_args, hostfacts, paths, programs, settings, state_files, states, virsh
+from . import build_vm, domain_args, host_units, hostfacts, paths, programs, settings, state_files, states, virsh
 from .errors import Fail
 from .registry import dom
 from .sanitize import clean
@@ -326,7 +326,7 @@ def _rules():
     why = rules_problem(listings)
     if why:
         raise Failed(f"the build network's rules are not loaded in the kernel: {why} "
-                     "(sudo agentbox regenerate; systemctl restart agentbox-vmnet)")
+                     f"(sudo agentbox regenerate; systemctl restart {host_units.stem(host_units.VMNET)})")
 
 
 def _network():
@@ -416,7 +416,7 @@ def _host_ready(online):
     image = build_vm.current()
     if not image:
         raise Failed("there is no checked build VM image yet (the version check fetches and checks it: "
-                     "systemctl start agentbox-versions)", error="build_vm_no_image")
+                     f"systemctl start {host_units.stem(host_units.VERSIONS)})", error="build_vm_no_image")
     available = _memory_available()
     if available is None or available < MEMORY_MIB:
         raise Failed(f"not enough free memory for a build VM: it needs {MEMORY_MIB >> 10} GiB, "
