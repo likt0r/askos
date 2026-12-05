@@ -1208,6 +1208,12 @@ class KeepTest(ImagesTest):
         self.assertIn("Old Builds stay: not every System disk is readable", out)
         self.assertEqual(len(self.files()), 2)
         self.assertIsNone(self.builds()[OLD]["used_by"])
+        # the overview says so in text mode, on stderr after its lines; --json has disks_readable
+        code, out, err = self.run_agentbox("images")
+        self.assertEqual((code, err), (0, "agentbox: not every System disk is readable, Builds in use unknown\n"))
+        self.assertTrue(out)
+        code, out, err = self.run_agentbox("images", "--json")
+        self.assertEqual((code, err, json.loads(out)["disks_readable"]), (0, "", False))
 
     def test_failed_builds_beyond_builds_kept_are_forgotten(self):
         self.ok("set-settings", "builds_kept=1")
@@ -1724,6 +1730,16 @@ class LogTest(ImagesTest):
         self.built()
         self.journal([])
         self.assertTrue(self.ok("build-log", "base").startswith(f"Build base-{self.newest()['build']}: ok"))
+        # more lines than asked for: said on stderr in text mode, `truncated` with --json
+        with open(self.path(f"var/lib/agentbox/builds/base-{self.newest()['build']}.json")) as f:
+            started = json.load(f)["started"]
+        self.journal([build_line(1, "one", started + .1), build_line(2, "two", started + .2),
+                      build_line(3, "three", started + .3)])
+        # (after a cursor journalctl hands over all, of which --lines are shown)
+        code, out, err = self.run_agentbox("build-log", "base", "--after-cursor", "c1", "--lines", "1")
+        self.assertEqual((code, err), (0, "agentbox: output truncated (raise --lines)\n"))
+        code, out, err = self.run_agentbox("build-log", "base", "--after-cursor", "c1", "--lines", "1", "--json")
+        self.assertEqual((code, err, json.loads(out)["truncated"]), (0, "", True))
         for args, message in ((["build-log"], "build-log <image>"), (["build-log", "rust"], "Image rust has no Builds"),
                               (["build-log", "base", "20250101-0000"], "does not exist"),
                               (["build-log", "base", "--lines", "0"], "invalid value for --lines"),

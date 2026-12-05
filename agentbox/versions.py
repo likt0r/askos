@@ -83,7 +83,7 @@ import time
 
 from . import build_vm, build_ways, digests, host_units, hostfacts, paths, safeguards, scripts, settings
 from . import state_files, times
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -515,13 +515,11 @@ def fetch(say):
     return rec
 
 
-def fetch_versions(args):
+def fetch_versions(args, say):
     """agentbox fetch-versions [--json] (agentbox-versions-fetch.service, as agentbox-feeds):
-    what the npm registry, GitHub, quay.io and fedoraproject.org offer, for agentbox check-versions."""
-    as_json = "--json" in args
-    rec = fetch((lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True)))
-    if as_json:
-        print(json_line(rec))
+    what the npm registry, GitHub, quay.io and fedoraproject.org offer, for agentbox check-versions.
+    Says its progress (text mode); its JSON result is the record alone."""
+    return Result(fetch(lambda line: say(clean(line, False))))
 
 
 # --- agentbox check-versions (root) -------------------------------------------------------------
@@ -645,16 +643,14 @@ def _check(say, count=True):
     return rec
 
 
-def check_versions(args):
+def check_versions(args, say):
     """agentbox check-versions [--json] (Maintenance window, root, after fetch-versions): what a new
     Build would bring, the digests it pins (pulled first) and the package updates of each Image's
     current Build; with auto_update
-    on, then an update of the Images a new Build would update (images.start_automatic)."""
-    as_json = "--json" in args
-    say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
-    rec = check(say)
-    if as_json:
-        print(json_line(rec))
+    on, then an update of the Images a new Build would update (images.start_automatic). Says its
+    progress (text mode); its JSON result is the record alone."""
+    said = lambda line: say(clean(line, False))      # noqa: E731
+    rec = check(said)
     failed = [t for t in NPM if rec["npm"][t]["error"]] + (["orca"] if rec["orca"]["error"] else []) + \
         [n for n, d in rec["digests"].items() if d["error"]] + \
         (["build_vm_image"] if rec["build_vm_image"]["error"] else []) + \
@@ -663,12 +659,13 @@ def check_versions(args):
         print(f"agentbox: not everything determined ({', '.join(failed)}), stays unknown", file=sys.stderr)
     if settings.load()["auto_update"]:
         from . import images        # images records the versions of a Build with this module
-        images.start_automatic(say)
+        images.start_automatic(said)
+    return Result(rec)
 
 
 DECLARATIONS = {
     "check-versions": declare(check_versions, "agentbox check-versions [--json]", options={"json": False},
-                               own_entries=True,
+                               own_entries=True, says=True, said_in_json=False,
                               help=("(Maintenance window, then as root) check and take over the answers,\n"
                                     "pull and pin the digests of fedora-bootc and\n"
                                     "bootc-image-builder, check and keep the build VM image,\n"
@@ -676,7 +673,7 @@ DECLARATIONS = {
                                     "then an Update of the Images with an update; everything\n"
                                     f"again: systemctl start {host_units.VERSIONS}")),
     "fetch-versions": declare(fetch_versions, "agentbox fetch-versions [--json]", options={"json": False},
-                               needs_root=False, own_entries=True,
+                               needs_root=False, own_entries=True, says=True, said_in_json=False,
                               help=("(Maintenance window, as agentbox-feeds) ask npm, GitHub,\n"
                                     "quay.io and fedoraproject.org for the versions and digests\n"
                                     "available, and download a new build VM image")),

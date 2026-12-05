@@ -94,7 +94,7 @@ from . import activity, build_podman, build_record, build_vm_run, build_ways, di
 from . import options, paths, programs, registry, safeguards, settings, state_files, states, times, version
 from . import versions, vm_change
 from .build_record import Failed
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .sanitize import SECRET, clean, entry
 
@@ -737,8 +737,10 @@ def _terminate(signum, frame):
 
 
 def build_run(args):
-    """agentbox build-run <image>|all|update: what agentbox-build@<target>.service runs."""
-    target = args[0] if args[0] in TARGETS else _image_name(args[0])
+    """agentbox build-run <image>|all|update: what agentbox-build@<target>.service runs. Prints its
+    progress itself as it goes, into the unit's journal, with no result: returns None."""
+    positional, _ = options.parse(args)
+    target = positional[0] if positional[0] in TARGETS else _image_name(positional[0])
     say = lambda line: print(line, flush=True)      # noqa: E731  (the unit's journal)
     signal.signal(signal.SIGTERM, _terminate)        # systemctl stop: clean up like Ctrl+C
     actor, picks, check = _take_request(target)
@@ -1132,10 +1134,7 @@ def build_cmd(args):
     message = (f"Build {what} started ({name}); "
                + (f"if it succeeds, then a Reset of {', '.join(resets)}; " if resets else "")
                + f"progress: agentbox build-log {BASE if target == 'all' else target} or journalctl -fu {name}")
-    if "json" in opts:
-        print(json_line({"image": target, "unit": name, "started": True, "reset": resets, "message": message}))
-    else:
-        print(message)
+    return outcome(message, image=target, unit=name, started=True, reset=resets)
 
 
 def update_now_cmd(args):
@@ -1150,10 +1149,7 @@ def update_now_cmd(args):
     message = (f"Update started ({name}): checking versions, then building every Image with an update; "
                + (f"if every Build succeeds, then a Reset of {', '.join(resets)}; " if resets else "")
                + f"progress: journalctl -fu {name}")
-    if "json" in opts:
-        print(json_line({"unit": name, "started": True, "reset": resets, "message": message}))
-    else:
-        print(message)
+    return outcome(message, unit=name, started=True, reset=resets)
 
 
 def _public(info, cur, used, pins, offered):
@@ -1272,13 +1268,15 @@ def images_cmd(args):
     # an update of everything (Update now, or the automatic one) runs: it may be checking the
     # versions, before any Build of it shows
     result["updating"] = states.build_running(unit(UPDATE))
-    if "--json" in args:
-        print(json_line(result))
-        return
+    return Result(result, _images_text)
+
+
+def _images_text(result):
+    """agentbox images for people; a warning on stderr after it (text mode only)."""
     offered = result["available"]
     if result["updating"]:
-        print(f"Update running ({unit(UPDATE)}): checking versions, building the Images with an update, "
-              "then the Resets")
+        yield (f"Update running ({unit(UPDATE)}): checking versions, building the Images with an update, "
+               "then the Resets")
     for image in result["images"]:
         head = f"Image {image['name']}" + (" (Base image)" if image["base"] else "")
         if image["recipe"]:
@@ -1286,13 +1284,13 @@ def images_cmd(args):
         head += f", current: {image['current'] or '-'}, VMs: {', '.join(image['vms']) or '-'}"
         if image["in_release"] is False and not image["recipe"]:
             head += " (not in the installed Release)"
-        print(head)
+        yield head
         if image["problem"]:
-            print(f"  Problem: {image['problem']}")
-        print(f"  Containerfile: {image['containerfile']}"
-              + (f", as in the current Build: {image['containerfile_url']}" if image["containerfile_url"] else ""))
+            yield f"  Problem: {image['problem']}"
+        yield (f"  Containerfile: {image['containerfile']}"
+               + (f", as in the current Build: {image['containerfile_url']}" if image["containerfile_url"] else ""))
         if image["current"]:
-            print("  " + _update_line(image))
+            yield "  " + _update_line(image)
         for b in image["builds"]:
             notes = [n for n in ("current" if b["current"] else "",
                                  f"used by {', '.join(b['used_by'])}" if b["used_by"] else "",
@@ -1309,12 +1307,12 @@ def images_cmd(args):
                 line += f"  {b['error']}"
             if notes:
                 line += "  (" + "; ".join(notes) + ")"
-            print(line)
+            yield line
             if b["status"] in USABLE and any(b["tools"].values()):
-                print(" " * 19 + versions.text(b["tools"]))
+                yield " " * 19 + versions.text(b["tools"])
             if b["fedora_bootc_digest"] or b["builder_digest"]:
-                print(" " * 19 + f"fedora-bootc {digests.short(b['fedora_bootc_digest'])}, "
-                      f"bootc-image-builder {digests.short(b['builder_digest'])}")
+                yield (" " * 19 + f"fedora-bootc {digests.short(b['fedora_bootc_digest'])}, "
+                       f"bootc-image-builder {digests.short(b['builder_digest'])}")
     tools = offered["tools"]
     parts = [f"{versions.NAMES[t]} {tools[t] or '?'}" for t in ("orca", *versions.NPM)]
     if offered["checked"]:
@@ -1322,13 +1320,13 @@ def images_cmd(args):
         pin = (f"; Orca pinned to {offered['orca_version']} (orca_version)" if offered["orca_version"] else "") \
             + (f"; Playwright pinned to {offered['playwright_version']} (playwright_version)"
                if offered["playwright_version"] else "")
-        print(f"Available (checked {when}, at least {offered['package_min_age_days']} days old{pin}): "
-              + ", ".join(parts))
+        yield (f"Available (checked {when}, at least {offered['package_min_age_days']} days old{pin}): "
+               + ", ".join(parts))
     else:
-        print(f"Available: not checked yet (daily; now: systemctl start {VERSION_CHECK})")
+        yield f"Available: not checked yet (daily; now: systemctl start {VERSION_CHECK})"
     pins = [f"{p['image']} {digests.short(p['digest'])} (since {times.local(times.epoch(p['since']))})"
             if p else f"{digests.tagged(n)} none yet" for n, p in offered["digests"].items()]
-    print("Pinned for the next Build: " + ", ".join(pins))
+    yield "Pinned for the next Build: " + ", ".join(pins)
     if not result["disks_readable"]:
         print("agentbox: not every System disk is readable, Builds in use unknown", file=sys.stderr)
 
@@ -1379,7 +1377,7 @@ def containerfile_cmd(args):
     Read from the Host only, never fetched; shown as text: at most CONTAINERFILE_MAX bytes,
     without control characters, and anything that looks like a token or key hidden. `url`: the
     file in the repository at the installed Release's tag (None for a checkout's 0.0.0)."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     image = _image_name(positional[0])
     data, size = _read_definition(image)
     text = SECRET.sub("[hidden]", clean(data.decode("utf-8", "replace")))
@@ -1388,15 +1386,18 @@ def containerfile_cmd(args):
     is_recipe = _recipe_image(image)
     source = f"Recipe {image}: Containerfile (current recipe.tar)" if is_recipe else definition(image)
     url = None if is_recipe else version.file_url(version.REPOSITORY, version.tag(release), definition(image))
-    if "json" in opts:
-        from . import recipes
-        print(json_line({"image": image, "path": source, "release": release, "url": url,
-                         "recipe_sha256": recipes.sha256(image) if is_recipe else None,
-                         "text": text, "size": size, "truncated": truncated}))
-        return
-    sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
-    if truncated:
-        print(f"agentbox: truncated, the file has {size} bytes (shown: at most {CONTAINERFILE_MAX})",
+    from . import recipes
+    return Result({"image": image, "path": source, "release": release, "url": url,
+                   "recipe_sha256": recipes.sha256(image) if is_recipe else None,
+                   "text": text, "size": size, "truncated": truncated}, _containerfile_text)
+
+
+def _containerfile_text(found):
+    """The Containerfile as it is, ending in a newline; on stderr after it whether it was cut."""
+    if found["text"]:
+        yield found["text"].removesuffix("\n")         # printed with its last newline
+    if found["truncated"]:
+        print(f"agentbox: truncated, the file has {found['size']} bytes (shown: at most {CONTAINERFILE_MAX})",
               file=sys.stderr)
 
 
@@ -1443,21 +1444,23 @@ def build_log(args):
         if info is None:
             die(f"Image {image} has no Builds", error="image_has_no_build", image=image)
     entries, truncated = _log_entries(info, opts)
-    if "json" in opts:
-        print(json_line({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
-                         "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [], "entries": entries,
-                         "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
-                         "truncated": truncated}))
-        return
-    at = progress(info)
-    print(f"Build {image}-{info['build']}: {STATUS.get(info['status'], info['status'])}"
-          + (f" ({step_text(info['step'], at)})" if at else "")
-          + (f" ({info['error']})" if info.get("error") else ""))
-    for e in entries:
+    return Result({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
+                   "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [],
+                   "entries": entries, "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
+                   "truncated": truncated}, _build_log_text)
+
+
+def _build_log_text(log):
+    """A Build's log for people; on stderr after it whether --lines cut it."""
+    at = log["progress"]
+    yield (f"Build {log['image']}-{log['build']}: {STATUS.get(log['status'], log['status'])}"
+           + (f" ({step_text(log['step'], at)})" if at else "")
+           + (f" ({log['error']})" if log["error"] else ""))
+    for e in log["entries"]:
         t = times.parse(e["time"])
         when = t.astimezone().strftime("%H:%M:%S") if t else "?"
-        print(f"{when} {e['message'] or ''}")
-    if truncated:
+        yield f"{when} {e['message'] or ''}"
+    if log["truncated"]:
         print("agentbox: output truncated (raise --lines)", file=sys.stderr)
 
 
@@ -1483,11 +1486,8 @@ def set_image(args):
         else:
             change.save({**rec, "image": image, "build": build})
     what = f"pinned to Build {build}" if build else "always its current Build"
-    message = f"{vm}: Image {image}, {what} (applies from the next Reset: agentbox reset {vm})"
-    if "json" in opts:
-        print(json_line({"vm": vm, "image": image, "build": build, "message": message}))
-    else:
-        print(message)
+    return outcome(f"{vm}: Image {image}, {what} (applies from the next Reset: agentbox reset {vm})", vm=vm,
+                   image=image, build=build)
 
 
 DECLARATIONS = {

@@ -167,6 +167,27 @@ class SayTest(DispatchTest):
         self.assertEqual(json.loads(self.run_cli(self.command(), "step", "--json")[1]),
                          {"vm": "work", "message": None})
 
+    def test_progress_kept_out_of_json_needs_progress(self):
+        with self.assertRaises(ValueError):
+            declare(print, "agentbox x", said_in_json=False)
+
+    def test_progress_may_stay_out_of_the_json_result(self):
+        # said_in_json=False (the version check): with --json the result is the data alone, the
+        # lines go out only before a failure; text mode prints them as ever
+        def handler(parsed, say):
+            say("checked")
+            if "fail" in parsed.positional:
+                raise Fail("cannot save", error="action_failed")
+            return Result({"checked": 1, "message": "the record's own"})
+        declarations = {"check": declare(handler, "agentbox check [fail] [--json]", options={"json": False},
+                                         says=True, said_in_json=False, arguments=("[fail]",))}
+        self.assertEqual(self.run_cli(declarations, "check", "--json"),
+                         (0, '{"checked": 1, "message": "the record\'s own"}\n', ""))
+        self.assertEqual(self.run_cli(declarations, "check"), (0, "checked\n", ""))
+        code, out, err = self.run_cli(declarations, "check", "fail", "--json")
+        self.assertEqual((code, out, err.splitlines()[0]), (1, "", "checked"))
+        self.assertEqual(json.loads(err.splitlines()[1])["error"], "action_failed")
+
     def test_a_command_that_says_returns_a_dict_without_message(self):
         for result in (Result([1]), Result({"message": "mine"})):
             with self.subTest(result=result), self.assertRaises(TypeError):
