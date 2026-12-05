@@ -570,7 +570,7 @@ class FetchTimeLimitTest(unittest.TestCase):
         from unittest import mock
         sys.path.insert(0, REPO)
         from agentbox import build_vm, generate, host_units, images, versions
-        unit = generate.VERSIONS_FETCH_SERVICE.format(program="/usr/bin/agentbox", days=2, orca="", playwright="",
+        unit = generate.VERSIONS_FETCH_SERVICE_TEXT.format(program="/usr/bin/agentbox", days=2, orca="", playwright="",
                                                       timeout=versions.FETCH_SECONDS)
         self.assertIn(f"TimeoutStartSec={versions.FETCH_SECONDS}s\n", unit)
         self.assertGreaterEqual(versions.FETCH_SECONDS, build_vm.DOWNLOAD_SECONDS + 10 * 60)

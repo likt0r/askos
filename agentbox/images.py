@@ -116,7 +116,7 @@ TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
 # a Build's unit as journald names it
 UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "[a-z0-9-]{1,32}"))
 # the version check as systemctl and journalctl take it
-VERSION_CHECK = host_units.stem(host_units.VERSIONS)
+VERSION_CHECK = build_ways.VERSION_CHECK          # the version check, as a message names it
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
 CONTAINERFILE_MAX = 64 * 1024     # bytes of a Containerfile `agentbox containerfile` shows at most
 
