@@ -210,19 +210,13 @@ class SetClaudeTokenTest(CredentialsTest):
         self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
         self.assertEqual(self.read("claude/token-priv"), TOKEN + "\n")
 
-    def test_with_json_the_prompt_stays_off_stdout_and_shows_only_before_a_failure(self):
-        code, out, err = self.run_agentbox("set-claude-token", "priv", "--json", stdin=PASTED)
-        self.assertEqual((code, err), (0, ""))
-        self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
-        # --json first too: the VM is the first positional argument
-        code, out, err = self.run_agentbox("set-claude-token", "--json", "priv", stdin=PASTED)
-        self.assertEqual((code, err), (0, ""))
-        self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
-        code, out, err = self.run_agentbox("set-claude-token", "priv", "--json", stdin="abc")
-        self.assertEqual((code, out), (1, ""))
-        prompt, failure = err.splitlines()
-        self.assertEqual(prompt + "\n", PROMPT)
-        self.assertEqual(json.loads(failure)["error"], "invalid_claude_token")
+    def test_json_keeps_prompt_off_stdout(self):
+        # the prompt is for the person at the terminal: at once, with --json on stderr
+        for args in (("priv", "--json"), ("--json", "priv")):          # --json first too
+            with self.subTest(args=args):
+                code, out, err = self.run_agentbox("set-claude-token", *args, stdin=PASTED)
+                self.assertEqual((code, err), (0, PROMPT))
+                self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
 
     def test_rejects_text_without_prefix(self):
         for pasted in ("abc-sk-ant-123", "", "  \n", "sk-ant"):

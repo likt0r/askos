@@ -288,15 +288,10 @@ class SetGitHubAppTest(GitHubTest):
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.startswith(prompt), out)
         self.store((APP_ID, KEY))
-        # with --json the prompt stays off stdout, and shows only before a failure
+        # with --json the prompt goes to stderr, at once: it is for the person at the terminal
         code, out, err = self.replace(APP_ID, "--json")
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, err), (0, prompt))
         self.assertTrue(json.loads(out)["stored"])
-        code, out, err = self.replace(APP_ID, "--json", key=b"not a key")
-        self.assertEqual((code, out), (1, ""))
-        said, failure = err.splitlines()
-        self.assertEqual(said + "\n", prompt)
-        self.assertEqual(json.loads(failure)["error"], "invalid_private_key")
 
     def test_needs_the_token_service_installed(self):
         self.store()

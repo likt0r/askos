@@ -199,14 +199,16 @@ def _app_id_argument(args):
     return given[0]
 
 
-def set_github_app(parsed, say):
+def set_github_app(parsed):
     """agentbox set-github-app <app-id> [--no-prompt] [--json]  (private key on stdin): adds
     the App, or replaces the key of the App with this ID."""
     app_id = _app_id_argument(parsed)
     uid, gid = _service_user()
     if "no-prompt" not in parsed.values:
-        # with --json stdout carries only the result, and the prompt shows before a failure
-        say("Paste the GitHub App's private key (.pem), then press Enter and Ctrl+D:")
+        # a prompt for the person at the terminal, not progress: at once, with --json on stderr
+        # (stdout carries only the result)
+        print("Paste the GitHub App's private key (.pem), then press Enter and Ctrl+D:",
+              file=sys.stderr if "json" in parsed.values else sys.stdout, flush=True)
     raw = sys.stdin.buffer.read(MAX_KEY + 1)
     if len(raw) > MAX_KEY:
         die("too long for a private key", error="invalid_private_key")
@@ -438,7 +440,7 @@ def github_tokens(parsed):
 DECLARATIONS = {
     "set-github-app": declare(set_github_app, "agentbox set-github-app <app-id> [--no-prompt] [--json]",
                                options={"no-prompt": False, "json": False}, control_room=True,
-                               kind="credentials", says=True, said_in_json=False,
+                               kind="credentials",
                                # a private key pasted as an argument by mistake is never repeated
                                hide_arguments=True,
                                describe=lambda a: (f"Add or replace the GitHub App (App ID {a.positional[0]})",

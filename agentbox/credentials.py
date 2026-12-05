@@ -124,13 +124,15 @@ def _store(f, data):
         state_files.write_atomic(f, data, 0o400, gid, uid)
 
 
-def set_claude_token(parsed, say):
+def set_claude_token(parsed):
     """agentbox set-claude-token <vm> [--no-prompt] [--json]  (token on stdin)"""
     ctx = check(parsed.positional[0])
     f = _token_file(ctx)
     if "no-prompt" not in parsed.values:
-        # with --json stdout carries only the result, and the prompt shows before a failure
-        say(f"Paste the token from 'claude setup-token' for {ctx}, then Enter and Ctrl+D:")
+        # a prompt for the person at the terminal, not progress: at once, with --json on stderr
+        # (stdout carries only the result)
+        print(f"Paste the token from 'claude setup-token' for {ctx}, then Enter and Ctrl+D:",
+              file=sys.stderr if "json" in parsed.values else sys.stdout, flush=True)
     # read every line: long tokens often arrive wrapped after copying
     token = sys.stdin.buffer.read().translate(None, WHITESPACE)
     if not token.startswith(b"sk-ant-"):
@@ -180,7 +182,7 @@ DECLARATIONS = {
                           arguments=("<vm>", "<owner>...")),
     "set-claude-token": declare(set_claude_token, "agentbox set-claude-token <vm> [--no-prompt] [--json]",
                                  options={"no-prompt": False, "json": False}, control_room=True,
-                                kind="credentials", says=True, said_in_json=False,
+                                kind="credentials",
                                 describe=lambda a: activity.said("Set the Claude token"),
                                 help=("token from `claude setup-token` (stdin); used from\n"
                                       "the next request on, it never enters the VM"),
