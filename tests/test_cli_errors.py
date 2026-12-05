@@ -49,21 +49,17 @@ class JsonFailureTest(LifecycleTest):
         self.scenario(state="shut off")
         self.assertEqual(self.failure("logs", "work", exit_code=3)["error"], "vm_not_running")
 
-    def test_unknown_option_codes_and_legacy_command_validation(self):
-        expected = {
-            "describe": "describe [<vm>] [--json]",
-            "images": "images [--json]",
-            "set-settings": "set-settings KEY=VALUE... [--json] (VALUE default: the default value); each key only once",
-            "maintenance": "maintenance [--json]",
-        }
-        for command, message in expected.items():
+    def test_every_command_refuses_an_unknown_option(self):
+        # also those that once took any argument (allow_unknown) and checked it themselves, or not
+        for command in ("status", "describe", "images", "set-settings", "maintenance", "github-app"):
             with self.subTest(command=command):
-                said = self.failure(command, "--x", exit_code=1)
-                self.assertEqual((said["error"], said["message"]), ("invalid_argument", message))
-        said = self.failure("start", "nope", "--x", exit_code=1)
-        self.assertEqual((said["error"], said["params"]), ("vm_not_found", {"vm": "nope"}))
-        self.assertEqual(self.run_agentbox("focus", "off", "--x")[0], 0)
-        self.assertEqual(self.run_agentbox("status", "--x")[0], 0)
+                said = self.failure(command, "--x", exit_code=2)
+                self.assertEqual(said, {"error": "invalid_argument", "message": "unknown option: --x",
+                                        "params": {"option": "--x"}})
+        for args in (["start", "nope", "--x"], ["focus", "off", "--x"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.failure(*args, exit_code=2)["message"], "unknown option: --x")
+        self.assertEqual(self.calls(), [])
 
     def test_logs_checks_and_cleans_the_vm_before_prefixing_option_errors(self):
         code, out, err = self.run_agentbox("logs", "\x1b[31mnope", "--lines=many")

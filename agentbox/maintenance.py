@@ -356,7 +356,7 @@ def reset_check(args):
 
 DECLARATIONS = {
     "maintenance": declare(maintenance, "agentbox maintenance [--json]", options={"json": False},
-                            own_entries=True, allow_unknown=True,
+                            own_entries=True,
                            help=("(timer, daily at maintenance_time) the Maintenance window:\n"
                                  "fetch the Feeds, check versions (with auto_update the\n"
                                  "Builds of each Image with an update), the weekly rebuild\n"

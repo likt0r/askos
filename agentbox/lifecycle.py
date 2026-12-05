@@ -637,10 +637,9 @@ def observe(args):
 
 
 DECLARATIONS = {
-    "status": declare(status, "agentbox status [--json]", options={"json": False}, read_only=True,
-                       allow_unknown=True),
+    "status": declare(status, "agentbox status [--json]", options={"json": False}, read_only=True),
     "start": declare(start_cmd, "agentbox start <vm> [--json]", options={"json": False},
-                      control_room=True, allow_unknown=True,
+                      control_room=True,
                       describe=lambda a: activity.said("Start")),
     "wake": declare(wake_cmd, "agentbox wake <vm> [--json]", options={"json": False},
                     describe=lambda a: activity.said("Wake")),
@@ -654,7 +653,7 @@ DECLARATIONS = {
     "restart": declare(restart_cmd, "agentbox restart <vm> [--json]", options={"json": False},
                         control_room=True, describe=lambda a: activity.said("Restart")),
     "focus": declare(focus_cmd, "agentbox focus <vm|off> [--json]", options={"json": False},
-                      control_room=True, allow_unknown=True,
+                      control_room=True,
                       describe=lambda a: activity.said("Focus off", off=True) if a.positional and a.positional[0] == "off"
                       else activity.said(f"Focus on {a.positional[0] if a.positional else ''}",
                                          target=activity.name(a.positional[0] if a.positional else "")),

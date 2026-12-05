@@ -359,7 +359,6 @@ DECLARATIONS = {
                         help="Settings (defaults, what applies only later)"),
     "set-settings": declare(_set, "agentbox set-settings KEY=VALUE... [--json]", options={"json": False},
                              control_room=True, kind="settings", describe=_describe_settings,
-                             allow_unknown=True,
                             help=("change Settings (VALUE default: the default); all or\n"
                                   "nothing, dependent timers and units are generated")),
 }

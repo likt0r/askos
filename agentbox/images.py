@@ -1506,7 +1506,7 @@ def set_image(args):
 
 DECLARATIONS = {
     "images": declare(images_cmd, "agentbox images [--json]", options={"json": False}, read_only=True,
-                       control_room=True, allow_unknown=True,
+                       control_room=True,
                       help=("Images and their Builds, which VM uses which, the versions\n"
                             "of Orca, Claude Code, codex, opencode, Playwright and\n"
                             "Fedora in them and what a new Build would bring")),

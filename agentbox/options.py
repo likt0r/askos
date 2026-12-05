@@ -33,7 +33,7 @@ class Parsed:
         return self.raw[index]
 
 
-def parse(args, known=None, *, exit=2, positional=True, prefix="", allow_unknown=False, hide=False):
+def parse(args, known=None, *, exit=2, positional=True, prefix="", hide=False):
     """(positional arguments, options). known: option name (without --) -> False for a flag
     (True when given), True for one value, MANY for a value that may repeat (a list of them),
     or a function that checks the one value (true when it is valid). positional=False: a
@@ -71,9 +71,6 @@ def parse(args, known=None, *, exit=2, positional=True, prefix="", allow_unknown
             continue
         name, eq, value = a[2:].partition("=")
         if name not in known:
-            if allow_unknown and positional:
-                found.append(a)
-                continue
             fail("unknown option: " + shown(a), name)
         kind = known[name]
         if kind is False:
