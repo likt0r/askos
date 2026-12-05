@@ -299,6 +299,15 @@ class SayTest(DispatchTest):
                     self.run_cli(declarations, *argv)
                 self.assertEqual(self.streams, streams)
 
+    def test_an_unexpected_error_reading_the_json_after_progress_shows_it_as_well(self):
+        # the data read only for --json (a VM's state after a start) fails unexpectedly
+        def unreadable():
+            raise OSError(5, "Input/output error")
+        declarations = self.command("stopped", result=Result(unreadable))
+        with self.assertRaises(OSError):
+            self.run_cli(declarations, "step", "--json")
+        self.assertEqual(self.streams, ("", "stopped\n"))
+
     def test_a_command_that_says_returns_its_result(self):
         for argv in (("step", "--json"), ("step",)):
             with self.subTest(argv=argv), self.assertRaises(TypeError):

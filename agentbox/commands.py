@@ -43,7 +43,8 @@ class Result:
     warning it prints on stderr after its lines belongs to the text (images, build-log).
     failure: a Fail for a command that prints its result and still fails (revoke-pairings,
     reset-check): after the result, cli.main reports it as any failure (stderr, its exit and
-    error code) and Activity records the command as failed. A handler that returns None
+    error code) and Activity records the command as failed (reset-check records its own
+    entries instead). A handler that returns None
     printed itself (a stream)."""
     data: object
     text: object = None

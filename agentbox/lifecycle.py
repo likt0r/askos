@@ -392,6 +392,7 @@ def status(parsed):
             age = _days(now - (mtime if mtime is not None else now))
             agents = agents_text(agent_states(ctx)) if st == states.RUNNING else "-"
             yield row.format(ctx, st, mem or "-", "-" if base is None else base, f"{age} days", agents or "none")
+        sys.stdout.flush()                  # the last row, before the warnings are read
         for w in warnings:
             yield f"\nWarning: {w['message']}"
     return Result(data, text)

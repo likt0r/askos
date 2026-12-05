@@ -21,6 +21,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
+from fake_journald import Journald  # noqa: E402
 from real_cli import fake  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -89,6 +90,12 @@ class LifecycleTest(unittest.TestCase):
             f.write(content)
         if mtime:
             os.utime(self.path(rel), (mtime, mtime))
+
+    def activity(self):
+        """The Activity of the commands run from now on (the CLI's journal)."""
+        journald = Journald(self.path("run/systemd/journal.agentbox/socket"))
+        self.addCleanup(journald.close)
+        return journald
 
     def orca_listens(self):
         """Orca in the VM accepts connections (wake's TCP check goes to a local port)."""
@@ -310,7 +317,9 @@ class StartTest(LifecycleTest):
 
 
     def test_json_may_come_first(self):
-        # the command's arguments as parsed: --json anywhere, the VM still its first argument
+        # the command's arguments as parsed: --json anywhere, the VM still its first argument,
+        # in the answer and in Activity
+        activity = self.activity()
         self.scenario(state="shut off")
         for command, said in (("start", "work is running"), ("restart", "work restarted"),
                               ("pause", "work paused")):
@@ -320,6 +329,8 @@ class StartTest(LifecycleTest):
                 self.assertEqual(json.loads(out)["message"], said)
         code, out, _ = self.run_agentbox("focus", "--json", "off")
         self.assertEqual((code, json.loads(out)["focus"]), (0, "off"))
+        self.assertEqual([(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM")) for e in activity.entries()][:3],
+                         [("start", "work"), ("restart", "work"), ("pause", "work")])
 
 
 class WakeTest(LifecycleTest):
@@ -328,6 +339,12 @@ class WakeTest(LifecycleTest):
         self.orca_listens()
         self.assertEqual(self.run_agentbox("wake", "work"), (0, "", ""))
         self.assertEqual(self.vm_calls(), [("start", "agentbox-work")])
+
+    def test_json_may_come_first(self):
+        self.scenario(state="shut off")
+        self.orca_listens()
+        self.assertEqual(self.run_agentbox("wake", "--json", "work"),
+                         (0, '{"vm": "work", "state": "running", "message": null}\n', ""))
 
     def test_idle_vm_is_woken_without_starting_it_again(self):
         self.scenario(vms={"work": {"state": "idle", "start_fails": "active"}})
@@ -392,6 +409,13 @@ class ResetTest(LifecycleTest):
         self.assertEqual(self.vm_calls(), [("managedsave-remove", "agentbox-priv"), ("shutdown", "agentbox-priv"),
                                            ("destroy", "agentbox-priv"), ("qemu-img create", "priv-system.qcow2"),
                                            ("start", "agentbox-priv")])
+
+    def test_json_may_come_first(self):
+        activity = self.activity()
+        code, out, err = self.run_agentbox("reset", "--no-start", "--json", "work")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["message"], "work: fresh System disk (base-20261101.qcow2)")
+        self.assertEqual([(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM")) for e in activity.entries()], [("reset", "work")])
 
     def test_no_start(self):
         self.assertEqual(self.run_agentbox("reset", "work", "--no-start"),
@@ -844,6 +868,15 @@ class ObserveTest(LifecycleTest):
         observer = self.path("var/lib/agentbox/observer-work")
         self.assertEqual({c["user_data"] for c in self.calls("orca")}, {observer})
         self.assertEqual(stat.S_IMODE(os.stat(observer).st_mode), 0o700)
+
+    def test_json_may_come_first(self):
+        activity = self.activity()
+        self.scenario(responses=[{"entries": [journal(f"Pairing: {CODE}")]}], orca={"work": {"worktrees": BUSY}})
+        code, out, err = self.run_agentbox("observe", "--json", "work")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["vm"], "work")
+        self.assertEqual([(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM")) for e in activity.entries()],
+                         [("observe", "work")])
 
     def test_starts_a_stopped_vm(self):
         self.scenario(state="shut off", responses=[{"entries": [journal(f"Pairing: {CODE}")]}])

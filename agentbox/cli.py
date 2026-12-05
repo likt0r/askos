@@ -112,8 +112,9 @@ class Say:
     line is printed at once; with --json the lines are collected, for the "message" of the
     command's result (unless declared said_in_json=False), or for stderr before its failure
     (cli.main). say.warn(line): a line text mode prints at once on stderr (a failure the
-    command goes on after, reset-check); with --json the command's result carries it, and it
-    is no part of the message."""
+    command goes on after, reset-check); with --json it is kept for stderr before a failure
+    only, no part of the message: a command whose JSON should carry it puts it there itself
+    (reset-check, in each VM's message)."""
 
     def __init__(self, as_json):
         self.as_json = as_json
@@ -244,7 +245,16 @@ def main(argv=None):
             else:
                 result = declaration.handler(parsed)
             if result is not None:
-                show(result, result_json, say if declaration.said_in_json else None)
+                try:
+                    show(result, result_json, say if declaration.said_in_json else None)
+                except (Fail, KeyboardInterrupt):
+                    raise
+                except BaseException:
+                    # an unexpected error while the result is read or printed (its data read
+                    # only for --json): what was said goes out before it
+                    if say is not None:
+                        say.unsaid()
+                    raise
                 if result.failure is not None:
                     # printed with the result: what was said is not shown again
                     say = None
