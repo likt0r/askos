@@ -60,9 +60,9 @@ import stat
 import sys
 import time
 
-from . import activity, callers, footprint, generate, guest, hostsetup, options, paths, programs, registry
+from . import activity, callers, footprint, generate, guest, hostsetup, paths, programs, registry
 from . import sshkeys, state_files, states, times, vm_change
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -323,10 +323,10 @@ def _connect(rec):
 
 # --- set-ssh -----------------------------------------------------------------
 
-def set_ssh(args):
+def set_ssh(parsed):
     """agentbox set-ssh <vm> on|off [--json]: turn the VM's SSH access on or off; its SSH keys
     stay either way. Off closes the port and ends every SSH session of the VM."""
-    positional, opts = options.parse(args)
+    positional = list(parsed.positional)
     on = positional[1:2] != ["off"]
     action, what = ("ssh.enabled", "Turn SSH access on") if on else ("ssh.disabled", "Turn SSH access off")
     try:
@@ -351,11 +351,8 @@ def set_ssh(args):
             message += "; sshd in the VM stops when it resumes"
     if applies is not None:                  # a call that changes nothing records nothing
         _record(action, name, what)
-    if "json" in opts:
-        print(json_line({"vm": name, "enabled": on, "port": port, "keys": keys, "changed": applies is not None,
-                         "state": state, "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, enabled=on, port=port, keys=keys, changed=applies is not None, state=state,
+                   applies=applies)
 
 
 # --- add-ssh-key -------------------------------------------------------------
@@ -386,11 +383,11 @@ def _read_key(path):
         die("not a valid SSH public key: not UTF-8 text", error="ssh_key_invalid")
 
 
-def add_ssh_key(args):
+def add_ssh_key(parsed):
     """agentbox add-ssh-key <vm> [--name N] [FILE] [--json]: add an SSH key (a line of a .pub
     file) from FILE or stdin; its comment is its name unless --name gives one. With --from <vm>
     the keys of that VM, with --mine the owner's own ~/.ssh/*.pub (_add_many)."""
-    positional, opts = options.parse(args)
+    positional, opts = list(parsed.positional), parsed.values
     if "from" in opts or "mine" in opts:
         return _add_many(positional, opts)
     key = None
@@ -413,12 +410,9 @@ def add_ssh_key(args):
     message = f"{name}: SSH key {shown} added; " + (
         _when(name, applies, defined) if registry.ssh_access(after)
         else f"SSH access is off (agentbox set-ssh {name} on)")
-    if "json" in opts:
-        print(json_line({"vm": name, "fingerprint": key["fingerprint"], "name": key["name"], "type": key["type"],
-                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                         "state": state, "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, fingerprint=key["fingerprint"], name=key["name"], type=key["type"],
+                   enabled=registry.ssh_access(after), keys=len(registry.ssh_keys(after)), state=state,
+                   applies=applies)
 
 
 # --- several keys at once: --from, --mine, create --copy-ssh-keys-from ---------
@@ -541,14 +535,11 @@ def _add_many(positional, opts):
     else:
         lines = [f"{name}: no SSH key {verb}" + (f", {source} has none" if source and not refused else "")]
     lines += [f"{name}: {label(k)} not {'copied' if source else 'added'}: {k['message']}" for k in refused]
-    message = "\n".join(lines)
-    if as_json:
-        print(json_line({"vm": name, "from": source, "folder": folder, "added": [_public(k) for k in added],
-                         "skipped": [{**_public(k), "error": k["error"], "message": k["message"]} for k in refused],
-                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                         "state": state, "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome("\n".join(lines), vm=name, **{"from": source}, folder=folder,
+                   added=[_public(k) for k in added],
+                   skipped=[{**_public(k), "error": k["error"], "message": k["message"]} for k in refused],
+                   enabled=registry.ssh_access(after), keys=len(registry.ssh_keys(after)), state=state,
+                   applies=applies)
 
 
 def _confirm(name, folder, found, refused):
@@ -680,12 +671,12 @@ def _read_file(path):
 
 # --- remove-ssh-key ----------------------------------------------------------
 
-def remove_ssh_key(args):
+def remove_ssh_key(parsed):
     """agentbox remove-ssh-key <vm> <fingerprint> [--json]: remove an SSH key by its SHA256
     fingerprint; every SSH session of the VM ends. A key no longer in the record while the VM
     has a pending change (an earlier removal the VM did not take) is no error: the same call
     again hands that change over and ends every SSH session."""
-    positional, opts = options.parse(args)
+    positional = list(parsed.positional)
     given = positional[1] if len(positional) == 2 and FINGERPRINT.fullmatch(positional[1]) else None
     removed, retried = {}, []
 
@@ -728,13 +719,9 @@ def remove_ssh_key(args):
         message = f"{name}: SSH key {shown} removed" + (
             f" and every SSH session ended; {_when(name, applies, defined)}" if registry.ssh_access(after)
             else "; SSH access is off")
-    if "json" in opts:
-        print(json_line({"vm": name, "fingerprint": removed["fingerprint"], "name": removed["name"],
-                         "type": removed["key"] and sshkeys.key_type(removed["key"]),
-                         "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                         "state": state, "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, fingerprint=removed["fingerprint"], name=removed["name"],
+                   type=removed["key"] and sshkeys.key_type(removed["key"]), enabled=registry.ssh_access(after),
+                   keys=len(registry.ssh_keys(after)), state=state, applies=applies)
 
 
 # --- ssh ---------------------------------------------------------------------
@@ -754,22 +741,16 @@ def described(rec):
             "keys": [_listed(k) for k in registry.ssh_keys(rec)], "pending": pending(rec["name"])}
 
 
-def ssh(args):
+def ssh(parsed):
     """agentbox ssh <vm> [--json]: the VM's SSH access, its SSH port, the fingerprint of its host
     key with a known_hosts line, its SSH keys, and whether the VM has yet to take a change."""
-    positional, opts = options.parse(args)
-    name = registry.check(positional[0])
+    name = registry.check(parsed.positional[0])
     rec = registry.load(name)
     port, on = registry.ssh_port(rec), registry.ssh_access(rec)
     host = sshkeys.host_public(generate.host_key(name) or b"")
     known = sshkeys.known_hosts_line(name, host) if host else None     # under its alias, as ssh-config gives it
     keys = [{**_listed(k), "added_by": k["added_by"]} for k in registry.ssh_keys(rec)]
     waiting = pending(name)
-    if "json" in opts:
-        print(json_line({"vm": name, "enabled": on, "port": port,
-                         "host_key_fingerprint": sshkeys.fingerprint(host) if host else None,
-                         "known_hosts": known, "keys": keys, "pending": waiting}))
-        return
     lines = [f"{name}: SSH access {'on' if on else 'off'}, port {port}"
              + (f" ({_connect(rec)})" if on else f" (agentbox set-ssh {name} on)")]
     if waiting:
@@ -779,7 +760,9 @@ def ssh(args):
     lines += [f"SSH key: {k['type']} {k['fingerprint']} {clean(k['name'], False) or '(no name)'}, added "
               f"{k['added']} by {clean(k['added_by'], False)}" for k in keys] or \
              [f"no SSH key (agentbox add-ssh-key {name} FILE)"]
-    print("\n".join(lines))
+    return Result({"vm": name, "enabled": on, "port": port,
+                   "host_key_fingerprint": sshkeys.fingerprint(host) if host else None,
+                   "known_hosts": known, "keys": keys, "pending": waiting}, "\n".join(lines))
 
 
 DECLARATIONS = {

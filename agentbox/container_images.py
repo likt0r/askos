@@ -31,7 +31,7 @@ import os
 import sys
 
 from . import activity, footprint, guest, paths, registry, state_files, states, times
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 
 WRAPPER = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-container-images"
@@ -157,18 +157,13 @@ def _one(rec, say):
     return _result(ctx, "removed", removed=removed, freed=freed)
 
 
-def cleanup(args):
-    """agentbox cleanup-container-images [--json] (hourly timer)"""
+def cleanup(parsed, say):
+    """agentbox cleanup-container-images [--json] (hourly timer): says what it did in each VM
+    (text mode); its JSON result is the VMs' results alone."""
     activity.own_entry()              # one entry per VM that removed something or failed, below
-    as_json = "--json" in args
     records, problems = registry.scan()
     for name, problem in problems:
         print(f"agentbox: {problem}", file=sys.stderr, flush=True)
-
-    def say(line):
-        if not as_json:
-            print(line, flush=True)
-
     results = []
     for rec in records:
         try:
@@ -177,13 +172,13 @@ def cleanup(args):
             error = e.error if isinstance(e, Fail) else "action_failed"
             print(f"agentbox: {e.message if isinstance(e, Fail) else e}", file=sys.stderr, flush=True)
             results.append(_result(rec["name"], "failed", error=error))
-    if as_json:
-        print(json_line({"vms": results}))
+    return Result({"vms": results})
 
 
 DECLARATIONS = {
     "cleanup-container-images": declare(cleanup, "agentbox cleanup-container-images [--json]",
-                                        options={"json": False}, own_entries=True,
+                                        options={"json": False}, own_entries=True, says=True,
+                                        said_in_json=False,
                                         help=("(timer, hourly) in each running VM with the Container\n"
                                               "image cleanup on, remove the Container images no\n"
                                               "container uses that were not used for its days")),

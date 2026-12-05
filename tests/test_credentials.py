@@ -211,9 +211,18 @@ class SetClaudeTokenTest(CredentialsTest):
         self.assertEqual(self.read("claude/token-priv"), TOKEN + "\n")
 
     def test_json_keeps_prompt_off_stdout(self):
-        code, out, err = self.run_agentbox("set-claude-token", "priv", "--json", stdin=PASTED)
-        self.assertEqual((code, err), (0, PROMPT))
-        self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
+        # the prompt is for the person at the terminal: at once, with --json on stderr
+        for args in (("priv", "--json"), ("--json", "priv")):          # --json first too
+            with self.subTest(args=args):
+                code, out, err = self.run_agentbox("set-claude-token", *args, stdin=PASTED)
+                self.assertEqual((code, err), (0, PROMPT))
+                self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
+        # --no-prompt first: no prompt, the VM still the first positional argument
+        for args in (("--no-prompt", "priv"), ("--no-prompt", "--json", "priv")):
+            with self.subTest(args=args):
+                code, out, err = self.run_agentbox("set-claude-token", *args, stdin=PASTED)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("priv", out)
 
     def test_rejects_text_without_prefix(self):
         for pasted in ("abc-sk-ant-123", "", "  \n", "sk-ant"):

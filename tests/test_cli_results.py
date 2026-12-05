@@ -140,6 +140,12 @@ class ResultTest(DispatchTest):
         self.assertEqual(self.run_cli(declarations, "thing", "--json"), (0, '{"state": "running"}\n', ""))
         data.assert_called_once_with()
 
+    def test_a_warning_goes_to_stderr_after_the_result_in_text_and_json(self):
+        declarations = self.command(Result({"n": 1}, ["one", "two"], warning="agentbox: output truncated"))
+        self.assertEqual(self.run_cli(declarations, "thing"), (0, "one\ntwo\n", "agentbox: output truncated\n"))
+        self.assertEqual(self.run_cli(declarations, "thing", "--json"),
+                         (0, '{"n": 1}\n', "agentbox: output truncated\n"))
+
 
 class FailureTest(DispatchTest):
     """A result with a failure (revoke-pairings, reset-check): the result is printed, then the
@@ -363,9 +369,11 @@ class ArityTest(DispatchTest):
                     self.assertEqual(code, 2 if n in refused else 0)
 
     def test_arguments_before_the_options_count(self):
-        # option_offset: the VM comes first, then only options (agentbox logs <vm> ...)
+        # option_offset: the VM comes first, then only options (agentbox logs <vm> ...); the
+        # handler gets it as its first positional argument
         declarations = self.command(("<vm>",), "agentbox copy <vm> [--json]", option_offset=1, positional=False)
         self.assertEqual(self.run_cli(declarations, "copy", "work", "--json"), (0, "{}\n", ""))
+        self.assertEqual(self.calls, [("work",)])
         self.assertEqual(self.run_cli(declarations, "copy")[0], 2)
 
     def test_without_declared_arguments_a_command_takes_none(self):

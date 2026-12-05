@@ -48,7 +48,7 @@ import sys
 import time
 
 from . import activity, host_units, images, lifecycle, paths, programs, settings, state_files
-from .commands import Result, declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -191,11 +191,11 @@ def rebuild_day_changed():
               file=sys.stderr, flush=True)
 
 
-def _feeds(say, begun, as_json):
+def _feeds(say, begun, progress):
     _start(host_units.FEEDS)
 
 
-def _versions(say, begun, as_json):
+def _versions(say, begun, progress):
     """The wait comes also when the version check failed: it may have started a Build first. Its
     automatic update is requested by the version check's unit, with actor `timer`."""
     started = int(time.time())
@@ -206,7 +206,7 @@ def _versions(say, begun, as_json):
     _builds_done(started, images.UPDATE, "timer")
 
 
-def _rebuild(say, begun, as_json):
+def _rebuild(say, begun, progress):
     """Due or not by the time the window began, however long the Builds before took. The wait
     comes also when the start failed: its unit may run all the same."""
     values = settings.load()
@@ -226,21 +226,14 @@ def _rebuild(say, begun, as_json):
     return "ok", None
 
 
-def _reset_check(say, begun, as_json):
-    """The Reset check's lines as `agentbox reset-check` prints them (not through the window's
-    say): what it did on stdout, failures on stderr; none with --json."""
-    if as_json:
-        results, failed = lifecycle.reset_check(_quiet, _quiet)
-    else:
-        results, failed = lifecycle.reset_check(lambda line: print(line, flush=True),
-                                                lambda line: print(line, file=sys.stderr, flush=True))
+def _reset_check(say, begun, progress):
+    """The Reset check's lines as `agentbox reset-check` prints them, through the command's say
+    (progress) as they are, not the window's say, which cleans them: what it did on stdout,
+    failures on stderr (progress.warn); none with --json."""
+    results, failed = lifecycle.reset_check(progress, progress.warn)
     if failed:
         vms = [r["vm"] for r in results if r["action"] == "failed"]
         die(f"failed for {', '.join(vms)}", failed, error="action_failed")
-
-
-def _quiet(line):
-    pass
 
 
 RUN = {"feeds": _feeds, "versions": _versions, "rebuild": _rebuild, "reset-check": _reset_check}
@@ -255,15 +248,14 @@ def _record(step, what, done, failure=None):
                     outcome="failed", error=error, error_params=params)
 
 
-def _skipped(say, as_json):
+def _skipped(say):
     """The timer's window of this turn ran already: recorded (maintenance.skipped), nothing runs."""
     at = settings.load()["maintenance_time"]
     message = (f"Maintenance window not started: the window of {at} ran already (sudo agentbox maintenance "
                "runs one by hand)")
     say(message)
     activity.record("action", "maintenance.skipped", message, params={"reason": "already-ran", "time": at})
-    if as_json:
-        print(json_line({"steps": [], "already_ran": True}))
+    return Result({"steps": [], "already_ran": True})
 
 
 def _turn_ran(begun):
@@ -276,14 +268,15 @@ def _turn_ran(begun):
     return turn_ran(begun, at, _timer_window_began())
 
 
-def maintenance(args):
+def maintenance(parsed, progress):
     """agentbox maintenance [--json] (agentbox-maintenance.service, daily at maintenance_time): the
-    Maintenance window, its steps one after another; a failing one does not stop the next. With
-    --json only the JSON result goes to stdout: {"steps": [{"step", "outcome", "message"}],
-    "already_ran"} (already_ran: started by the timer when its window of the latest turn of
-    maintenance_time ran already, so nothing ran and steps is empty; false otherwise)."""
-    as_json = "--json" in args
-    say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
+    Maintenance window, its steps one after another; a failing one does not stop the next. Says
+    its progress (text mode); with --json only the JSON result goes to stdout: {"steps": [{"step",
+    "outcome", "message"}], "already_ran"} (already_ran: started by the timer when its window of
+    the latest turn of maintenance_time ran already, so nothing ran and steps is empty; false
+    otherwise). When a step failed, the result is printed all the same and the command fails
+    after it (exit 1), without a message of its own."""
+    say = lambda line: progress(clean(line, False))      # noqa: E731
     results, begun = [], time.time()
     by_timer = activity.actor() == "timer"
     with state_files.locked_unless_held(LOCK) as mine:
@@ -291,8 +284,7 @@ def maintenance(args):
             die(f"a Maintenance window is running already (journalctl -fu {host_units.stem(host_units.MAINTENANCE)})",
                 error="action_failed")
         if by_timer and _turn_ran(begun):
-            _skipped(say, as_json)
-            return
+            return _skipped(say)
         if by_timer:
             try:
                 _update(timer_window=begun)
@@ -301,7 +293,7 @@ def maintenance(args):
         for step, what, done in STEPS:
             say(f"== Maintenance window: {what}")
             try:
-                outcome, message = RUN[step](say, begun, as_json) or ("ok", None)
+                outcome, message = RUN[step](say, begun, progress) or ("ok", None)
             except Fail as f:
                 message = clean(f.message.strip(), False) or f"exit {f.exit}"
                 outcome = "failed"
@@ -315,10 +307,9 @@ def maintenance(args):
                 if outcome == "ok":
                     _record(step, what, done)
             results.append({"step": step, "outcome": outcome, "message": message})
-    if as_json:
-        print(json_line({"steps": results, "already_ran": False}))
-    if any(r["outcome"] == "failed" for r in results):
-        raise Fail("", 1, error="action_failed", raw=True)
+    failed = any(r["outcome"] == "failed" for r in results)
+    return Result({"steps": results, "already_ran": False},
+                  failure=Fail("", 1, error="action_failed", raw=True) if failed else None)
 
 
 def _unit_file(name):
@@ -363,7 +354,7 @@ def reset_check(parsed, say):
 
 DECLARATIONS = {
     "maintenance": declare(maintenance, "agentbox maintenance [--json]", options={"json": False},
-                            own_entries=True,
+                            own_entries=True, says=True, said_in_json=False,
                            help=("(timer, daily at maintenance_time) the Maintenance window:\n"
                                  "fetch the Feeds, check versions (with auto_update the\n"
                                  "Builds of each Image with an update), the weekly rebuild\n"

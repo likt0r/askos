@@ -31,7 +31,7 @@ import sys
 import time
 
 from . import callers, hostsetup, paths, times
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import die
 
 LIFETIME = 120                   # seconds a link is valid
@@ -180,7 +180,15 @@ def _record():
     return f"no journal takes it ({result.strerror or result})" if isinstance(result, OSError) else "no journal"
 
 
-def sign_in_link(args):
+def _link_text(found, expires):
+    """The link on stdout, and on stderr after it how long it holds (text mode only)."""
+    yield found["url"]
+    until = datetime.datetime.fromtimestamp(expires).strftime("%H:%M:%S")
+    print(f"agentbox: valid once, for {LIFETIME // 60} minutes (until {until}): open it in the browser to sign in",
+          file=sys.stderr)
+
+
+def sign_in_link(parsed):
     """agentbox sign-in-link [--json]"""
     callers.check("sign-in-link")      # the directory's permissions say the same
     setup = hostsetup.load()
@@ -190,14 +198,8 @@ def sign_in_link(args):
         remove(token)
         die(f"Activity cannot record the sign-in link, so no link was made: {why}", error="action_failed",
             command="sign-in-link")
-    link = url(setup, token)
-    if args.values.get("json"):
-        print(json_line({"url": link, "expires": times.iso(expires), "mode": setup["mode"]}))
-        return
-    until = datetime.datetime.fromtimestamp(expires).strftime("%H:%M:%S")
-    print(link)
-    print(f"agentbox: valid once, for {LIFETIME // 60} minutes (until {until}): open it in the browser to sign in",
-          file=sys.stderr)
+    return Result({"url": url(setup, token), "expires": times.iso(expires), "mode": setup["mode"]},
+                  lambda found: _link_text(found, expires))
 
 
 DECLARATIONS = {

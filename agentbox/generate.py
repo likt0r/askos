@@ -27,7 +27,7 @@ import sys
 from . import activity, build_vm_run, firewall, footprint, hostsetup, paths, programs, registry, settings, sshkeys
 from . import domain_args, host_units, hostfacts, state_files
 from . import states, versions, virsh, vmenv
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
@@ -1096,7 +1096,7 @@ def report(result):
     return lines
 
 
-def regenerate(args):
+def regenerate(parsed):
     """agentbox regenerate [--json]: the Host configuration of every VM from the registry, the
     ports of the firewalld zone libvirt the VMs reach (as setup opens them) and, in Network
     mode, the firewall rules of the SSH ports, so this command alone brings a Host's VMs up to
@@ -1110,11 +1110,11 @@ def regenerate(args):
         zone = libvirt_zone()       # before any VM network comes up: the zone rejects what it does not list
         result = apply()
     result["zone"] = zone
-    if "--json" in args:
-        print(json_line(result))
-        return
-    lines = ([f"firewall zone libvirt: {'; '.join(zone)}"] if zone else []) + report(result)
-    print("\n".join(lines) or "everything up to date")
+
+    def text(result):
+        lines = ([f"firewall zone libvirt: {'; '.join(zone)}"] if zone else []) + report(result)
+        return "\n".join(lines) or "everything up to date"
+    return Result(result, text)
 
 
 DECLARATIONS = {

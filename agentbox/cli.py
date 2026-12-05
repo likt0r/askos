@@ -146,7 +146,8 @@ class Say:
 
 def show(result, as_json, say=None):
     """Print a handler's Result: with --json its data as one line of JSON (with say, a dict
-    that gets the said lines as "message"), else its text. Its failure is cli.main's."""
+    that gets the said lines as "message"), else its text; then its warning on stderr. Its
+    failure is cli.main's."""
     if not isinstance(result, Result):
         raise TypeError(f"a handler returns a Result or None, not {type(result).__name__}")
     if result.failure is not None and not isinstance(result.failure, Fail):
@@ -158,20 +159,20 @@ def show(result, as_json, say=None):
                 raise TypeError("the result of a command that says its progress is a dict without \"message\"")
             data = {**data, "message": say.message()}
         print(json_line(data))
-        return
-    text = result.text(result.data) if callable(result.text) else result.text
-    if text is None:
-        return
-    for line in [text] if isinstance(text, str) else text:
-        print(line)
+    else:
+        text = result.text(result.data) if callable(result.text) else result.text
+        for line in [] if text is None else [text] if isinstance(text, str) else text:
+            print(line)
+    if result.warning is not None:
+        print(result.warning, file=sys.stderr)
 
 
-def check_arity(declaration, args, positional, values):
+def check_arity(declaration, positional, values):
     """The number of positional arguments, those before option_offset included, against the
     declared arguments (of the variant the options given choose): another number, or options
     that choose more than one variant, is "usage: <usage>" with the command's option exit."""
     found = declaration.arity(values)
-    given = len(args[:declaration.option_offset]) + len(positional)
+    given = len(positional)
     if found is None or given < found[0] or (found[1] is not None and given > found[1]):
         raise Fail(f"usage: {declaration.usage}", declaration.option_exit, error="invalid_argument")
 
@@ -219,8 +220,10 @@ def main(argv=None):
                                                exit=declaration.option_exit, prefix=prefix,
                                                positional=declaration.positional,
                                                hide=declaration.hide_arguments)
+            # the arguments before option_offset are positional ones too (logs <vm> ...)
+            positional = [*args[:declaration.option_offset], *positional]
             try:
-                check_arity(declaration, args, positional, values)
+                check_arity(declaration, positional, values)
             except Fail as failure:
                 failure.parsed = options.Parsed(args, positional, values)
                 raise

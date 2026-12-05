@@ -12,11 +12,10 @@ import datetime
 import json
 import os
 import re
-import sys
 import time
 
-from . import options, paths, state_files, states, times, virsh
-from .commands import declare, json_line
+from . import paths, state_files, states, times, virsh
+from .commands import Result, declare
 from .registry import check
 from .errors import Fail, die
 from .sanitize import clean, entry, pairing_codes
@@ -199,11 +198,9 @@ def records(out):
     return found
 
 
-def parse(ctx, args):
-    """The filters of `agentbox logs` with their defaults, and --json."""
-    _, opts = options.parse(args)
-    as_json = opts.pop("json", False)
-    return {"boot": "current", "lines": "200", **opts}, as_json
+def filters(values):
+    """The filters of `agentbox logs` (its options as parsed) with their defaults."""
+    return {"boot": "current", "lines": "200", **{k: v for k, v in values.items() if k != "json"}}
 
 
 def _logs_prefix(raw):
@@ -211,10 +208,19 @@ def _logs_prefix(raw):
     return f"{check(raw[0])}: " if raw else ""
 
 
-def logs(args):
+def _logs_text(entries):
+    """logs for people: a line per entry."""
+    for e in entries:
+        t = times.parse(e["time"])
+        when = t.astimezone().strftime("%b %d %H:%M:%S") if t else "?"
+        pid = f"[{e['_pid']}]" if e["_pid"] else ""
+        yield f"{when} {e['_host'] or '-'} {e['identifier'] or '-'}{pid}: {e['message'] or ''}"
+
+
+def logs(parsed):
     """agentbox logs <vm> [filters] [--json]"""
-    ctx = check(args[0] if args else "")
-    opts, as_json = parse(ctx, args)
+    ctx = check(parsed.positional[0])
+    opts = filters(parsed.values)
     argv = ["--output=json", "--all"]
     if opts["boot"] == "current":
         argv.append("--boot=0")
@@ -230,18 +236,11 @@ def logs(args):
     entries = [entry(e) for e in records(out)]
     if len(entries) > limit:
         entries, truncated = entries[:limit], True
-    if as_json:
-        public = [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries]
-        print(json_line({"vm": ctx, "entries": public, "cursor": public[-1]["cursor"] if public else None,
-                         "truncated": truncated}))
-    else:
-        for e in entries:
-            t = times.parse(e["time"])
-            when = t.astimezone().strftime("%b %d %H:%M:%S") if t else "?"
-            pid = f"[{e['_pid']}]" if e["_pid"] else ""
-            print(f"{when} {e['_host'] or '-'} {e['identifier'] or '-'}{pid}: {e['message'] or ''}")
-    if truncated:
-        print("agentbox: output truncated, narrow the filters", file=sys.stderr)
+    public = [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries]
+    return Result({"vm": ctx, "entries": public, "cursor": public[-1]["cursor"] if public else None,
+                   "truncated": truncated},
+                  lambda _: _logs_text(entries),
+                  warning="agentbox: output truncated, narrow the filters" if truncated else None)
 
 
 def boot_codes(ctx):
@@ -288,14 +287,11 @@ def find_code(ctx, exclude=()):
         error="pairing_code_unavailable", vm=ctx)
 
 
-def pair(args):
+def pair(parsed):
     """agentbox pair <vm> [--json]"""
-    ctx = check(args[0] if args else "")
+    ctx = check(parsed.positional[0])
     code = find_code(ctx)
-    if "--json" in args[1:]:
-        print(json_line({"vm": ctx, "code": code}))
-    else:
-        print(code)
+    return Result({"vm": ctx, "code": code}, code)
 
 
 from . import activity

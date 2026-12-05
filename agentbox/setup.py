@@ -46,7 +46,7 @@ import tempfile
 from getpass import getpass
 
 from . import firewall, footprint, generate, host_units, hoststeps, hostsetup, paths, programs, state_files
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 
 MIN_PASSWORD = 16
@@ -67,7 +67,7 @@ def _parse(args):
             "password": ("file", values["password-file"]) if "password-file" in values else
                         ("stdin", None) if "password-stdin" in values else None,
             "new_password": values.get("new-password", False),
-            "force": values.get("force", False), "json": values.get("json", False),
+            "force": values.get("force", False),
             "bind": values.get("bind"), "home_network": values.get("home-network"),
             "given": ["--" + name for name in values if name != "json"]}
     if opts["web_port"] is not None:
@@ -254,11 +254,11 @@ def _sudo_user():
 
 
 class _Steps:
-    """The steps of one run: each said as it is done (text) or collected (--json); one that
-    fails stops setup with its name and how to go on."""
+    """The steps of one run: each said as it is done (say: printed in text mode) and collected
+    for the result; one that fails stops setup with its name and how to go on."""
 
-    def __init__(self, as_json):
-        self.as_json = as_json
+    def __init__(self, say):
+        self.say = say
         self.done, self.warnings = [], []
         self.written = False        # the Host setup setup goes on from is on disk
 
@@ -275,13 +275,14 @@ class _Steps:
             raise Fail(f"setup stopped at {name}: {f.message} (once that is fixed, {again})", f.exit,
                        error=f.error, **f.params) from None
         self.done.append({"step": name, "changes": changes})
-        if not self.as_json:
-            print(f"{name}: {'; '.join(changes) or 'up to date'}", flush=True)
+        self.say(f"{name}: {'; '.join(changes) or 'up to date'}")
         return changes
 
 
-def setup(args):
-    opts = _parse(args)
+def setup(parsed, say):
+    """agentbox setup [options] [--json]: says each step as it is done (text mode); its result
+    is the Host setup with the steps, for people where the Control Room is."""
+    opts = _parse(parsed)
     hoststeps.check_caller()        # not the Control Room or another service through its sudo rule
     for field, value in (("--cert-name", opts["cert_name"]), ("--owner-user", opts["owner_user"])):
         if value is not None and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value):
@@ -340,7 +341,7 @@ def setup(args):
     owner = hoststeps.owner(user)
     gid = _web_gid()
 
-    steps = _Steps(opts["json"])
+    steps = _Steps(say)
     steps.written = again
     # before anything changes: the detection of this Release with the lists that will apply
     steps.run("Self-test of the detection", hoststeps.self_test)
@@ -415,25 +416,25 @@ def setup(args):
 
     url = f"https://{new['bind']}:{new['web_port']}"
     fingerprint = _fingerprint()
-    if opts["json"]:
-        kept = "owner_user_added" if record is not None else "kept"
-        print(json_line({"mode": new["mode"], "url": url, "host_setup": kept if again else "written",
-                         "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
-                         "warnings": steps.warnings}))
-        return
-    reach = (f"Network mode, reachable from {new['home_network']}." if new["mode"] == hostsetup.NETWORK
-             else "Local-only, reachable from this machine only.")
-    if again:
-        print(f"Host setup completed with the owner {new['owner_user']}: {reach}" if record is not None
-              else f"Host setup unchanged: {reach}")
-    else:
-        print(f"Host set up: {reach}")
-    print(f"Control Room: {url}")
-    if new["mode"] == hostsetup.NETWORK and not created and not again:
-        print("The existing certificate stays. If it does not fit this address, delete cert.pem and key.pem "
-              f"in {paths.WEB_CONF} and run setup --force again.")
-    if fingerprint:
-        print(f"Certificate fingerprint (compare it in the browser on the first visit): {fingerprint}")
+    kept = "owner_user_added" if record is not None else "kept"
+
+    def text(_):
+        reach = (f"Network mode, reachable from {new['home_network']}." if new["mode"] == hostsetup.NETWORK
+                 else "Local-only, reachable from this machine only.")
+        if again:
+            yield (f"Host setup completed with the owner {new['owner_user']}: {reach}" if record is not None
+                   else f"Host setup unchanged: {reach}")
+        else:
+            yield f"Host set up: {reach}"
+        yield f"Control Room: {url}"
+        if new["mode"] == hostsetup.NETWORK and not created and not again:
+            yield ("The existing certificate stays. If it does not fit this address, delete cert.pem and key.pem "
+                   f"in {paths.WEB_CONF} and run setup --force again.")
+        if fingerprint:
+            yield f"Certificate fingerprint (compare it in the browser on the first visit): {fingerprint}"
+    return Result({"mode": new["mode"], "url": url, "host_setup": kept if again else "written",
+                   "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
+                   "warnings": steps.warnings}, text)
 
 
 DECLARATIONS = {
@@ -441,7 +442,7 @@ DECLARATIONS = {
                      options={"mode": True, "bind": True, "home-network": True, "web-port": True,
                               "cert-name": True, "owner-user": True, "password-file": True,
                               "password-stdin": False, "new-password": False, "force": False, "json": False},
-                     positional=False,
+                     positional=False, says=True, said_in_json=False,
                      describe=lambda a: ("Set up the Host with a new Control Room password"
                                          if "new-password" in a.values else "Set up the Host", {}),
                      help=("\n"

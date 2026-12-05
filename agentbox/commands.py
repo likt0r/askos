@@ -44,11 +44,13 @@ class Result:
     failure: a Fail for a command that prints its result and still fails (revoke-pairings,
     reset-check): after the result, cli.main reports it as any failure (stderr, its exit and
     error code) and Activity records the command as failed (reset-check records its own
-    entries instead). A handler that returns None
-    printed itself (a stream)."""
+    entries instead). warning: a line cli.main prints on stderr after the result, in text and
+    with --json (logs: its output truncated). A handler that returns None printed itself (a
+    stream)."""
     data: object
     text: object = None
     failure: object = None
+    warning: str = None
 
 
 def outcome(message, **fields):

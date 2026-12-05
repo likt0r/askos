@@ -288,6 +288,7 @@ class SetGitHubAppTest(GitHubTest):
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.startswith(prompt), out)
         self.store((APP_ID, KEY))
+        # with --json the prompt goes to stderr, at once: it is for the person at the terminal
         code, out, err = self.replace(APP_ID, "--json")
         self.assertEqual((code, err), (0, prompt))
         self.assertTrue(json.loads(out)["stored"])
@@ -615,9 +616,12 @@ class TokensTest(GitHubTest):
         result, _ = self.tokens("--since=-330min", "--until", "-90min")
         self.assertEqual([r["request"] for r in result["requests"]], ["likt0r/other", "it's/x", "drop table; x",
                                                                       "Likt0r/Askos"])
-        result, _ = self.tokens("--lines=2")
+        result, _ = self.tokens("--lines=2")          # with --json nothing on stderr (tokens())
         self.assertEqual(len(result["requests"]), 2)
         self.assertTrue(result["truncated"])
+        code, out, err = self.run_agentbox("github-tokens", "priv", "--lines=2")
+        self.assertEqual((code, err), (0, "agentbox: there are more entries (raise --lines or narrow --since)\n"))
+        self.assertEqual(out.splitlines()[:2], ["priv: no tokens issued", "Refused:"])
         result, _ = self.tokens(vm="work")
         self.assertEqual([(r["outcome"], r["repository"]) for r in result["requests"]], [("issued", "acme-corp/site")])
 

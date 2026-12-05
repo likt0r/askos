@@ -39,7 +39,7 @@ import time
 
 from . import activity, callers, footprint, guest, lifecycle, paths, programs, responding, ssh_access, state_files
 from . import states, times, virsh
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .registry import check
 from .sanitize import clean
@@ -89,9 +89,9 @@ def target_for(folder, given):
     return os.path.basename(folder_path(folder).rstrip("/"))
 
 
-def parse(args):
-    positional = args.positional
-    as_json = args.values.get("json", False)
+def parse(parsed):
+    """(VM, source folder, target) of the command's arguments."""
+    positional = parsed.positional
     ctx = check(positional[0])
     source = folder_path(positional[1])
     target = target_for(positional[1], positional[2] if len(positional) == 3 else "")
@@ -99,7 +99,7 @@ def parse(args):
     if why:
         die(f"invalid target ({why}): a relative path under ~/code such as foo or clients/foo", 2,
             error="invalid_argument", argument="target")
-    return ctx, source, target, as_json
+    return ctx, source, target
 
 
 def check_source(source):
@@ -457,9 +457,20 @@ def _interrupted(signum, frame):
     raise KeyboardInterrupt
 
 
-def import_cmd(args):
+def _imported_text(found):
+    """import for people."""
+    yield (f"{found['vm']}: {found['folder']} is in ~/code/{found['target']} ({found['files']} files, "
+           f"{times.size(found['bytes'], 'GiB')})")
+    if found["skipped_count"]:
+        named = ", ".join(s["path"] for s in found["skipped"])
+        more = found["skipped_count"] - len(found["skipped"])
+        yield (f"skipped {found['skipped_count']} (links leading out of the folder, special files): {named}"
+               + (f" and {more} more" if more else ""))
+
+
+def import_cmd(parsed):
     """agentbox import <vm> <folder> [<target>] [--json]"""
-    ctx, source, target, as_json = parse(args)
+    ctx, source, target = parse(parsed)
     check_source(source)
     if states.has_pause(ctx):
         die(f"{ctx}: the VM is paused; start it first (agentbox start {ctx})", error="vm_paused", vm=ctx)
@@ -488,16 +499,9 @@ def import_cmd(args):
     activity.result(**result)
     shown = clean(source, False)
     skipped = [{"path": clean(s["path"], False), "reason": s["reason"]} for s in packed["skipped"]]
-    if as_json:
-        print(json_line({"vm": ctx, "folder": shown, "target": target, "path": f"{CODE}/{target}", **result,
-                         "skipped": skipped, "skipped_count": packed["skipped_count"]}))
-        return
-    print(f"{ctx}: {shown} is in ~/code/{target} ({result['files']} files, {times.size(result['bytes'], 'GiB')})")
-    if packed["skipped_count"]:
-        named = ", ".join(s["path"] for s in skipped)
-        more = packed["skipped_count"] - len(skipped)
-        print(f"skipped {packed['skipped_count']} (links leading out of the folder, special files): {named}"
-              + (f" and {more} more" if more else ""))
+    return Result({"vm": ctx, "folder": shown, "target": target, "path": f"{CODE}/{target}", **result,
+                   "skipped": skipped, "skipped_count": packed["skipped_count"]},
+                  _imported_text)
 
 
 DECLARATIONS = {

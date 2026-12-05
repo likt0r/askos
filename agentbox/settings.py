@@ -23,7 +23,7 @@ import os
 import re
 
 from . import durations, list_records, paths, state_files
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -281,17 +281,18 @@ def _shown(value):
     return '""' if value == "" else value
 
 
-def _show(args):
-    """agentbox settings [--json]"""
-    info = describe()
-    if "--json" in args:
-        print(json_line({"settings": info}))
-        return
-    for key, i in info.items():
+def _show_text(found):
+    """settings for people: a line per Setting."""
+    for key, i in found["settings"].items():
         notes = ["default" if i["is_default"] else f"changed, default: {_shown(i['default'])}"]
         if i["applies_later"]:
             notes.append(f"applies {i['applies_later']}")
-        print(f"{key:26} {_shown(i['value'])!s:8} ({'; '.join(notes)})")
+        yield f"{key:26} {_shown(i['value'])!s:8} ({'; '.join(notes)})"
+
+
+def _show(parsed):
+    """agentbox settings [--json]"""
+    return Result({"settings": describe()}, _show_text)
 
 
 def refuse_off_from_control_room(changes):
@@ -307,10 +308,10 @@ def refuse_off_from_control_room(changes):
                 f"(sudo agentbox set-settings {key}=false)", error="setting_cli_only", setting=key)
 
 
-def _set(args):
+def _set(parsed):
     """agentbox set-settings KEY=VALUE... [--json]  (VALUE `default`: back to the default)"""
     changes = {}
-    for a in args.positional:
+    for a in parsed.positional:
         key, eq, value = a.partition("=")
         if not eq:          # not repeated: it could be a secret pasted by mistake
             die("expected KEY=VALUE for each Setting", error="invalid_argument")
@@ -330,17 +331,14 @@ def _set(args):
         except Fail as f:
             die(f"saved, but not applied: {f.message}; `agentbox regenerate` repeats it", error="action_failed")
     later = {k: SPEC[k].later for k in diff if SPEC[k].later}
-    if "--json" in args:
-        print(json_line({"changed": {k: {"from": o, "to": n} for k, (o, n) in diff.items()},
-                         "applies_later": later, "regenerated": result}))
-        return
-    if not diff:
-        print("unchanged")
-        return
-    for k, (o, n) in diff.items():
-        print(f"{k}: {_shown(o)} -> {_shown(n)}" + (f" (applies {later[k]})" if k in later else ""))
-    for line in generate.report(result):
-        print(line)
+
+    def text(_):
+        if not diff:
+            return "unchanged"
+        return [f"{k}: {_shown(o)} -> {_shown(n)}" + (f" (applies {later[k]})" if k in later else "")
+                for k, (o, n) in diff.items()] + generate.report(result)
+    return Result({"changed": {k: {"from": o, "to": n} for k, (o, n) in diff.items()},
+                   "applies_later": later, "regenerated": result}, text)
 
 
 def _describe_settings(args):

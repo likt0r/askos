@@ -590,6 +590,34 @@ class SecretTest(ActivityTest):
         self.assertNotIn(b"pair?code", self.raw())
         self.assertNotIn(b"Ab3_x-9", self.raw())
 
+    def test_json_may_come_first_with_the_vm_in_the_entry(self):
+        """The VM is the first positional argument, wherever --json stands (#277); before, these
+        commands took --json first for the VM."""
+        self.answer('{"id":"msg_01","type":"message"}')
+        cases = ((("set-owners", "priv", "alice"), ""), (("set-claude-token", "priv", "--no-prompt"), TOKEN + "\n"),
+                 (("remove-claude-token", "priv"), ""), (("pair", "priv"), ""))
+
+        def run(*args, stdin):
+            token = self.path("etc/agentbox/claude/token-priv")
+            if os.path.exists(token):
+                os.remove(token)            # set-claude-token stores it read-only
+            with open(token, "w") as f:
+                f.write(TOKEN + "\n")
+            self.scenario(responses=[{"entries": [vm_journal(f"Pairing: {CODE}")]}])
+            return self.run_agentbox(*args, stdin=stdin)
+        for (cmd, *rest), stdin in cases:
+            with self.subTest(command=cmd):
+                last = run(cmd, *rest, "--json", stdin=stdin)
+                first = run(cmd, "--json", *rest, stdin=stdin)
+                self.assertEqual(first[0], 0, first)
+                self.assertEqual(first, last)
+        entries = self.entries()
+        self.assertEqual([(e["AGENTBOX_ACTION"], e["AGENTBOX_VM"], e["AGENTBOX_OUTCOME"]) for e in entries],
+                         [(cmd, "priv", "ok") for (cmd, *_), _ in cases for _ in range(2)])
+        self.assertNotIn(TOKEN[7:20].encode(), self.raw())
+        code, out, err = self.run_agentbox("owners", "--json", "priv")
+        self.assertEqual((code, json.loads(out), err), (0, ["alice"], ""))
+
     def test_actor_carrying_secrets_is_hidden(self):
         self.run_agentbox(f"--actor=x {CODE} {TOKEN} ghs_abcdefghijklmnop", "close-web", "work")
         self.assertEqual(self.entries()[-1]["AGENTBOX_ACTOR"],

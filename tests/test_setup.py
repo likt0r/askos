@@ -1134,6 +1134,17 @@ class HostStepsTest(SetupTest):
                 self.assertEqual([p for p in self.snapshot() if os.path.basename(p).startswith(".")], [])
                 if undo:
                     undo()
+        # with --json the steps done before go to stderr as text, then the failure's JSON line
+        for state in ("accounts.json", "firewall.json", "systemctl.json"):
+            if os.path.exists(os.path.join(self.dir, state)):
+                os.remove(os.path.join(self.dir, state))
+        without_libvirt()
+        code, out, err = self.setup_run("--password-file", self.password_file, "--json")
+        self.assertEqual((code, out), (1, ""))
+        *said, failure = err.splitlines()
+        self.assertEqual([line.partition(":")[0] for line in said], ["Self-test of the detection", "Directories"])
+        self.assertEqual(json.loads(failure)["error"], "action_failed")
+        self.assertIn("setup stopped at Groups: ", json.loads(failure)["message"])
         # once the cause is gone, the same command finishes
         self.scenario()
         self.ok("--password-file", self.password_file)
