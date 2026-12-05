@@ -38,7 +38,6 @@ only what differs, so a second run changes nothing. One that fails stops setup w
 naming it; every file is replaced whole, and the Host setup is written only after the steps
 before it succeeded.
 """
-import json
 import os
 import re
 import subprocess
@@ -47,7 +46,7 @@ import tempfile
 from getpass import getpass
 
 from . import firewall, footprint, generate, host_units, hoststeps, hostsetup, paths, programs, state_files
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 
 MIN_PASSWORD = 16
@@ -418,9 +417,9 @@ def setup(args):
     fingerprint = _fingerprint()
     if opts["json"]:
         kept = "owner_user_added" if record is not None else "kept"
-        print(json.dumps({"mode": new["mode"], "url": url, "host_setup": kept if again else "written",
-                          "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
-                          "warnings": steps.warnings}))
+        print(json_line({"mode": new["mode"], "url": url, "host_setup": kept if again else "written",
+                         "certificate_created": created, "fingerprint": fingerprint, "steps": steps.done,
+                         "warnings": steps.warnings}))
         return
     reach = (f"Network mode, reachable from {new['home_network']}." if new["mode"] == hostsetup.NETWORK
              else "Local-only, reachable from this machine only.")

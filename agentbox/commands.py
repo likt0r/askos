@@ -1,6 +1,36 @@
 """A command's declaration: its handler, arguments, access and Activity behavior, and the
 result a handler returns for the dispatcher (cli.main) to print."""
+import json
+import re
+import unicodedata
 from dataclasses import dataclass, field
+
+# kept as \\u escapes, by the categories sanitize.clean drops: what UTF-8 cannot encode (Cs,
+# a lone surrogate a VM's answer may carry, which would end the command on writing), controls
+# (Cc, C1 among them), format characters that hide or reorder text (Cf: bidi and directional
+# marks, zero-width characters, tag characters), and the line and paragraph separators (Zl,
+# Zp). They only occur inside JSON strings, so the line stays valid JSON with the same values.
+_ESCAPED_CATEGORIES = ("Cc", "Cs", "Cf", "Zl", "Zp")
+_NON_ASCII = re.compile("[^\x00-\x7f]")
+
+
+def _escaped(match):
+    c = match.group()
+    if unicodedata.category(c) not in _ESCAPED_CATEGORIES:
+        return c
+    n = ord(c)
+    if n > 0xFFFF:                       # beyond the BMP: JSON writes it as a surrogate pair
+        n -= 0x10000
+        return f"\\u{0xD800 + (n >> 10):04x}\\u{0xDC00 + (n & 0x3FF):04x}"
+    return f"\\u{n:04x}"
+
+
+def json_line(value, **kw):
+    """value as the one line of JSON a command prints (its --json result, a watch event, a
+    failure on stderr): every command encodes it this way, non-ASCII text as UTF-8, not as
+    \\u escapes, but for the characters above. kw as json.dumps takes them (default=str). Files
+    keep their own encoding."""
+    return _NON_ASCII.sub(_escaped, json.dumps(value, ensure_ascii=False, **kw))
 
 
 @dataclass(frozen=True)

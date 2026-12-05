@@ -15,7 +15,6 @@ the wakes and watch found in the VM's start from its wakes file, so it judges as
 
 `status` stays as it is (its text and JSON are older contracts).
 """
-import json
 import os
 import re
 import sys
@@ -23,7 +22,7 @@ import time
 
 from . import alert_watch, footprint, images, lifecycle, paths, programs, registry, responding, settings, state_files, states, times
 from . import ssh_access, virsh, vmenv
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 
 # A connection to a VM's Orca port is an instance of agentbox-gui-<vm>@.service, one to its SSH
@@ -271,7 +270,7 @@ def describe(args):
     units = list_units(CONNECTION_UNITS)
     result = snapshot(records, problems, units, look, Backing())
     if as_json:
-        print(json.dumps(result if not rest else result["vms"][0], ensure_ascii=False))
+        print(json_line(result if not rest else result["vms"][0]))
         return
     for v in result["vms"]:
         disk = v["system_disk"]

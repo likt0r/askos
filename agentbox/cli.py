@@ -5,7 +5,6 @@ and records every command in Activity (activity.py), except commands declared
 read-only or as recording their own entries. Called through sudo by the Control
 Room (agentbox-web), it runs only declared Control Room commands and never --force.
 """
-import json
 import os
 import sys
 
@@ -13,7 +12,7 @@ from . import activity, alert_watch, allowlist, container_images, credentials, d
 from . import github, guest, host_units
 from . import images, lifecycle, lists, maintenance, network, options, pairings, paths, recipes, settings, setup, transfer
 from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch
-from .commands import Result
+from .commands import Result, json_line
 from .errors import Fail
 
 # the Builds' template without its suffix, as systemctl and journalctl take it
@@ -321,7 +320,7 @@ def show(result, as_json, say=None):
             if not isinstance(data, dict) or "message" in data:
                 raise TypeError("the result of a command that says its progress is a dict without \"message\"")
             data = {**data, "message": say.message()}
-        print(json.dumps(data, ensure_ascii=False))
+        print(json_line(data))
         return
     text = result.text(result.data) if callable(result.text) else result.text
     if text is None:
@@ -438,7 +437,7 @@ def report(f, as_json):
     if as_json:
         message = "\n".join(line.removeprefix("agentbox: ") for line in f.message.strip().splitlines()) \
             if f.raw else f.message
-        print(json.dumps({"error": f.error, "message": message, "params": f.params}, default=str),
+        print(json_line({"error": f.error, "message": message, "params": f.params}, default=str),
               file=sys.stderr)
     elif f.raw:
         if f.message:

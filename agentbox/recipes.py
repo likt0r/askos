@@ -6,7 +6,6 @@ the Host: Builds give its tar to podman on stdin (images.py).
 """
 import hashlib
 import io
-import json
 import os
 import posixpath
 import re
@@ -17,7 +16,7 @@ import tarfile
 import time
 
 from . import activity, build_record, images, options, paths, state_files, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -450,7 +449,7 @@ def recipe_set_cmd(args):
         _failed("recipe.set", name, digest, f"Set Recipe {name}", failure)
         raise
     if "json" in opts:
-        print(json.dumps(result))
+        print(json_line(result))
     else:
         print(message)
 
@@ -466,7 +465,7 @@ def recipes_cmd(args):
             data, summary = _load(name)
             result.append(_recipe_summary(name, data, summary))
     if "json" in opts:
-        print(json.dumps({"recipes": result}, ensure_ascii=False))
+        print(json_line({"recipes": result}))
         return
     if not result:
         print("No Recipes.")
@@ -498,7 +497,7 @@ def recipe_show_cmd(args):
             result = {"name": name, "version": version, "file": wanted, "sha256": info["sha256"],
                       "size": len(content), "text": text}
     if "json" in opts:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
     elif "file" in opts:
         sys.stdout.write(result["text"] if not result["text"] or result["text"].endswith("\n")
                          else result["text"] + "\n")
@@ -524,8 +523,8 @@ def recipe_versions_cmd(args):
             result.append(_version_listing(name, version, data, summary, previous_version, previous_summary))
             previous_summary, previous_version = summary, version
     if "json" in opts:
-        print(json.dumps({"name": name, "current_sha256": current_summary["sha256"],
-                          "versions": result}, ensure_ascii=False))
+        print(json_line({"name": name, "current_sha256": current_summary["sha256"],
+                         "versions": result}))
         return
     if not result:
         print(f"Recipe {name}: no kept versions.")
@@ -555,7 +554,7 @@ def recipe_restore_cmd(args):
         _failed("recipe.restore", name, digest, f"Restore Recipe {name} version {version}", failure, version)
         raise
     if "json" in opts:
-        print(json.dumps(result))
+        print(json_line(result))
     else:
         print(message)
 
@@ -595,7 +594,7 @@ def recipe_remove_cmd(args):
         _failed("recipe.remove", name, digest, f"Remove Recipe {name}", failure)
         raise
     if "json" in opts:
-        print(json.dumps(result))
+        print(json_line(result))
     else:
         print(message)
 

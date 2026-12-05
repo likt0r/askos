@@ -46,12 +46,11 @@ does an addition that cannot be checked: any without the threat-intelligence lis
 Legitimate domain never lifts the blockchain pattern, so that pattern needs no such
 check.
 """
-import json
 import os
 import time
 
 from . import activity, classifier, entry_store, list_records, options, paths, patterns, proxy_log, settings
-from .commands import declare
+from .commands import declare, json_line
 from .allowlist import MAX_NOTE
 from .detection import domain_arg, feed_line
 from .errors import Fail, die
@@ -226,7 +225,7 @@ def watchlist(args):
     result = {"entries": entries, "unreadable": unreadable, "feeds": feeds,
               "feed_interval_hours": conf["feed_interval_hours"], "young_domain_days": conf["young_domain_days"]}
     if "json" in opts:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
         return
     if unreadable:
         print(f"{UNREADABLE}: {unreadable}")
@@ -334,7 +333,7 @@ def legitimate(args):
               "refused": None} for d in builtin]
     rows.sort(key=lambda e: (e["domain"] is None, e["domain"] or e["regex"]))
     if "json" in opts:
-        print(json.dumps(rows, ensure_ascii=False))
+        print(json_line(rows))
         return
     for r in rows:
         what = r["domain"] or "regex " + clean(r["regex"], False)

@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 from . import activity, registry, state_files, vm_change
-from .commands import declare
+from .commands import declare, json_line
 from .errors import die
 from .registry import check
 from .sanitize import clean
@@ -50,7 +50,7 @@ def owners(args):
     """agentbox owners <vm> [--json]"""
     names = registry.load(args[0] if args else "")["github_owners"]
     if "--json" in args[1:]:
-        print(json.dumps(names, ensure_ascii=False))
+        print(json_line(names))
     else:
         print("".join(o + "\n" for o in names), end="")
 
@@ -67,7 +67,7 @@ def set_owners(args):
     with vm_change.changing(ctx) as change:
         change.save({**change.before, "github_owners": names})
     if "--json" in args[1:]:
-        print(json.dumps({"vm": ctx, "owners": names}, ensure_ascii=False))
+        print(json_line({"vm": ctx, "owners": names}))
     else:
         print(f"{ctx}: GitHub owners set: {' '.join(names)}")
 
@@ -163,7 +163,7 @@ def set_claude_token(args):
     _store(f, token + b"\n")
     length = len(token.decode("utf-8", "surrogateescape"))
     if as_json:
-        print(json.dumps({"vm": ctx, "stored": True, "length": length}))
+        print(json_line({"vm": ctx, "stored": True, "length": length}))
     else:
         print(f"Token valid and stored ({length} characters). {ctx} uses it from its next request on.")
 
@@ -178,7 +178,7 @@ def remove_claude_token(args):
     if had:
         _store(f, b"none\n")
     if "--json" in args[1:]:
-        print(json.dumps({"vm": ctx, "removed": had}))
+        print(json_line({"vm": ctx, "removed": had}))
     elif had:
         print(f"{ctx}: Claude token removed; the VM's next request is refused. Revoke it with Anthropic "
               "if it should stop working everywhere.")

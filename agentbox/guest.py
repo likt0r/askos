@@ -16,7 +16,7 @@ import sys
 import time
 
 from . import options, paths, state_files, states, times, virsh
-from .commands import declare
+from .commands import declare, json_line
 from .registry import check
 from .errors import Fail, die
 from .sanitize import clean, entry, pairing_codes
@@ -232,8 +232,8 @@ def logs(args):
         entries, truncated = entries[:limit], True
     if as_json:
         public = [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries]
-        print(json.dumps({"vm": ctx, "entries": public, "cursor": public[-1]["cursor"] if public else None,
-                          "truncated": truncated}, ensure_ascii=False))
+        print(json_line({"vm": ctx, "entries": public, "cursor": public[-1]["cursor"] if public else None,
+                         "truncated": truncated}))
     else:
         for e in entries:
             t = times.parse(e["time"])
@@ -293,7 +293,7 @@ def pair(args):
     ctx = check(args[0] if args else "")
     code = find_code(ctx)
     if "--json" in args[1:]:
-        print(json.dumps({"vm": ctx, "code": code}))
+        print(json_line({"vm": ctx, "code": code}))
     else:
         print(code)
 

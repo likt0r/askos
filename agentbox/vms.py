@@ -41,7 +41,6 @@ so it stays out of shell history, `ps` and Activity; no message, answer or Activ
 repeats it, and `env` and `describe` show the names only. No name is both a VM variable and a
 secret, and vmenv.MAX_VARIABLES counts both together.
 """
-import json
 import os
 import re
 import sys
@@ -50,7 +49,7 @@ import time
 
 from . import activity, allowlist, footprint, generate, images, lifecycle, paths, registry, settings, state_files
 from . import options, ssh_access, states, times, virsh, vm_change, vmenv
-from .commands import declare
+from .commands import declare, json_line
 from .credentials import OWNER
 from .errors import Fail, die
 from .registry import dom
@@ -254,13 +253,13 @@ def create(args):
         say(line)
     say(f"{name} created. Pair with: agentbox pair {name} (starts the VM)")
     if "json" in opts:
-        print(json.dumps({"vm": name, **{k: rec[k] for k in ("network", "orca_port", "image", "memory_mib",
-                                                              "data_disk_gib", "container_image_cleanup",
-                                                              "container_image_cleanup_days", "github_owners")},
-                          "allowlist_from": source, "ssh_keys_from": ssh_source,
-                          "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
-                                       for k in keys],
-                          "message": lifecycle.message(lines)}, ensure_ascii=False))
+        print(json_line({"vm": name, **{k: rec[k] for k in ("network", "orca_port", "image", "memory_mib",
+                                                             "data_disk_gib", "container_image_cleanup",
+                                                             "container_image_cleanup_days", "github_owners")},
+                         "allowlist_from": source, "ssh_keys_from": ssh_source,
+                         "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
+                                      for k in keys],
+                         "message": lifecycle.message(lines)}))
 
 
 # --- delete ------------------------------------------------------------------
@@ -279,8 +278,8 @@ def delete(args):
     data, archive, resumed = footprint.delete(name, "delete-data-disk" in opts, say)
     say(f"{name} deleted")
     if "json" in opts:
-        print(json.dumps({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed,
-                          "message": lifecycle.message(lines)}))
+        print(json_line({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed,
+                         "message": lifecycle.message(lines)}))
 
 
 # --- set-memory --------------------------------------------------------------
@@ -317,8 +316,8 @@ def set_memory(args):
         message = (f"{what}, applies from the next Restart (agentbox restart {name}) or Reset; "
                    f"until then the running VM keeps its memory")
     if "json" in opts:
-        print(json.dumps({"vm": name, "memory_mib": memory, "previous_mib": before, "changed": changed,
-                          "state": state, "applies": applies, "message": message}))
+        print(json_line({"vm": name, "memory_mib": memory, "previous_mib": before, "changed": changed,
+                         "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -357,11 +356,11 @@ def set_container_cleanup(args):
     message = (f"{name}: Container image cleanup stays {_cleanup_text(*now)}" if not changed else
                f"{name}: Container image cleanup {_cleanup_text(*now)} (was {was})")
     if "json" in opts:
-        print(json.dumps({"vm": name, "container_image_cleanup": now[0],
-                          "container_image_cleanup_days": now[1],
-                          "previous": {"container_image_cleanup": before_on,
-                                       "container_image_cleanup_days": before_days},
-                          "changed": changed, "message": message}, ensure_ascii=False))
+        print(json_line({"vm": name, "container_image_cleanup": now[0],
+                         "container_image_cleanup_days": now[1],
+                         "previous": {"container_image_cleanup": before_on,
+                                      "container_image_cleanup_days": before_days},
+                         "changed": changed, "message": message}))
     else:
         print(message)
 
@@ -427,8 +426,8 @@ def _env_answer(name, opts, before, after, state, applies, defined, what):
         activity.unchanged()
     message = _applies_message(name, said, applies, defined, "VM variables")
     if "json" in opts:
-        print(json.dumps({"vm": name, "env": after, "changed": applies is not None, "state": state,
-                          "applies": applies, "message": message}, ensure_ascii=False))
+        print(json_line({"vm": name, "env": after, "changed": applies is not None, "state": state,
+                         "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -469,8 +468,8 @@ def env(args):
     variables, secrets = rec.get("env", {}), registry.secrets(rec)
     refused, secrets_refused = vmenv.refused(variables), vmenv.refused(dict.fromkeys(secrets))
     if "json" in opts:
-        print(json.dumps({"vm": name, "env": variables, "refused": refused, "secrets": secrets,
-                          "secrets_refused": secrets_refused}, ensure_ascii=False))
+        print(json_line({"vm": name, "env": variables, "refused": refused, "secrets": secrets,
+                         "secrets_refused": secrets_refused}))
         return
     if not variables and not secrets:
         print(f"{name}: no VM variables and no secrets")
@@ -575,8 +574,8 @@ def _secret_answer(name, opts, secrets, changed, defined, state, said):
     message = _applies_message(name, f"{name}: {said}" if applies else f"{name}: secrets unchanged", applies,
                                defined, "secrets")
     if "json" in opts:
-        print(json.dumps({"vm": name, "secrets": secrets, "changed": applies is not None, "state": state,
-                          "applies": applies, "message": message}, ensure_ascii=False))
+        print(json_line({"vm": name, "secrets": secrets, "changed": applies is not None, "state": state,
+                         "applies": applies, "message": message}))
     else:
         print(message)
 

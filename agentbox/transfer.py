@@ -39,7 +39,7 @@ import time
 
 from . import activity, callers, footprint, guest, lifecycle, paths, programs, responding, ssh_access, state_files
 from . import states, times, virsh
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .registry import check
 from .sanitize import clean
@@ -493,8 +493,8 @@ def import_cmd(args):
     shown = clean(source, False)
     skipped = [{"path": clean(s["path"], False), "reason": s["reason"]} for s in packed["skipped"]]
     if as_json:
-        print(json.dumps({"vm": ctx, "folder": shown, "target": target, "path": f"{CODE}/{target}", **result,
-                          "skipped": skipped, "skipped_count": packed["skipped_count"]}, ensure_ascii=False))
+        print(json_line({"vm": ctx, "folder": shown, "target": target, "path": f"{CODE}/{target}", **result,
+                         "skipped": skipped, "skipped_count": packed["skipped_count"]}))
         return
     print(f"{ctx}: {shown} is in ~/code/{target} ({result['files']} files, {times.size(result['bytes'], 'GiB')})")
     if packed["skipped_count"]:

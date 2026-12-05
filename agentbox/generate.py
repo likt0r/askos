@@ -19,7 +19,6 @@ when a run failed (firewall rules, units) is applied by the next run.
 """
 import base64
 import collections
-import json
 import os
 import re
 import stat
@@ -28,7 +27,7 @@ import sys
 from . import activity, build_vm_run, firewall, footprint, hostsetup, paths, programs, registry, settings, sshkeys
 from . import domain_args, host_units, hostfacts, state_files
 from . import states, versions, virsh, vmenv
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
@@ -1112,7 +1111,7 @@ def regenerate(args):
         result = apply()
     result["zone"] = zone
     if "--json" in args:
-        print(json.dumps(result))
+        print(json_line(result))
         return
     lines = ([f"firewall zone libvirt: {'; '.join(zone)}"] if zone else []) + report(result)
     print("\n".join(lines) or "everything up to date")

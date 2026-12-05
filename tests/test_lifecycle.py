@@ -258,6 +258,16 @@ class StatusTest(LifecycleTest):
         for ctx in ("work", "priv"):
             self.assertEqual((data[ctx]["agents"], data[ctx]["agents_unknown"]), ({}, True))
 
+    def test_json_agent_states_utf8_cannot_write_stay_escaped(self):
+        # the VM names its agents' states; a lone surrogate or a bidi mark ends neither command
+        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": "\ud800"}, {"state": "\u202eok"}]}]}})
+        self.observer("work")
+        code, out, err = self.run_agentbox("status", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("\u202e", out)
+        self.assertIn("\\u202e", out)
+        self.assertEqual(json.loads(out)["work"]["agents"], {"\ud800": "1", "\u202eok": "1"})
+
     def test_json_agent_without_state(self):
         self.scenario(orca={"work": {"worktrees": [{"agents": [{}]}]}})
         self.observer("work")

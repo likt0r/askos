@@ -40,7 +40,6 @@ token, key and Pairing-code patterns once more on the way out.
 watch ends when stdin is a pipe that closes (the backend went away), on SIGTERM, or
 when nobody reads its stdout any more.
 """
-import json
 import os
 import re
 import signal
@@ -52,7 +51,7 @@ import time
 
 from . import activity, build_record, describe, footprint, host_units, hostfacts, images, journal_follow, lifecycle
 from . import maintenance, paths, registry, responding, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
 
@@ -82,7 +81,7 @@ def _scrub(v):
 
 
 def emit(event, data):
-    line = json.dumps({"event": event, "time": times.iso(time.time()), "data": _scrub(data)})
+    line = json_line({"event": event, "time": times.iso(time.time()), "data": _scrub(data)})
     with _lock:
         try:
             sys.stdout.write(line + "\n")

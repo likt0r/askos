@@ -17,7 +17,7 @@ import time
 
 from . import activity, footprint, guest, hostfacts, images, paths, programs, registry, responding, settings, ssh_access
 from . import state_files, states, virsh
-from .commands import declare
+from .commands import declare, json_line
 from .registry import check
 from .errors import Fail, die
 
@@ -365,7 +365,7 @@ def _reset(ctx, start, say, progress=None):
 
 def _result(ctx, as_json, lines):
     if as_json:
-        print(json.dumps({"vm": ctx, "state": states.status(ctx), "message": message(lines)}))
+        print(json_line({"vm": ctx, "state": states.status(ctx), "message": message(lines)}))
 
 
 def status(args):
@@ -394,7 +394,7 @@ def status(args):
                         "gui_connections": gui_connections(ctx)}
         if warnings:
             out["host_warnings"] = warnings
-        print(json.dumps(out))
+        print(json_line(out))
         return
     vms = registry.names()
     row = "{:<%d} {:<12} {:<10} {:<24} {:<8} {}" % max([6, *map(len, vms)])
@@ -500,8 +500,8 @@ def focus_cmd(args):
     if target == "off":
         say("all VMs wake up again when needed")
     if as_json:
-        print(json.dumps({"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others],
-                          "message": message(lines)}))
+        print(json_line({"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others],
+                         "message": message(lines)}))
 
 
 def reset_check(as_json=False):
@@ -631,7 +631,7 @@ def observe(args):
     found = agent_states(ctx)
     line = f"{ctx}: the Host observes Orca in the VM. Agents: {agents_text(found)}"
     if "--json" in flags:
-        print(json.dumps({"vm": ctx, "agents": agents_json(found), "agents_unknown": found is None, "message": line}))
+        print(json_line({"vm": ctx, "agents": agents_json(found), "agents_unknown": found is None, "message": line}))
     else:
         print(line)
 

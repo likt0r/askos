@@ -31,7 +31,7 @@ import sys
 import time
 
 from . import callers, hostsetup, paths, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import die
 
 LIFETIME = 120                   # seconds a link is valid
@@ -192,7 +192,7 @@ def sign_in_link(args):
             command="sign-in-link")
     link = url(setup, token)
     if args.values.get("json"):
-        print(json.dumps({"url": link, "expires": times.iso(expires), "mode": setup["mode"]}))
+        print(json_line({"url": link, "expires": times.iso(expires), "mode": setup["mode"]}))
         return
     until = datetime.datetime.fromtimestamp(expires).strftime("%H:%M:%S")
     print(link)
