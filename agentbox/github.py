@@ -35,7 +35,7 @@ import sys
 import time
 
 from . import activity, ids, options, paths, registry, state_files
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean, redact
 
@@ -236,7 +236,7 @@ def set_github_app(args):
             _write_conf([*ids, app_id], others, gid)
     added = app_id not in ids
     if as_json:
-        print(json.dumps({**app, "stored": True, "added": added}, ensure_ascii=False))
+        print(json_line({**app, "stored": True, "added": added}))
     else:
         print(f"GitHub App {app_id} ({app['slug'] or '?'}) checked and {'added' if added else 'saved'}. "
               f"The token service uses it from the next request on.")
@@ -259,7 +259,7 @@ def remove_github_app(args):
             _write_conf([i for i in ids if i != app_id], others, gid)
         state_files.remove(path, path=path)
     if "--json" in args:
-        print(json.dumps({"id": int(app_id), "removed": True}))
+        print(json_line({"id": int(app_id), "removed": True}))
     else:
         print(f"GitHub App {app_id} removed; the token service no longer uses it. "
               f"Delete its key on GitHub as well.")
@@ -358,7 +358,7 @@ def github_app(args):
         die("usage: agentbox github-app [--json]", 2, error="invalid_argument")
     result = overview()
     if "--json" in args:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
         return
     selection = {"all": "all repos", "selected": "selected repos"}
     for app in result["apps"]:
@@ -428,7 +428,7 @@ def github_tokens(args):
     as_json = opts.pop("json", False)
     result = tokens(vm, opts)
     if as_json:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
         return
     issued = [s for s in result["repositories"] if s["tokens"]]
     print(f"{vm}: tokens for:" if issued else f"{vm}: no tokens issued")

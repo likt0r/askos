@@ -14,11 +14,10 @@ and includes the block. Root and the members of libvirt may run it (callers.py);
 records, the Host setup and the public halves of the host keys, which everyone may read.
 """
 import base64
-import json
 import sys
 
 from . import callers, footprint, hostsetup, options, registry, sshkeys
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 
 USER = "agent"
@@ -90,7 +89,7 @@ def ssh_config(args):
     if not hosts and not positional:
         print("agentbox: no VM has SSH access (sudo agentbox set-ssh <vm> on)", file=sys.stderr)
     if "json" in opts:
-        print(json.dumps({"mode": setup["mode"], "hosts": hosts}))
+        print(json_line({"mode": setup["mode"], "hosts": hosts}))
     elif "known-hosts" in opts:
         print("".join(f"{h['known_hosts']}\n" for h in hosts if h["known_hosts"]), end="")
     else:

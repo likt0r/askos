@@ -94,7 +94,7 @@ from . import activity, build_podman, build_record, build_vm_run, build_ways, di
 from . import options, paths, programs, registry, safeguards, settings, state_files, states, times, version
 from . import versions, vm_change
 from .build_record import Failed
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import SECRET, clean, entry
 
@@ -1136,7 +1136,7 @@ def build_cmd(args):
                + (f"if it succeeds, then a Reset of {', '.join(resets)}; " if resets else "")
                + f"progress: agentbox build-log {BASE if target == 'all' else target} or journalctl -fu {name}")
     if "json" in opts:
-        print(json.dumps({"image": target, "unit": name, "started": True, "reset": resets, "message": message}))
+        print(json_line({"image": target, "unit": name, "started": True, "reset": resets, "message": message}))
     else:
         print(message)
 
@@ -1156,7 +1156,7 @@ def update_now_cmd(args):
                + (f"if every Build succeeds, then a Reset of {', '.join(resets)}; " if resets else "")
                + f"progress: journalctl -fu {name}")
     if "json" in opts:
-        print(json.dumps({"unit": name, "started": True, "reset": resets, "message": message}))
+        print(json_line({"unit": name, "started": True, "reset": resets, "message": message}))
     else:
         print(message)
 
@@ -1280,7 +1280,7 @@ def images_cmd(args):
     # versions, before any Build of it shows
     result["updating"] = states.build_running(unit(UPDATE))
     if "--json" in args:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
         return
     offered = result["available"]
     if result["updating"]:
@@ -1399,9 +1399,9 @@ def containerfile_cmd(args):
     url = None if is_recipe else version.file_url(version.REPOSITORY, version.tag(release), definition(image))
     if "json" in opts:
         from . import recipes
-        print(json.dumps({"image": image, "path": source, "release": release, "url": url,
+        print(json_line({"image": image, "path": source, "release": release, "url": url,
                           "recipe_sha256": recipes.sha256(image) if is_recipe else None,
-                          "text": text, "size": size, "truncated": truncated}, ensure_ascii=False))
+                          "text": text, "size": size, "truncated": truncated}))
         return
     sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
     if truncated:
@@ -1455,10 +1455,10 @@ def build_log(args):
             die(f"Image {image} has no Builds", error="image_has_no_build", image=image)
     entries, truncated = _log_entries(info, opts)
     if "json" in opts:
-        print(json.dumps({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
+        print(json_line({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
                           "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [], "entries": entries,
                           "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
-                          "truncated": truncated}, ensure_ascii=False))
+                          "truncated": truncated}))
         return
     at = progress(info)
     print(f"Build {image}-{info['build']}: {STATUS.get(info['status'], info['status'])}"
@@ -1498,7 +1498,7 @@ def set_image(args):
     what = f"pinned to Build {build}" if build else "always its current Build"
     message = f"{vm}: Image {image}, {what} (applies from the next Reset: agentbox reset {vm})"
     if "json" in opts:
-        print(json.dumps({"vm": vm, "image": image, "build": build, "message": message}))
+        print(json_line({"vm": vm, "image": image, "build": build, "message": message}))
     else:
         print(message)
 

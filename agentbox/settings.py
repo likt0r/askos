@@ -23,7 +23,7 @@ import os
 import re
 
 from . import durations, list_records, paths, state_files
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -287,7 +287,7 @@ def _show(args):
         die("settings [--json]", error="invalid_argument")
     info = describe()
     if "--json" in args:
-        print(json.dumps({"settings": info}, ensure_ascii=False))
+        print(json_line({"settings": info}))
         return
     for key, i in info.items():
         notes = ["default" if i["is_default"] else f"changed, default: {_shown(i['default'])}"]
@@ -336,8 +336,8 @@ def _set(args):
             die(f"saved, but not applied: {f.message}; `agentbox regenerate` repeats it", error="action_failed")
     later = {k: SPEC[k].later for k in diff if SPEC[k].later}
     if "--json" in args:
-        print(json.dumps({"changed": {k: {"from": o, "to": n} for k, (o, n) in diff.items()},
-                          "applies_later": later, "regenerated": result}, ensure_ascii=False))
+        print(json_line({"changed": {k: {"from": o, "to": n} for k, (o, n) in diff.items()},
+                          "applies_later": later, "regenerated": result}))
         return
     if not diff:
         print("unchanged")

@@ -6,12 +6,11 @@ agentbox-proxy-<vm>, into the journald namespace of Activity, in the format of
 proxy_log (ALLOWED, BLOCKED, ALERT, CLOSED, ERROR, HELD). Lines the VM's proxy did not
 write are ignored (activity.trusted).
 """
-import json
 import re
 import time
 
 from . import activity, list_records, proxy_log, settings, state_files, times
-from .commands import declare
+from .commands import declare, json_line
 from .registry import check
 from .errors import die
 from .footprint import open_web_file
@@ -34,7 +33,7 @@ def write_file(path, data, mode=0o644):
 def done(as_json, message, **fields):
     """Result of a changing command: the message, or with --json an object around it."""
     if as_json:
-        print(json.dumps({**fields, "message": message}))
+        print(json_line({**fields, "message": message}))
     elif message is not None:
         print(message)
 
@@ -105,7 +104,7 @@ def blocked(args):
     ctx = check(args[0] if args else "")
     rows = blocked_rows(proxy_journal(ctx))
     if "--json" in args[1:]:
-        print(json.dumps(rows))
+        print(json_line(rows))
         return
     now = time.time()
     for e in rows:
@@ -122,7 +121,7 @@ def alerts(args):
     ctx = check(args[0] if args else "")
     rows = alert_view(ctx, alert_rows(proxy_journal(ctx)))
     if "--json" in args[1:]:
-        print(json.dumps(rows))
+        print(json_line(rows))
         return
     for e in rows:
         print("%-40s %4dx  last %s  %s%s" % (e["domain"], e["count"], times.local(e["last"]), ",".join(e["tags"]),

@@ -83,7 +83,7 @@ import time
 
 from . import build_vm, build_ways, digests, host_units, hostfacts, paths, safeguards, scripts, settings
 from . import state_files, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -523,7 +523,7 @@ def fetch_versions(args):
     as_json = "--json" in args
     rec = fetch((lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True)))
     if as_json:
-        print(json.dumps(rec))
+        print(json_line(rec))
 
 
 # --- agentbox check-versions (root) -------------------------------------------------------------
@@ -658,7 +658,7 @@ def check_versions(args):
     say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
     rec = check(say)
     if as_json:
-        print(json.dumps(rec, ensure_ascii=False))
+        print(json_line(rec))
     failed = [t for t in NPM if rec["npm"][t]["error"]] + (["orca"] if rec["orca"]["error"] else []) + \
         [n for n, d in rec["digests"].items() if d["error"]] + \
         (["build_vm_image"] if rec["build_vm_image"]["error"] else []) + \

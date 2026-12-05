@@ -22,7 +22,10 @@ Vocabulary as in [GLOSSARY.md](../GLOSSARY.md). How the backend works:
 - **Results.** Most endpoints return what the matching `agentbox <command> --json` prints,
   unchanged (named per endpoint below). Where that output has a `message` field, it is
   agentbox's own English text for people at a terminal, not translated; the UI should
-  build its own text from the structured fields.
+  build its own text from the structured fields. agentbox writes all its JSON (results,
+  failures, the events of `agentbox watch`) as UTF-8 with non-ASCII text as it is, not as
+  `\u` escapes (`json_line` in `agentbox/commands.py`); the backend parses it and answers
+  with its own encoding, so a response carries the same values either way.
 - **Secrets.** Claude tokens and the GitHub App key go only in request bodies, are passed
   to `agentbox` on stdin and never appear in a response, an error or a log. The Pairing code
   appears only in the response of `POST /vms/<vm>/pairing-code`. Events never carry any of

@@ -52,7 +52,7 @@ import time
 
 from . import durations, footprint, guest, host_units, ids, journal, options, paths, proxy_log, registry, settings
 from . import stale, times, vmenv
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean, field, message_text, redact
 
@@ -989,8 +989,8 @@ def activity(args):
     as_json = opts.pop("json", False)
     entries, truncated, days = timeline(opts)
     if as_json:
-        print(json.dumps({"entries": [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries],
-                          "truncated": truncated, "retention_days": days}, ensure_ascii=False))
+        print(json_line({"entries": [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries],
+                          "truncated": truncated, "retention_days": days}))
         return
     for e in entries:
         when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["_usec"] / 1e6))

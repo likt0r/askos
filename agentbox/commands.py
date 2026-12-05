@@ -1,6 +1,14 @@
 """A command's declaration: its handler, arguments, access and Activity behavior, and the
 result a handler returns for the dispatcher (cli.main) to print."""
+import json
 from dataclasses import dataclass, field
+
+
+def json_line(value, **kw):
+    """value as the one line of JSON a command prints (its --json result, a watch event, a
+    failure on stderr): every command encodes it this way, non-ASCII text as UTF-8, not as
+    \\u escapes. kw as json.dumps takes them (default=str). Files keep their own encoding."""
+    return json.dumps(value, ensure_ascii=False, **kw)
 
 
 @dataclass(frozen=True)

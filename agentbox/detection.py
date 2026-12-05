@@ -13,13 +13,12 @@ harmless never opens a way out. Seen marks are per VM in
 as seen when it happened before its mark.
 """
 import ipaddress
-import json
 import os
 import re
 import time
 
 from . import classifier, footprint, list_records, options, patterns, paths, state_files, times
-from .commands import declare
+from .commands import declare, json_line
 from .entry_store import given, label
 from .errors import die
 from .network import DOMAIN, done, valid_domain
@@ -119,7 +118,7 @@ def check_domain(args):
         die(f"too many arguments: {clean(args.positional[1], False)[:60]}", error="invalid_argument")
     rep = classifier.report(domain)
     if args.values.get("json"):
-        print(json.dumps(rep))
+        print(json_line(rep))
         return
     print(f"{domain}: {verdict(rep)}")
     for s in rep["signals"]:
@@ -138,7 +137,7 @@ def harmless(args):
     opts = args.values
     marks = harmless_marks()
     if opts.get("json"):
-        print(json.dumps([{**patterns.both(m), "refused": patterns.refused(m)} for m in marks]))
+        print(json_line([{**patterns.both(m), "refused": patterns.refused(m)} for m in marks]))
     else:
         for m in marks:
             refused = patterns.refused(m)

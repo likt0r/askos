@@ -34,14 +34,13 @@ for the same VM is never both allowed and forbidden: the newer decision takes th
 forbid holds the Allowlist's lock while it writes forbids.json under the Forbids' lock, and lift
 runs after the Allowlist was written, so neither waits on the other the other way round.
 """
-import json
 import os
 import sys
 import time
 from collections import Counter
 
 from . import activity, allowlist, entry_store, list_records, options, paths, proxy_log, registry, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .network import done, valid_domain
 from .sanitize import clean
@@ -232,7 +231,7 @@ def show(args):
                      "remaining": None if e["expires"] is None else max(0, e["expires"] - now),
                      "refused_24h": refused})
     if "json" in opts:
-        print(json.dumps(rows, ensure_ascii=False))
+        print(json_line(rows))
         return
     for r in rows:
         left = ("permanent" if r["expires"] is None else "expired" if r["expired"]

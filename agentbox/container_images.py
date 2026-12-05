@@ -27,12 +27,11 @@ every run. The command records these entries itself; the dispatcher records noth
 (activity.own_entry()). One VM failing never stops the others, and the command fails only
 when the VM registry cannot be read.
 """
-import json
 import os
 import sys
 
 from . import activity, footprint, guest, paths, registry, state_files, states, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -183,7 +182,7 @@ def cleanup(args):
             print(f"agentbox: {e.message if isinstance(e, Fail) else e}", file=sys.stderr, flush=True)
             results.append(_result(rec["name"], "failed", error=error))
     if as_json:
-        print(json.dumps({"vms": results}))
+        print(json_line({"vms": results}))
 
 
 DECLARATIONS = {

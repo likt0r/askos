@@ -27,7 +27,7 @@ import re
 import subprocess
 
 from . import activity, footprint, guest, lifecycle, options, paths, state_files, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import die
 from .registry import check
 from .sanitize import clean
@@ -104,8 +104,8 @@ def pairings(args):
     ctx = check(pos[0])
     rows, observer = devices(ctx)
     if "json" in opts:
-        print(json.dumps({"vm": ctx, "devices": rows, "observer_known": observer is not None,
-                          "single_removal": False}, ensure_ascii=False))
+        print(json_line({"vm": ctx, "devices": rows, "observer_known": observer is not None,
+                          "single_removal": False}))
         return
     if not rows:
         print(f"{ctx}: no Paired devices")
@@ -165,7 +165,7 @@ def revoke_all(args):
         say(f"{ctx}: the Host is Observer again" if repaired
             else f"{ctx}: the Host could not pair again, repeat agentbox observe {ctx}")
     if "json" in opts:
-        print(json.dumps({"vm": ctx, "observer_repaired": repaired, "message": lifecycle.message(lines)}))
+        print(json_line({"vm": ctx, "observer_repaired": repaired, "message": lifecycle.message(lines)}))
     if repaired is False:
         die("Observer not paired again", 8, error="action_failed", vm=ctx)
 

@@ -40,7 +40,6 @@ domain for the same VM is never both: allow, extend and make-permanent of an ent
 that VM's Forbid of the domain (after the entry is written), and `agentbox expire-allowlist` removes expired Forbids too. A VM's Forbids come
 and go with its entries (start_vm, drop_vm).
 """
-import json
 import os
 import re
 import sys
@@ -48,7 +47,7 @@ import time
 from collections import Counter
 
 from . import activity, classifier, durations, entry_store, list_records, options, paths, patterns, proxy_log, registry, settings, times
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .network import DOMAIN, done, valid_domain
 from .sanitize import clean
@@ -343,7 +342,7 @@ def show(args):
                      "uses_24h": None if counts is None else counts[(patterns.key(e), e["scope"])],
                      "refused": patterns.refused(e)})
     if "json" in opts:
-        print(json.dumps(rows, ensure_ascii=False))
+        print(json_line(rows))
         return
     for r in rows:
         left = "permanent" if r["expires"] is None else "expired" if r["expired"] else "until " + until_text(r["expires"])
@@ -498,8 +497,7 @@ def expire(args):
                         params={kind: value, "scope": e["scope"]}, expired=e["expires"])
     forbids_gone = forbids.expire(now)
     if "json" in opts:
-        print(json.dumps({"expired": [patterns.both(e) for e in _order(gone)], "forbids_expired": forbids_gone},
-                         ensure_ascii=False))
+        print(json_line({"expired": [patterns.both(e) for e in _order(gone)], "forbids_expired": forbids_gone}))
         return
     for e in _order(gone):
         print(f"{scope_text(e['scope'])}: {patterns.shown(e)} expired")
@@ -532,7 +530,7 @@ def check_regex(args):
               "matches": {h: list_records.pattern_matches(compiled, h) for h in hosts},
               "preview": preview(scope, pattern) if which == "allowlist" else None}
     if "json" in opts:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json_line(result))
         return
     print(f"pattern {pattern}: can be an entry of the {which}")
     for h, yes in result["matches"].items():

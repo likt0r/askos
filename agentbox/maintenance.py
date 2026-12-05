@@ -42,14 +42,13 @@ does not count (RECORD keeps only when the timer's last window began).
 on a Host regenerate set up, `agentbox status` and the Control Room say so (warnings).
 """
 import datetime
-import json
 import os
 import re
 import sys
 import time
 
 from . import activity, host_units, images, lifecycle, paths, programs, settings, state_files
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -254,7 +253,7 @@ def _skipped(say, as_json):
     say(message)
     activity.record("action", "maintenance.skipped", message, params={"reason": "already-ran", "time": at})
     if as_json:
-        print(json.dumps({"steps": [], "already_ran": True}))
+        print(json_line({"steps": [], "already_ran": True}))
 
 
 def _turn_ran(begun):
@@ -309,7 +308,7 @@ def maintenance(args):
                     _record(step, what, done)
             results.append({"step": step, "outcome": outcome, "message": message})
     if as_json:
-        print(json.dumps({"steps": results, "already_ran": False}))
+        print(json_line({"steps": results, "already_ran": False}))
     if any(r["outcome"] == "failed" for r in results):
         raise Fail("", 1, error="action_failed", raw=True)
 
@@ -350,7 +349,7 @@ def reset_check(args):
     as_json = "--json" in args
     results, failed = lifecycle.reset_check(as_json)
     if as_json:
-        print(json.dumps(results))
+        print(json_line(results))
     if failed:
         raise Fail("", failed, error="action_failed", raw=True)
 

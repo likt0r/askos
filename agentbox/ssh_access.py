@@ -62,7 +62,7 @@ import time
 
 from . import activity, callers, footprint, generate, guest, hostsetup, options, paths, programs, registry
 from . import sshkeys, state_files, states, times, vm_change
-from .commands import declare
+from .commands import declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -352,7 +352,7 @@ def set_ssh(args):
     if applies is not None:                  # a call that changes nothing records nothing
         _record(action, name, what)
     if "json" in opts:
-        print(json.dumps({"vm": name, "enabled": on, "port": port, "keys": keys, "changed": applies is not None,
+        print(json_line({"vm": name, "enabled": on, "port": port, "keys": keys, "changed": applies is not None,
                           "state": state, "applies": applies, "message": message}))
     else:
         print(message)
@@ -417,9 +417,9 @@ def add_ssh_key(args):
         _when(name, applies, defined) if registry.ssh_access(after)
         else f"SSH access is off (agentbox set-ssh {name} on)")
     if "json" in opts:
-        print(json.dumps({"vm": name, "fingerprint": key["fingerprint"], "name": key["name"], "type": key["type"],
+        print(json_line({"vm": name, "fingerprint": key["fingerprint"], "name": key["name"], "type": key["type"],
                           "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}, ensure_ascii=False))
+                          "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -544,10 +544,10 @@ def _add_many(positional, opts):
     lines += [f"{name}: {label(k)} not {'copied' if source else 'added'}: {k['message']}" for k in refused]
     message = "\n".join(lines)
     if as_json:
-        print(json.dumps({"vm": name, "from": source, "folder": folder, "added": [_public(k) for k in added],
+        print(json_line({"vm": name, "from": source, "folder": folder, "added": [_public(k) for k in added],
                           "skipped": [{**_public(k), "error": k["error"], "message": k["message"]} for k in refused],
                           "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}, ensure_ascii=False))
+                          "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -732,10 +732,10 @@ def remove_ssh_key(args):
             f" and every SSH session ended; {_when(name, applies, defined)}" if registry.ssh_access(after)
             else "; SSH access is off")
     if "json" in opts:
-        print(json.dumps({"vm": name, "fingerprint": removed["fingerprint"], "name": removed["name"],
+        print(json_line({"vm": name, "fingerprint": removed["fingerprint"], "name": removed["name"],
                           "type": removed["key"] and sshkeys.key_type(removed["key"]),
                           "enabled": registry.ssh_access(after), "keys": len(registry.ssh_keys(after)),
-                          "state": state, "applies": applies, "message": message}, ensure_ascii=False))
+                          "state": state, "applies": applies, "message": message}))
     else:
         print(message)
 
@@ -771,9 +771,9 @@ def ssh(args):
     keys = [{**_listed(k), "added_by": k["added_by"]} for k in registry.ssh_keys(rec)]
     waiting = pending(name)
     if "json" in opts:
-        print(json.dumps({"vm": name, "enabled": on, "port": port,
+        print(json_line({"vm": name, "enabled": on, "port": port,
                           "host_key_fingerprint": sshkeys.fingerprint(host) if host else None,
-                          "known_hosts": known, "keys": keys, "pending": waiting}, ensure_ascii=False))
+                          "known_hosts": known, "keys": keys, "pending": waiting}))
         return
     lines = [f"{name}: SSH access {'on' if on else 'off'}, port {port}"
              + (f" ({_connect(rec)})" if on else f" (agentbox set-ssh {name} on)")]
