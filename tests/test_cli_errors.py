@@ -54,9 +54,10 @@ class JsonFailureTest(LifecycleTest):
         for command in ("status", "describe", "images", "set-settings", "maintenance", "github-app"):
             with self.subTest(command=command):
                 said = self.failure(command, "--x", exit_code=2)
-                # set-settings never repeats an argument (hide_arguments): it could be a pasted token
-                option = "?" if command == "set-settings" else "--x"
-                self.assertEqual(said, {"error": "invalid_argument", "message": f"unknown option: {option}",
+                # set-settings never repeats an argument (hide_arguments, as set-github-app): it could be
+                # a pasted token
+                shown, option = ("?", "--?") if command == "set-settings" else ("--x", "--x")
+                self.assertEqual(said, {"error": "invalid_argument", "message": f"unknown option: {shown}",
                                         "params": {"option": option}})
         for args in (["start", "nope", "--x"], ["focus", "off", "--x"]):
             with self.subTest(args=args):
