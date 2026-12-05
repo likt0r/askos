@@ -110,7 +110,8 @@ def wants_json(args, known=None):
 class Say:
     """say(line) for a command that reports progress (Declaration.says): in text mode each
     line is printed at once; with --json the lines are collected, for the "message" of the
-    command's result, or for stderr before its failure (cli.main)."""
+    command's result (unless declared said_in_json=False), or for stderr before its failure
+    (cli.main)."""
 
     def __init__(self, as_json):
         self.as_json = as_json
@@ -232,7 +233,7 @@ def main(argv=None):
             else:
                 result = declaration.handler(parsed)
             if result is not None:
-                show(result, result_json, say)
+                show(result, result_json, say if declaration.said_in_json else None)
         return 0
     except Fail as f:
         sys.stdout.flush()
