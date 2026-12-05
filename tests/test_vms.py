@@ -344,7 +344,12 @@ class CreateTest(VmsTest):
         self.scenario(virt_install_fails=["agentbox-lab", "agentbox-lab2"])
         code, out, err = self.run_agentbox("create", "lab2", "--json")
         self.assertEqual((code, out), (1, ""))
-        said = json.loads(err)
+        # the progress up to the failure as text first, then the failure as the last line (cli.Say)
+        *progress, last = err.splitlines()
+        self.assertEqual(progress[0], "lab2: entered into the registry (network 4, Orca port 6804)")
+        # every line of progress is text, none of it the failure's JSON
+        self.assertFalse([line for line in progress if line.startswith("{")], progress)
+        said = json.loads(last)
         self.assertEqual((said["error"], said["params"]["vm"]), ("action_failed", "lab2"))
         self.assertIn("virt-install failed", said["message"])
         self.assertIn("\nlab2 is registered, but not completely set up: agentbox regenerate finishes it",
@@ -750,8 +755,15 @@ class DeleteTest(VmsTest):
 
     def test_interrupted_after_archiving_reports_the_same_archive(self):
         self.scenario(systemctl_fails=["restart"])
-        self.assertEqual(self.run_agentbox("delete", "lab", "--confirm", "lab")[0], 1)
+        code, out, err = self.run_agentbox("delete", "lab", "--confirm", "lab", "--json")
+        self.assertEqual((code, out), (1, ""))
         archived = self.archive()
+        # with --json the progress up to the failure as text first, then the failure as the last line
+        *progress, last = err.splitlines()
+        self.assertEqual(progress[0], "lab: removed from the registry")
+        self.assertIn(f"lab: Data disk archived: {self.path('var/lib/agentbox/archive/' + archived[0])}", progress)
+        self.assertFalse([line for line in progress if line.startswith("{")], progress)
+        self.assertEqual(json.loads(last)["error"], "action_failed")
         self.assertEqual(len(archived), 1)
         self.scenario()
         result = self.json("delete", "lab", "--confirm", "lab", "--delete-data-disk")
