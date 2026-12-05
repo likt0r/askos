@@ -15,6 +15,7 @@ import glob
 import io
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -26,48 +27,68 @@ sys.path.insert(0, ROOT)
 from agentbox import cli, commands, watch  # noqa: E402
 from agentbox.errors import Fail  # noqa: E402
 
-# json.dumps and json.dump in agentbox/ that encode no output of a command, by module: the
-# encoding of a file, a pipe, a request or a comparison stays its own
+# json.dumps and json.dump in agentbox/ that encode no output of a command, by module and the
+# function they are in (one entry per call): the encoding of a file, a pipe, a request or a
+# comparison stays its own
 NOT_OUTPUT = {
-    "archive_import": 2,     # the reading child's answer on a pipe; index.json of the layout
-    "build_vm_run": 1,       # job.json in the build VM's tar
-    "commands": 1,           # json_line itself
-    "disk_take": 1,          # qemu-img's json: source
-    "entry_store": 2,        # a comparison of the entries before and after
-    "github": 2,             # the JWT's header and claims
-    "guest": 2,              # the guest agent's command; a comparison of scopes
-    "images": 1,             # a Build's request file
-    "safeguards": 1,         # the content a Safeguard check reads
-    "sign_in_links": 1,      # a sign-in link's file
-    "ssh_access": 1,         # the child's answer on a pipe
-    "state_files": 1,        # every JSON file (write_json)
-    "transfer": 1,           # the child's answer on a pipe
+    ("archive_import", "_in_child"): 1,       # the reading child's answer on a pipe
+    ("archive_import", "_unpack"): 1,         # index.json of the layout
+    ("build_vm_run", "_input_disk"): 1,       # job.json in the build VM's tar
+    ("commands", "json_line"): 1,             # json_line itself
+    ("disk_take", "rewrite"): 1,              # qemu-img's json: source
+    ("entry_store", "changing"): 2,           # a comparison of the entries before and after
+    ("github", "_jwt"): 2,                    # the JWT's header and claims
+    ("guest", "_command"): 1,                 # the guest agent's command
+    ("guest", "records"): 1,                  # a comparison of scopes
+    ("images", "start"): 1,                   # a Build's request file
+    ("safeguards", "_concern"): 1,            # the content a Safeguard check reads
+    ("sign_in_links", "create"): 1,           # a sign-in link's file
+    ("ssh_access", "_as_caller"): 1,          # the child's answer on a pipe
+    ("state_files", "write_json"): 1,         # every JSON file
+    ("transfer", "pack"): 1,                  # the child's answer on a pipe
 }
 
 
 def json_encodings(path):
-    """The json.dumps and json.dump calls in a module, as line numbers."""
+    """(the function it is in, line) of each json.dumps and json.dump call in a module."""
     with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read(), path)
-    return [node.lineno for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("dumps", "dump")
-            and isinstance(node.func.value, ast.Name) and node.func.value.id == "json"]
+    found = []
+
+    def walk(node, function):
+        for child in ast.iter_child_nodes(node):
+            inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) \
+                    and child.func.attr in ("dumps", "dump") \
+                    and isinstance(child.func.value, ast.Name) and child.func.value.id == "json":
+                found.append((function, child.lineno))
+            walk(child, inner)
+    walk(tree, "<module>")
+    return found
 
 
 class SourceTest(unittest.TestCase):
     def test_commands_encode_json_only_through_json_line(self):
         found = collections.defaultdict(list)
         for path in sorted(glob.glob(os.path.join(ROOT, "agentbox", "*.py"))):
-            lines = json_encodings(path)
-            if lines:
-                found[os.path.basename(path)[:-3]] = lines
-        self.assertEqual({m: len(lines) for m, lines in found.items()}, NOT_OUTPUT,
+            for function, line in json_encodings(path):
+                found[(os.path.basename(path)[:-3], function)].append(line)
+        self.assertEqual({where: len(lines) for where, lines in found.items()}, NOT_OUTPUT,
                          "JSON a command prints is encoded with commands.json_line; "
                          f"any other use of json.dumps belongs in NOT_OUTPUT: {dict(found)}")
 
     def test_json_line_writes_non_ascii_as_it_is(self):
         self.assertEqual(commands.json_line({"note": "Grüße ✓", "n": None}), '{"note": "Grüße ✓", "n": null}')
+
+    def test_what_utf8_cannot_write_or_a_terminal_would_obey_stays_escaped(self):
+        # a lone surrogate (a VM's answer may carry one), C1 controls, line separators, bidi marks
+        value = {"\ud800": "x\udcff", "c1": "\x85\x9b", "lines": "\u2028\u2029", "bidi": "\u202e\u2066\u200f\u061c",
+                 "plain": "Grüße ✓"}
+        line = commands.json_line(value)
+        self.assertEqual(line, '{"\\ud800": "x\\udcff", "c1": "\\u0085\\u009b", "lines": "\\u2028\\u2029", '
+                               '"bidi": "\\u202e\\u2066\\u200f\\u061c", "plain": "Grüße ✓"}')
+        self.assertEqual(json.loads(line), value)
+        line.encode("utf-8")                       # strict: nothing UTF-8 cannot write
 
 
 class CliTest(test_lists.CliTest):
@@ -105,6 +126,17 @@ class StreamTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             watch.emit("vm", {"name": "lab", "owners": ["Jürgen"]})
         self.assertIn('"data": {"name": "lab", "owners": ["Jürgen"]}}\n', out.getvalue())
+
+    def test_a_lone_surrogate_from_a_vm_does_not_end_watch(self):
+        # a strict UTF-8 stdout, as the Host's locale gives it: the event is written, watch goes on
+        child = (f"import sys; sys.path.insert(0, {ROOT!r}); from agentbox import watch\n"
+                 "watch.emit('vm', {'agents': {'\\ud800': '1'}})\n"
+                 "print('still here', flush=True)\n")
+        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, timeout=30,
+                           env={"PYTHONIOENCODING": "utf-8:strict", "PATH": os.environ["PATH"]})
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        event, after = r.stdout.decode("utf-8").splitlines()
+        self.assertEqual((json.loads(event)["data"], after), ({"agents": {"\ud800": "1"}}, "still here"))
 
     def test_a_failure_with_parameters_that_are_no_json(self):
         err = io.StringIO()

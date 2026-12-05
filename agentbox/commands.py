@@ -1,14 +1,22 @@
 """A command's declaration: its handler, arguments, access and Activity behavior, and the
 result a handler returns for the dispatcher (cli.main) to print."""
 import json
+import re
 from dataclasses import dataclass, field
+
+# kept as \\u escapes: what UTF-8 cannot encode (a lone surrogate, which a VM's answer may carry
+# and would end the command on writing), and what can steer a terminal or hide text (C1
+# controls, the line and paragraph separators, bidirectional and directional marks). They only
+# occur inside JSON strings, so the line stays valid JSON with the same values.
+_ESCAPED = re.compile("[\ud800-\udfff\x80-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
 
 
 def json_line(value, **kw):
     """value as the one line of JSON a command prints (its --json result, a watch event, a
     failure on stderr): every command encodes it this way, non-ASCII text as UTF-8, not as
-    \\u escapes. kw as json.dumps takes them (default=str). Files keep their own encoding."""
-    return json.dumps(value, ensure_ascii=False, **kw)
+    \\u escapes, but for what _ESCAPED names. kw as json.dumps takes them (default=str). Files
+    keep their own encoding."""
+    return _ESCAPED.sub(lambda m: f"\\u{ord(m.group()):04x}", json.dumps(value, ensure_ascii=False, **kw))
 
 
 @dataclass(frozen=True)
