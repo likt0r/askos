@@ -48,7 +48,7 @@ import sys
 import time
 
 from . import activity, host_units, images, lifecycle, paths, programs, settings, state_files
-from .commands import declare, json_line
+from .commands import Result, declare, json_line
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -227,10 +227,20 @@ def _rebuild(say, begun, as_json):
 
 
 def _reset_check(say, begun, as_json):
-    results, failed = lifecycle.reset_check(as_json)
+    """The Reset check's lines as `agentbox reset-check` prints them (not through the window's
+    say): what it did on stdout, failures on stderr; none with --json."""
+    if as_json:
+        results, failed = lifecycle.reset_check(_quiet, _quiet)
+    else:
+        results, failed = lifecycle.reset_check(lambda line: print(line, flush=True),
+                                                lambda line: print(line, file=sys.stderr, flush=True))
     if failed:
         vms = [r["vm"] for r in results if r["action"] == "failed"]
         die(f"failed for {', '.join(vms)}", failed, error="action_failed")
+
+
+def _quiet(line):
+    pass
 
 
 RUN = {"feeds": _feeds, "versions": _versions, "rebuild": _rebuild, "reset-check": _reset_check}
@@ -341,15 +351,14 @@ def warnings():
     return found
 
 
-def reset_check(args):
+def reset_check(parsed, say):
     """agentbox reset-check [--json]: the Reset check of the Maintenance window
-    (lifecycle.reset_check) on its own, by hand. With --json the result of each VM."""
-    as_json = "--json" in args
-    results, failed = lifecycle.reset_check(as_json)
-    if as_json:
-        print(json_line(results))
-    if failed:
-        raise Fail("", failed, error="action_failed", raw=True)
+    (lifecycle.reset_check) on its own, by hand: says what it did, failures on stderr. With
+    --json the result of each VM (each with its lines as "message"). When a VM failed, the
+    result is printed all the same and the command fails after it with the exit code of the
+    first failure, without a message of its own."""
+    results, failed = lifecycle.reset_check(say, say.warn)
+    return Result(results, failure=Fail("", failed, error="action_failed", raw=True) if failed else None)
 
 
 DECLARATIONS = {
@@ -361,7 +370,7 @@ DECLARATIONS = {
                                  "on rebuild_day, then the Reset check, each step after the\n"
                                  "one before and its Builds have finished")),
     "reset-check": declare(reset_check, "agentbox reset-check [--json]", options={"json": False},
-                            own_entries=True,
+                            own_entries=True, says=True, said_in_json=False,
                            help=("the Reset check of the Maintenance window on its own: Reset\n"
                                  "old VMs when idle; with auto_update also VMs whose Image\n"
                                  "has a newer Build")),

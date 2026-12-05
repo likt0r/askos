@@ -309,6 +309,19 @@ class StartTest(LifecycleTest):
         self.assertEqual(json.loads(out), {"vm": "work", "state": "running", "message": "work is running"})
 
 
+    def test_json_may_come_first(self):
+        # the command's arguments as parsed: --json anywhere, the VM still its first argument
+        self.scenario(state="shut off")
+        for command, said in (("start", "work is running"), ("restart", "work restarted"),
+                              ("pause", "work paused")):
+            with self.subTest(command=command):
+                code, out, err = self.run_agentbox(command, "--json", "work")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out)["message"], said)
+        code, out, _ = self.run_agentbox("focus", "--json", "off")
+        self.assertEqual((code, json.loads(out)["focus"]), (0, "off"))
+
+
 class WakeTest(LifecycleTest):
     def test_starts_and_waits_for_orca(self):
         self.scenario(state="shut off")
@@ -421,8 +434,11 @@ class ResetTest(LifecycleTest):
         self.scenario(vms={"work": {"start_fails": "active"}})
         code, out, err = self.run_agentbox("reset", "work", "--json")
         self.assertEqual((code, out), (1, ""))
-        # with --json the failure is one JSON object: code, message, parameters
-        self.assertEqual(json.loads(err), {
+        # with --json the progress before the failure is text on stderr, as text mode prints it;
+        # the failure is its last line, one JSON object: code, message, parameters
+        *progress, last = err.splitlines()
+        self.assertEqual(progress, ["work: fresh System disk (base-20261101.qcow2)"])
+        self.assertEqual(json.loads(last), {
             "error": "reset_start_failed", "params": {"vm": "work"},
             "message": "work: fresh System disk, but the start fails: error: Failed to start domain 'agentbox-work' "
                        "error: Requested operation is not valid: domain is already active"})
@@ -891,6 +907,21 @@ class ResetCheckFailSafeTest(LifecycleTest):
         for vm in ("work", "priv"):
             self.assertEqual(result[vm]["action"], "failed")
             self.assertIn("no Build of Image base", result[vm]["message"])
+
+    def test_a_failure_prints_the_result_then_ends_with_its_exit_code(self):
+        # each VM's failure on stderr as it comes in text mode; with --json the result alone,
+        # then the failure's line without a message; exit 1 either way, as before
+        os.remove(self.path("var/lib/agentbox/images/base.qcow2"))
+        self.disk("work", days=8)
+        self.disk("priv", days=1)
+        self.scenario(state="shut off")
+        failure = "agentbox: no Build of Image base, run agentbox build base first"
+        self.assertEqual(self.run_agentbox("reset-check"), (1, "", failure + "\n"))
+        code, out, err = self.run_agentbox("reset-check", "--json")
+        self.assertEqual((code, json.loads(out)), (1, [
+            {"vm": "work", "action": "failed", "reason": "error", "update": None, "message": failure},
+            {"vm": "priv", "action": "skipped", "reason": "recent", "update": None, "message": None}]))
+        self.assertEqual(err, '{"error": "action_failed", "message": "", "params": {}}\n')
 
     def test_broken_record_does_not_stop_the_others(self):
         self.write("etc/agentbox/vms/lab.json", '{"name": "lab"')

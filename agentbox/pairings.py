@@ -26,9 +26,9 @@ import os
 import re
 import subprocess
 
-from . import activity, footprint, guest, lifecycle, options, paths, state_files, times
-from .commands import declare, json_line
-from .errors import die
+from . import activity, footprint, guest, lifecycle, paths, state_files, times
+from .commands import Result, declare
+from .errors import Fail, die
 from .registry import check
 from .sanitize import clean
 
@@ -96,47 +96,46 @@ def devices(ctx):
     return result, observer
 
 
-def pairings(args):
+def pairings(parsed):
     """agentbox pairings <vm> [--json]"""
-    pos, opts = options.parse(args)
-    ctx = check(pos[0])
+    ctx = check(parsed.positional[0])
     rows, observer = devices(ctx)
-    if "json" in opts:
-        print(json_line({"vm": ctx, "devices": rows, "observer_known": observer is not None,
-                         "single_removal": False}))
-        return
-    if not rows:
-        print(f"{ctx}: no Paired devices")
-    for d in rows:
-        mark = "  [Observer, not removable]" if d["observer"] else ""
-        print(f"{d['id']}  {d['name'] or '-'}  paired {d['paired_at'] or '?'}  "
-              f"last seen {d['last_seen_at'] or 'never'}{mark}")
+
+    def text(data):
+        if not data["devices"]:
+            yield f"{ctx}: no Paired devices"
+        for d in data["devices"]:
+            mark = "  [Observer, not removable]" if d["observer"] else ""
+            yield (f"{d['id']}  {d['name'] or '-'}  paired {d['paired_at'] or '?'}  "
+                   f"last seen {d['last_seen_at'] or 'never'}{mark}")
+    return Result({"vm": ctx, "devices": rows, "observer_known": observer is not None, "single_removal": False},
+                  text)
 
 
-def unpair(args):
+def unpair(parsed):
     """agentbox unpair <vm> <device-id> [--json]: always a refusal, Orca cannot do it."""
-    pos, _ = options.parse(args)
-    ctx = check(pos[0])
-    if not re.fullmatch(DEVICE_ID, pos[1]):
+    ctx = check(parsed.positional[0])
+    device = parsed.positional[1]
+    if not re.fullmatch(DEVICE_ID, device):
         die(f"{ctx}: invalid device ID", 2, error="device_not_found", vm=ctx)
     rows, _ = devices(ctx)
-    hit = next((d for d in rows if d["id"] == pos[1]), None)
+    hit = next((d for d in rows if d["id"] == device), None)
     if hit is None:
-        die(f"{ctx}: no such device: {pos[1]}", 2, error="device_not_found", vm=ctx, device=pos[1])
+        die(f"{ctx}: no such device: {device}", 2, error="device_not_found", vm=ctx, device=device)
     if hit["observer"]:
         die(f"{ctx}: this is the Observer (the Host), it cannot be removed", 2, error="observer_not_removable",
-            vm=ctx, device=pos[1])
+            vm=ctx, device=device)
     die(f"{ctx}: Orca cannot remove a single device; revoke all pairings: "
-        f"agentbox revoke-pairings {ctx} --confirm {ctx}", 2, error="unpair_unsupported", vm=ctx, device=pos[1])
+        f"agentbox revoke-pairings {ctx} --confirm {ctx}", 2, error="unpair_unsupported", vm=ctx, device=device)
 
 
-def revoke_all(args):
-    """agentbox revoke-pairings <vm> --confirm <vm> [--json]"""
-    pos, opts = options.parse(args)
-    ctx = check(pos[0])
-    if opts.get("confirm") != ctx:
+def revoke_all(parsed, say):
+    """agentbox revoke-pairings <vm> --confirm <vm> [--json]: says its progress. When the Host
+    was Observer and cannot pair again, the result is printed all the same, and the command
+    fails after it (exit 8)."""
+    ctx = check(parsed.positional[0])
+    if parsed.values.get("confirm") != ctx:
         die(f"revoking only with --confirm {ctx}", 2, error="confirmation_required", vm=ctx)
-    say, lines = lifecycle.reporter("json" in opts)
     observer = footprint.observer_dir(ctx)
     was_observer = os.path.isdir(observer)
     old = guest.boot_codes(ctx)            # codes of the old identity are no use afterwards
@@ -158,10 +157,8 @@ def revoke_all(args):
         repaired = r.returncode == 0
         say(f"{ctx}: the Host is Observer again" if repaired
             else f"{ctx}: the Host could not pair again, repeat agentbox observe {ctx}")
-    if "json" in opts:
-        print(json_line({"vm": ctx, "observer_repaired": repaired, "message": lifecycle.message(lines)}))
-    if repaired is False:
-        die("Observer not paired again", 8, error="action_failed", vm=ctx)
+    failure = Fail("Observer not paired again", 8, error="action_failed", vm=ctx) if repaired is False else None
+    return Result({"vm": ctx, "observer_repaired": repaired}, failure=failure)
 
 
 DECLARATIONS = {
@@ -175,7 +172,7 @@ DECLARATIONS = {
                       help="remove a single device: Orca does not support it",
                       arguments=("<vm>", "<device>")),
     "revoke-pairings": declare(revoke_all, "agentbox revoke-pairings <vm> --confirm <vm> [--json]",
-                                options={"confirm": True, "json": False}, control_room=True, kind="pairing",
+                                options={"confirm": True, "json": False}, control_room=True, kind="pairing", says=True,
                                 describe=lambda a: activity.said("Revoke all pairings"),
                                help=("\n"
                                      "revoke all pairings (new Orca identity); the Host pairs again as Observer"),
