@@ -10,7 +10,7 @@ import re
 import time
 
 from . import activity, list_records, proxy_log, settings, state_files, times
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .registry import check
 from .errors import die
 from .footprint import open_web_file
@@ -28,14 +28,6 @@ def valid_domain(d):
 
 def write_file(path, data, mode=0o644):
     state_files.write_atomic(path, data, mode)
-
-
-def done(as_json, message, **fields):
-    """Result of a changing command: the message, or with --json an object around it."""
-    if as_json:
-        print(json_line({**fields, "message": message}))
-    elif message is not None:
-        print(message)
 
 
 # --- proxy log ---------------------------------------------------------------
@@ -101,31 +93,27 @@ def alert_rows(log):
 
 def blocked(args):
     """agentbox blocked <vm> [--json]: blocked domains of the last 24 hours, held ones too"""
-    ctx = check(args[0] if args else "")
-    rows = blocked_rows(proxy_journal(ctx))
-    if "--json" in args[1:]:
-        print(json_line(rows))
-        return
+    ctx = check(args.positional[0])
+    return Result(blocked_rows(proxy_journal(ctx)), _blocked_text)
+
+
+def _blocked_text(rows):
     now = time.time()
     for e in rows:
         flag = ("  ALERT: " + ",".join(e["suspicious"])) if e["suspicious"] else ""
         if (e["held_until"] or 0) > now:
             flag += f"  HELD until {time.strftime('%H:%M:%S', time.localtime(e['held_until']))}"
-        print("%-40s %4dx  last %s  (%s)%s" % (e["domain"], e["count"], times.local(e["last"]), e["reason"], flag))
+        yield "%-40s %4dx  last %s  (%s)%s" % (e["domain"], e["count"], times.local(e["last"]), e["reason"], flag)
 
 
 def alerts(args):
     """agentbox alerts <vm> [--json]: Alerts of the last 24 hours, without harmless
     destinations, each marked seen or not (agentbox mark-seen)"""
     from .detection import alert_view
-    ctx = check(args[0] if args else "")
-    rows = alert_view(ctx, alert_rows(proxy_journal(ctx)))
-    if "--json" in args[1:]:
-        print(json_line(rows))
-        return
-    for e in rows:
-        print("%-40s %4dx  last %s  %s%s" % (e["domain"], e["count"], times.local(e["last"]), ",".join(e["tags"]),
-                                              "  (seen)" if e["seen"] else ""))
+    ctx = check(args.positional[0])
+    return Result(alert_view(ctx, alert_rows(proxy_journal(ctx))), lambda rows: [
+        "%-40s %4dx  last %s  %s%s" % (e["domain"], e["count"], times.local(e["last"]), ",".join(e["tags"]),
+                                      "  (seen)" if e["seen"] else "") for e in rows])
 
 
 # --- Open web ------------------------------------------------------------------
@@ -134,8 +122,8 @@ def open_web(args):
     """agentbox open-web <vm> <minutes> [--json]: any public domain, for a while; not
     while the Watchlist is unreadable, because the proxy lets nothing through then"""
     from .lists import readable_watchlist
-    ctx = check(args[0] if args else "")
-    arg = args[1] if len(args) > 1 else ""
+    ctx = check(args.positional[0])
+    arg = args.positional[1]
     minutes = int(arg) if re.fullmatch(r"[0-9]{1,9}", arg) else 0
     longest = settings.load()["open_web_max_minutes"]
     if not 1 <= minutes <= longest:
@@ -143,16 +131,15 @@ def open_web(args):
     readable_watchlist()
     until = int(time.time()) + minutes * 60
     write_file(open_web_file(ctx), b"%d\n" % until)
-    done("--json" in args[2:], f"{ctx}: Open web until {time.strftime('%H:%M', time.localtime(until))}",
-         vm=ctx, open_until=until)
+    return outcome(f"{ctx}: Open web until {time.strftime('%H:%M', time.localtime(until))}", vm=ctx,
+                   open_until=until)
 
 
 def close_web(args):
     """agentbox close-web <vm> [--json]"""
-    ctx = check(args[0] if args else "")
-    f = open_web_file(ctx)
-    state_files.remove(f)
-    done("--json" in args[1:], f"{ctx}: Open web closed", vm=ctx)
+    ctx = check(args.positional[0])
+    state_files.remove(open_web_file(ctx))
+    return outcome(f"{ctx}: Open web closed", vm=ctx)
 
 
 DECLARATIONS = {

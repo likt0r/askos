@@ -401,8 +401,10 @@ def _failure_params(params):
 
 
 def known_vm(args):
-    """The first argument, if a VM of that name is registered."""
-    name = _arg(args, 0)
+    """The first argument, if a VM of that name is registered: once parsed, the first positional
+    one, wherever options such as --json stand (#277)."""
+    positional = getattr(args, "positional", None)
+    name = (positional[0] if positional else "") if positional is not None else _arg(args, 0)
     if registry.NAME.fullmatch(name) and name not in registry.RESERVED and os.path.exists(footprint.record_file(name)):
         return name
     return None
@@ -436,9 +438,13 @@ def command(cmd, raw, declaration, parse_args):
 
     try:
         args = parse_args()
+        # the VM as parsed, wherever an option stood; before the handler, as delete removes it
+        vm_before = vm_before or known_vm(args)
         what, params = declaration.describe(args) if declaration.describe else (None, {})
         yield args
     except Fail as f:
+        if hasattr(f, "parsed") and args is raw:
+            args = f.parsed                        # refused while parsed: its VM as parsed too
         if declaration.describe and what is None and hasattr(f, "parsed"):
             what, params = declaration.describe(f.parsed)
         if not _own_entry:

@@ -17,11 +17,11 @@ import os
 import re
 import time
 
-from . import classifier, footprint, list_records, options, patterns, paths, state_files, times
-from .commands import declare, json_line
+from . import classifier, footprint, list_records, patterns, paths, state_files, times
+from .commands import Result, declare, outcome
 from .entry_store import given, label
 from .errors import die
-from .network import DOMAIN, done, valid_domain
+from .network import DOMAIN, valid_domain
 from .registry import check
 from .sanitize import clean
 
@@ -53,12 +53,11 @@ def _mark_line(ref):
 
 
 def _mark_target(args):
-    """The mark asked for, ("domain", domain) or ("regex", pattern) from --regex, and whether
-    --json was given. A pattern is taken as given; mark-harmless checks a new one."""
-    positional, opts = options.parse(args)
-    if "regex" in opts:
-        return ("regex", opts["regex"]), "json" in opts
-    return ("domain", domain_arg(positional[0])), "json" in opts
+    """The mark asked for, ("domain", domain) or ("regex", pattern) from --regex. A pattern is
+    taken as given; mark-harmless checks a new one."""
+    if "regex" in args.values:
+        return "regex", args.values["regex"]
+    return "domain", domain_arg(args.positional[0])
 
 
 def domain_arg(d):
@@ -108,14 +107,10 @@ def feed_line(feeds):
 def check_domain(args):
     """agentbox check-domain <domain> [--json]: which Signals a domain has, and why"""
     domain = domain_arg(args.positional[0])
-    rep = classifier.report(domain)
-    if args.values.get("json"):
-        print(json_line(rep))
-        return
-    print(f"{domain}: {verdict(rep)}")
-    for s in rep["signals"]:
-        print(f"  {s['signal']:<13} {s['reason']}" + ("  [suppressed]" if s["suppressed"] else ""))
-    print(feed_line(rep["feeds"]))
+    return Result(classifier.report(domain), lambda rep: [
+        f"{domain}: {verdict(rep)}",
+        *(f"  {s['signal']:<13} {s['reason']}" + ("  [suppressed]" if s["suppressed"] else "") for s in rep["signals"]),
+        feed_line(rep["feeds"])])
 
 
 # --- harmless list ------------------------------------------------------------
@@ -124,21 +119,16 @@ def harmless(args):
     """agentbox harmless [--json]: the Harmless marks, domains and (with --json as
     {"domain": null, "regex": p}) Regex entries; refused: why the rules refuse a stored pattern
     (it silences nothing until removed), else null"""
-    opts = args.values
-    marks = harmless_marks()
-    if opts.get("json"):
-        print(json_line([{**patterns.both(m), "refused": patterns.refused(m)} for m in marks]))
-    else:
-        for m in marks:
-            refused = patterns.refused(m)
-            print(m.get("domain") or f"regex {clean(m['regex'], False)}"
-                  + (f"  [{refused}; it silences nothing]" if refused else ""))
+    marks = [{**patterns.both(m), "refused": patterns.refused(m)} for m in harmless_marks()]
+    return Result(marks, lambda marks: [
+        m["domain"] or f"regex {clean(m['regex'], False)}"
+        + (f"  [{m['refused']}; it silences nothing]" if m["refused"] else "") for m in marks])
 
 
 def mark_harmless(args):
     """agentbox mark-harmless <domain>|--regex PATTERN [--json]: no more Alerts for it (a
     false positive); strong Signals keep blocking it"""
-    ref, as_json = _mark_target(args)
+    ref = _mark_target(args)
     if ref[0] == "regex":
         patterns.checked(ref[1])
     f = harmless_file()
@@ -149,12 +139,12 @@ def mark_harmless(args):
             if data and not data.endswith(b"\n"):
                 data += b"\n"
             state_files.write_atomic(f, data + line + b"\n", 0o644)
-    done(as_json, f"{label(ref)} marked harmless", **given(ref))
+    return outcome(f"{label(ref)} marked harmless", **given(ref))
 
 
 def unmark_harmless(args):
     """agentbox unmark-harmless <domain>|--regex PATTERN [--json]"""
-    ref, as_json = _mark_target(args)
+    ref = _mark_target(args)
     f = harmless_file()
     if os.path.isfile(f):
         with state_files.locked(f):
@@ -163,7 +153,7 @@ def unmark_harmless(args):
             kept = [l for l in data if list_records.harmless_marks(l.decode("utf-8", "replace")) != [mark]]
             if kept != data:            # every line that reads as the mark, as the classifier reads it
                 state_files.write_atomic(f, b"".join(l + b"\n" for l in kept), 0o644)
-    done(as_json, f"{label(ref)} no longer marked harmless", **given(ref))
+    return outcome(f"{label(ref)} no longer marked harmless", **given(ref))
 
 
 # --- Alerts marked as seen ----------------------------------------------------
@@ -191,9 +181,8 @@ def alert_host(d):
 def mark_seen(args):
     """agentbox mark-seen <vm> [<domain>] [--json]: the VM's Alerts until now
     (all, or those of one destination) count as seen"""
-    ctx = check(args[0] if args else "")
-    positional, opts = options.parse(args)
-    names = positional[1:]
+    ctx = check(args.positional[0])
+    names = args.positional[1:]
     domain = alert_host(names[0]) if names else None
     now = int(time.time())
     f = footprint.seen_file(ctx)
@@ -201,8 +190,8 @@ def mark_seen(args):
         marks = {k: v for k, v in seen_marks(ctx).items() if k == "*" or v > now - SEEN_KEEP}
         marks[domain or "*"] = now
         state_files.write_json(f, marks, indent=None, sort_keys=True)
-    done(opts.get("json", False), f"{ctx}: Alerts {'for ' + domain + ' ' if domain else ''}marked as seen",
-         vm=ctx, domain=domain, seen=now)
+    return outcome(f"{ctx}: Alerts {'for ' + domain + ' ' if domain else ''}marked as seen",
+                   vm=ctx, domain=domain, seen=now)
 
 
 def alert_view(ctx, rows):

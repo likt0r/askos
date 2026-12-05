@@ -106,6 +106,18 @@ class ResultTest(DispatchTest):
         with self.assertRaises(TypeError):
             self.run_cli(self.command({"n": 1}), "thing", "--json")
 
+    def test_an_outcome_is_its_message_or_its_fields_with_the_message_last(self):
+        declarations = self.command(commands.outcome("work: x.example removed", scope="work", removed=True))
+        self.assertEqual(self.run_cli(declarations, "thing"), (0, "work: x.example removed\n", ""))
+        self.assertEqual(self.run_cli(declarations, "thing", "--json"),
+                         (0, '{"scope": "work", "removed": true, "message": "work: x.example removed"}\n', ""))
+
+    def test_text_may_be_a_generator_of_lines(self):
+        def lines(data):
+            for n in range(data["n"]):
+                yield f"line {n}"
+        self.assertEqual(self.run_cli(self.command(Result({"n": 2}, lines)), "thing"), (0, "line 0\nline 1\n", ""))
+
     def test_a_recorded_command_is_ok_after_its_result_is_printed(self):
         self.assertEqual(self.run_cli(self.command(Result({}, "done")), "thing"), (0, "done\n", ""))
         self.assertEqual(self.recorded, [("thing", "thing", "ok", None)])

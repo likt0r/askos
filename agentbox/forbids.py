@@ -40,9 +40,9 @@ import time
 from collections import Counter
 
 from . import activity, allowlist, entry_store, list_records, options, paths, proxy_log, registry, times
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .errors import Fail, die
-from .network import done, valid_domain
+from .network import valid_domain
 
 ALL = list_records.ALL
 USES_WINDOW = allowlist.USES_WINDOW
@@ -208,7 +208,7 @@ def show(args):
     """agentbox forbids [<vm>] [--json]: every Forbid, or a VM's; with remaining time and the
     connections each refused in the last 24 hours (refused_24h, null when the journal cannot be
     read)."""
-    positional, opts = options.parse(args)
+    positional = args.positional
     vm = registry.check(positional[0]) if positional else None
     entries = read()
     if vm:
@@ -222,14 +222,15 @@ def show(args):
         rows.append({**e, "expired": not in_force(e, now),
                      "remaining": None if e["expires"] is None else max(0, e["expires"] - now),
                      "refused_24h": refused})
-    if "json" in opts:
-        print(json_line(rows))
-        return
+    return Result(rows, _rows_text)
+
+
+def _rows_text(rows):
     for r in rows:
         left = ("permanent" if r["expires"] is None else "expired" if r["expired"]
                 else "until " + allowlist.until_text(r["expires"]))
         refused = "?" if r["refused_24h"] is None else f"{r['refused_24h']}x"
-        print(f"{r['domain']:<40} {r['scope']:<16} {left:<18} {refused:>6}  {r['note']}".rstrip())
+        yield f"{r['domain']:<40} {r['scope']:<16} {left:<18} {refused:>6}  {r['note']}".rstrip()
 
 
 def forbid(args):
@@ -284,8 +285,8 @@ def forbid(args):
     if unreadable is not None:
         replaced = (f"; the Allowlist cannot be read ({unreadable}), so an entry of {domain} for {vm} stays where "
                     "it is: the Forbid wins over it")
-    done("json" in opts, f"{vm}: {domain} forbidden{until}{replaced}", **e, allowlist_removed=own is not None,
-         allowlist_unreadable=unreadable)
+    return outcome(f"{vm}: {domain} forbidden{until}{replaced}", **e, allowlist_removed=own is not None,
+                   allowlist_unreadable=unreadable)
 
 
 def unforbid(args):
@@ -299,9 +300,8 @@ def unforbid(args):
             entries.remove(e)
     if e is None:
         activity.unchanged()
-        done("json" in opts, f"{vm}: {domain} is not forbidden", scope=vm, domain=domain, removed=False)
-        return
-    done("json" in opts, f"{vm}: Forbid {domain} removed", scope=vm, domain=domain, removed=True)
+        return outcome(f"{vm}: {domain} is not forbidden", scope=vm, domain=domain, removed=False)
+    return outcome(f"{vm}: Forbid {domain} removed", scope=vm, domain=domain, removed=True)
 
 
 def extend(args):
@@ -317,7 +317,7 @@ def extend(args):
         if e["expires"] is None:
             die(f"{vm}: {domain} is forbidden permanently", error="forbid_permanent", vm=vm, domain=domain)
         e["expires"] = max(e["expires"], int(time.time())) + seconds
-    done("json" in opts, f"{vm}: {domain} forbidden until {allowlist.until_text(e['expires'])}", **e)
+    return outcome(f"{vm}: {domain} forbidden until {allowlist.until_text(e['expires'])}", **e)
 
 
 def make_permanent(args):
@@ -331,7 +331,7 @@ def make_permanent(args):
         e["expires"] = None
     if was is None:
         activity.unchanged()
-    done("json" in opts, f"{vm}: {domain} forbidden permanently", **e)
+    return outcome(f"{vm}: {domain} forbidden permanently", **e)
 
 
 def set_note(args):
@@ -345,7 +345,7 @@ def set_note(args):
     with changing() as entries:
         e = _existing(entries, vm, domain)
         e["note"] = note
-    done("json" in opts, f"{vm}: note on the Forbid {domain} saved", **e)
+    return outcome(f"{vm}: note on the Forbid {domain} saved", **e)
 
 
 DECLARATIONS = {

@@ -50,11 +50,10 @@ import os
 import time
 
 from . import activity, classifier, entry_store, list_records, options, paths, patterns, proxy_log, settings
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .allowlist import MAX_NOTE
 from .detection import domain_arg, feed_line
 from .errors import Fail, die
-from .network import done
 from .sanitize import clean
 
 MAX_SOURCE = list_records.MAX_TEXT
@@ -212,7 +211,6 @@ def watchlist(args):
     cannot be read, why (unreadable) in place of its entries; the Feeds still show. A Regex
     entry the rules refuse is listed (refused) and makes it unreadable, as for the proxy,
     until it is removed."""
-    _, opts = options.parse(args)
     try:
         stored = read(WATCHLIST)
         entries, unreadable = [_shown(e) for e in _sorted(stored)], refused_watchlist(stored)
@@ -222,15 +220,15 @@ def watchlist(args):
     conf = settings.load()
     result = {"entries": entries, "unreadable": unreadable, "feeds": feeds,
               "feed_interval_hours": conf["feed_interval_hours"], "young_domain_days": conf["young_domain_days"]}
-    if "json" in opts:
-        print(json_line(result))
-        return
-    if unreadable:
-        print(f"{UNREADABLE}: {unreadable}")
-    for e in entries:
+    return Result(result, _watchlist_text)
+
+
+def _watchlist_text(result):
+    lines = [f"{UNREADABLE}: {result['unreadable']}"] if result["unreadable"] else []
+    for e in result["entries"]:
         what = e["domain"] or "regex " + clean(e["regex"], False)
-        print(f"{what:<32} {e['category']:<11} {'[refused] ' if e['refused'] else ''}{e['source']}".rstrip())
-    print(feed_line(result["feeds"]))
+        lines.append(f"{what:<32} {e['category']:<11} {'[refused] ' if e['refused'] else ''}{e['source']}".rstrip())
+    return [*lines, feed_line(result["feeds"])]
 
 
 def watch_add(args):
@@ -277,7 +275,7 @@ def watch_add(args):
                 message = f"{entry_store.label(ref)} is on the Watchlist like this already ({category})"
             else:
                 message = f"{entry_store.label(ref)} changed on the Watchlist ({category})"
-    done("json" in opts, message, **_shown(e))
+    return outcome(message, **_shown(e))
 
 
 def watch_remove(args):
@@ -295,9 +293,8 @@ def watch_remove(args):
             entries.remove(e)
     if e is None:
         activity.unchanged()
-        done("json" in opts, f"{entry_store.label(ref)} is not on the Watchlist", **entry_store.given(ref), removed=False)
-        return
-    done("json" in opts, f"{entry_store.label(ref)} removed from the Watchlist", **entry_store.given(ref), removed=True)
+        return outcome(f"{entry_store.label(ref)} is not on the Watchlist", **entry_store.given(ref), removed=False)
+    return outcome(f"{entry_store.label(ref)} removed from the Watchlist", **entry_store.given(ref), removed=True)
 
 
 def watch_set_note(args):
@@ -313,14 +310,13 @@ def watch_set_note(args):
         if e is None:
             die(f"{entry_store.label(ref)} is not on the Watchlist", error="watchlist_entry_not_found", **entry_store.param(ref))
         e["note"] = note
-    done("json" in opts, f"Note on {entry_store.label(ref)} saved", **_shown(e))
+    return outcome(f"Note on {entry_store.label(ref)} saved", **_shown(e))
 
 
 # --- the Legitimate domains ---------------------------------------------------------
 
 def legitimate(args):
     """agentbox legitimate [--json]: the Legitimate domains, the Host's and the built-in ones"""
-    _, opts = options.parse(args)
     own = read(LEGITIMATE)
     builtin = genuine()
     rows = [{**patterns.both(e), "builtin": False, "refused": _refused(LEGITIMATE, e)} for e in own
@@ -328,13 +324,14 @@ def legitimate(args):
     rows += [{"domain": d, "regex": None, "note": "", "added": None, "added_by": None, "builtin": True,
               "refused": None} for d in builtin]
     rows.sort(key=lambda e: (e["domain"] is None, e["domain"] or e["regex"]))
-    if "json" in opts:
-        print(json_line(rows))
-        return
+    return Result(rows, _legitimate_text)
+
+
+def _legitimate_text(rows):
     for r in rows:
         what = r["domain"] or "regex " + clean(r["regex"], False)
         said = "built-in" if r["builtin"] else (f"[{r['refused']}; it lifts nothing] " if r["refused"] else "") + r["note"]
-        print(f"{what:<32} {said}".rstrip())
+        yield f"{what:<32} {said}".rstrip()
 
 
 def _refuse_lifts(domain):
@@ -368,8 +365,7 @@ def legitimate_add(args):
         patterns.checked(ref[1])
     elif ref[1] in genuine():
         activity.unchanged()
-        done("json" in opts, f"{ref[1]} is built in and legitimate already", **entry_store.given(ref), builtin=True)
-        return
+        return outcome(f"{ref[1]} is built in and legitimate already", **entry_store.given(ref), builtin=True)
     with changing(LEGITIMATE) as entries:
         e = find(entries, ref)
         if e is None:
@@ -385,7 +381,7 @@ def legitimate_add(args):
             else:
                 e["note"] = note
             message = f"{entry_store.label(ref)} is legitimate already"
-    done("json" in opts, message, **patterns.both(e), builtin=False)
+    return outcome(message, **patterns.both(e), builtin=False)
 
 
 def legitimate_remove(args):
@@ -403,14 +399,12 @@ def legitimate_remove(args):
         # claudeusercontent.com) can go; the domain stays built in
         if e is None:
             die(f"{ref[1]} is built in and stays legitimate", error="builtin_entry", domain=ref[1])
-        done("json" in opts, f"{ref[1]}: the Host's entry is removed, the domain stays built in and legitimate",
-             **entry_store.given(ref), removed=True)
-        return
+        return outcome(f"{ref[1]}: the Host's entry is removed, the domain stays built in and legitimate",
+                       **entry_store.given(ref), removed=True)
     if e is None:
         activity.unchanged()
-        done("json" in opts, f"{entry_store.label(ref)} is not an added Legitimate domain", **entry_store.given(ref), removed=False)
-        return
-    done("json" in opts, f"{entry_store.label(ref)} no longer legitimate", **entry_store.given(ref), removed=True)
+        return outcome(f"{entry_store.label(ref)} is not an added Legitimate domain", **entry_store.given(ref), removed=False)
+    return outcome(f"{entry_store.label(ref)} no longer legitimate", **entry_store.given(ref), removed=True)
 
 
 def legitimate_set_note(args):
@@ -428,7 +422,7 @@ def legitimate_set_note(args):
             die(f"{entry_store.label(ref)} is not an added Legitimate domain", error="legitimate_domain_not_found",
                 **entry_store.param(ref))
         e["note"] = note
-    done("json" in opts, f"Note on {entry_store.label(ref)} saved", **patterns.both(e), builtin=False)
+    return outcome(f"Note on {entry_store.label(ref)} saved", **patterns.both(e), builtin=False)
 
 
 DECLARATIONS = {

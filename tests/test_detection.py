@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import proxy_layout  # noqa: E402
 import vm_records  # noqa: E402
 from client_hello import ACCESS_DENIED, client_hello  # noqa: E402
+from fake_journald import Journald  # noqa: E402
 from journal_writers import proxy, write_passwd  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -766,6 +767,19 @@ class SeenTest(CliTest):
         self.assertEqual(self.alerts(), {"a.example": True, "b.example": False})
         # the marks belong to this VM only
         self.assertEqual(self.seen_files(), ["alerts-seen-work.json"])
+
+    def test_json_before_the_vm(self):
+        # the VM is the first argument as parsed, not the first word (that was "No such VM: --json"),
+        # in the answer and in Activity
+        activity = Journald(os.path.join(self.root, "run", "systemd", "journal.agentbox", "socket"))
+        self.addCleanup(activity.close)
+        self.journal((-600, "a.example", "young"), (-300, "b.example", "lookalike"))
+        code, out, err = self.run_agentbox("mark-seen", "--json", "work", "a.example")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["message"], "work: Alerts for a.example marked as seen")
+        self.assertEqual(self.alerts(), {"a.example": True, "b.example": False})
+        self.assertEqual([(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM")) for e in activity.entries()],
+                         [("mark-seen", "work")])
 
     def test_an_address_in_a_form_only_a_resolver_reads_can_be_marked(self):
         # the classifier raises raw-ip for them (is_address); garbage of the same characters stays refused
