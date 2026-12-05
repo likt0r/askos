@@ -897,6 +897,14 @@ def _stamp_maintenance_timer():
 HostUnit = collections.namedtuple("HostUnit", "text pending before after enabled", defaults=((), (), False))
 
 
+def _step(step):
+    """A step of a HostUnit: systemctl's arguments, or a function to call."""
+    if callable(step):
+        step()
+    else:
+        programs.systemctl(*step)
+
+
 def _host_units(values):
     """The Host units regenerate writes (host_units.GENERATED), from the Settings, in the order
     in which what follows their change runs."""
@@ -941,14 +949,11 @@ def _apply_host_units(values):
     pending = [marker for marker in dict.fromkeys(unit.pending for unit in units.values()) if is_pending(marker)]
     changed = [unit for unit in units.values() if unit.pending in pending]
     for step in [step for unit in changed for step in unit.before]:
-        programs.systemctl(*step)
+        _step(step)
     if pending:
         programs.systemctl("daemon-reload")
     for step in [step for unit in changed for step in unit.after]:
-        if callable(step):
-            step()
-        else:
-            programs.systemctl(*step)
+        _step(step)
     for marker in pending:
         os.remove(_pending(marker))
     for name, unit in units.items():
