@@ -50,8 +50,8 @@ import sys
 import threading
 import time
 
-from . import activity, build_record, describe, footprint, hostfacts, images, lifecycle, maintenance, paths, registry
-from . import responding, times
+from . import activity, build_record, describe, footprint, host_units, hostfacts, images, lifecycle, maintenance, paths
+from . import registry, responding, times
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
@@ -63,7 +63,8 @@ RETRY = paths.tunable("AGENTBOX_WATCH_RETRY_MS", 5000) / 1000
 MAX_RETRY = max(RETRY, 300)
 BATCH = paths.tunable("AGENTBOX_WATCH_BATCH_MS", 500) / 1000
 MAX_BATCH = 200                      # Build lines per build-log event; more: truncated, the rest via build-log
-BUILD_UNIT = re.compile(r"agentbox-build@([a-z0-9-]{1,32})\.service")
+BUILD_UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "([a-z0-9-]{1,32})"))
+BUILD_UNITS = host_units.instance(host_units.BUILD, "*")     # journalctl --unit= of every Build
 GITHUB_ACTIONS = {"github.token": "issued", "github.refused": "refused", "github.error": "error"}
 ACTOR = "watch"                      # of the entry of a VM watch found not responding
 
@@ -473,7 +474,7 @@ def watch(args):
                     ["journalctl", f"--namespace={activity.NAMESPACE}", "--follow", "--output=json", "--no-pager"],
                     on_namespace, "Activity")
             _thread(_follow, "builds",
-                    ["journalctl", "--follow", "--output=json", "--no-pager", "--unit=agentbox-build@*.service"],
+                    ["journalctl", "--follow", "--output=json", "--no-pager", f"--unit={BUILD_UNITS}"],
                     lines.add, "Builds")
             _thread(lines.loop, "build-lines")
             _thread(reboot_loop, "reboot")

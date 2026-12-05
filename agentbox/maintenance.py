@@ -48,7 +48,7 @@ import re
 import sys
 import time
 
-from . import activity, generate, images, lifecycle, paths, programs, settings, state_files
+from . import activity, host_units, images, lifecycle, paths, programs, settings, state_files
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import clean
@@ -58,9 +58,6 @@ LOCK = os.path.join(paths.STATE, "maintenance")
 # the last weekly rebuild a window started ("rebuild") and of the last change of rebuild_day
 # ("rebuild_day_changed")
 RECORD = os.path.join(paths.STATE, "maintenance.json")
-TIMER = f"{generate.MAINTENANCE}.timer"
-FEEDS_UNIT = "agentbox-feeds.service"
-VERSIONS_UNIT = "agentbox-versions.service"
 START_SECONDS = 3 * 3600        # systemctl start of a step's unit; the units have time limits of their own
 POLL = paths.tunable("AGENTBOX_MAINTENANCE_POLL_SECONDS", 15)     # between two looks at the Builds
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -196,7 +193,7 @@ def rebuild_day_changed():
 
 
 def _feeds(say, begun, as_json):
-    _start(FEEDS_UNIT)
+    _start(host_units.FEEDS)
 
 
 def _versions(say, begun, as_json):
@@ -204,7 +201,7 @@ def _versions(say, begun, as_json):
     automatic update is requested by the version check's unit, with actor `timer`."""
     started = int(time.time())
     try:
-        _start(VERSIONS_UNIT)
+        _start(host_units.VERSIONS)
     finally:
         wait_for_builds(say)
     _builds_done(started, images.UPDATE, "timer")
@@ -284,7 +281,7 @@ def maintenance(args):
     by_timer = activity.actor() == "timer"
     with state_files.locked_unless_held(LOCK) as mine:
         if not mine:
-            die("a Maintenance window is running already (journalctl -fu agentbox-maintenance)",
+            die(f"a Maintenance window is running already (journalctl -fu {host_units.stem(host_units.MAINTENANCE)})",
                 error="action_failed")
         if by_timer and _turn_ran(begun):
             _skipped(say, as_json)
@@ -324,7 +321,7 @@ def _unit_file(name):
 def timer_missing():
     """Whether the Maintenance window's timer is missing on a Host regenerate set up: the Feeds'
     timer, which regenerate writes with it, is there, but not the window's."""
-    return not _unit_file(TIMER) and _unit_file(f"{generate.FEEDS}.timer")
+    return not _unit_file(host_units.MAINTENANCE_TIMER) and _unit_file(host_units.FEEDS_TIMER)
 
 
 def warnings():
@@ -335,7 +332,7 @@ def warnings():
     found = []
     if timer_missing():
         found.append({"code": "maintenance_timer_missing", "message": f"The timer of the Maintenance window "
-                      f"({TIMER}) is missing: sudo agentbox regenerate creates it"})
+                      f"({host_units.MAINTENANCE_TIMER}) is missing: sudo agentbox regenerate creates it"})
     try:
         off = not settings.load()["build_vm"]
     except Fail:

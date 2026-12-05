@@ -46,13 +46,12 @@ import sys
 import tempfile
 from getpass import getpass
 
-from . import firewall, footprint, generate, hoststeps, hostsetup, paths, programs, state_files
+from . import firewall, footprint, generate, host_units, hoststeps, hostsetup, paths, programs, state_files
 from .commands import declare
 from .errors import Fail, die
 
 MIN_PASSWORD = 16
 WEB_GROUP = "agentbox-web"
-WEB_UNIT = "agentbox-web.service"
 CONTROL_ROOM_PENDING = "control-room"      # a new Host setup the Control Room has not restarted onto
 
 NETWORK_OPTIONS = {"--bind": "bind", "--home-network": "home_network"}
@@ -401,10 +400,10 @@ def setup(args):
 
     def control_room():
         if not generate.is_pending(CONTROL_ROOM_PENDING):
-            return hoststeps.enable(WEB_UNIT)
-        programs.systemctl("enable", WEB_UNIT)
-        generate.apply_pending(CONTROL_ROOM_PENDING, "restart", WEB_UNIT)
-        return [f"{WEB_UNIT} enabled and restarted"]
+            return hoststeps.enable(host_units.WEB)
+        programs.systemctl("enable", host_units.WEB)
+        generate.apply_pending(CONTROL_ROOM_PENDING, "restart", host_units.WEB)
+        return [f"{host_units.WEB} enabled and restarted"]
 
     steps.run("Certificate and password", certificate_and_password)
     steps.run("Firewall for the home network", _firewall, new, old)

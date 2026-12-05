@@ -569,7 +569,7 @@ class FetchTimeLimitTest(unittest.TestCase):
     def test_update_now_waits_for_the_fetch_longer_than_its_unit_may_run(self):
         from unittest import mock
         sys.path.insert(0, REPO)
-        from agentbox import build_vm, generate, images, versions
+        from agentbox import build_vm, generate, host_units, images, versions
         unit = generate.VERSIONS_FETCH_SERVICE.format(program="/usr/bin/agentbox", days=2, orca="", playwright="",
                                                       timeout=versions.FETCH_SECONDS)
         self.assertIn(f"TimeoutStartSec={versions.FETCH_SECONDS}s\n", unit)
@@ -577,7 +577,7 @@ class FetchTimeLimitTest(unittest.TestCase):
         with mock.patch.object(images.programs, "systemctl", return_value=mock.Mock(returncode=0)) as systemctl, \
                 mock.patch.object(images.versions, "check") as check:
             images.version_check(lambda line: None)
-        self.assertEqual(systemctl.call_args.args, ("start", versions.FETCH_UNIT))
+        self.assertEqual(systemctl.call_args.args, ("start", host_units.VERSIONS_FETCH))
         self.assertGreater(systemctl.call_args.kwargs["timeout"], versions.FETCH_SECONDS)
         check.assert_called_once()
 

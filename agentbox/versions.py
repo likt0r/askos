@@ -81,8 +81,8 @@ import subprocess
 import sys
 import time
 
-from . import build_vm, build_ways, digests, hostfacts, paths, safeguards, scripts, settings, state_files
-from . import times
+from . import build_vm, build_ways, digests, host_units, hostfacts, paths, safeguards, scripts, settings
+from . import state_files, times
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import clean
@@ -99,7 +99,7 @@ ASAR = "resources/app.asar"
 RECORD = os.path.join(paths.STATE, "versions.json")
 AVAILABLE_DIR = os.path.join(paths.STATE, "available")      # agentbox-feeds' (StateDirectory)
 AVAILABLE = os.path.join(AVAILABLE_DIR, "available.json")
-FETCH_UNIT = "agentbox-versions-fetch.service"          # the fetch as agentbox-feeds (generate.py)
+NOT_FETCHED = f"not fetched ({host_units.VERSIONS_FETCH})"     # each version while the fetch wrote none
 # the fetch's time limit, its unit's TimeoutStartSec: a new build VM image is about 0.6 GB
 # (build_vm.DOWNLOAD_SECONDS); whoever starts the unit and waits for it waits longer
 FETCH_SECONDS = 3600
@@ -558,12 +558,12 @@ def fetched(now):
     VMs' image (build_vm.fetched), errors against FETCH_ERROR, the time; anything else is
     unknown.
     A missing, unreadable or stale file makes everything unknown."""
-    npm = {t: {"version": None, "error": "not fetched (agentbox-versions-fetch.service)"} for t in NPM}
+    npm = {t: {"version": None, "error": NOT_FETCHED} for t in NPM}
     npm["playwright"]["pin"] = None
-    orca = {"version": None, "error": "not fetched (agentbox-versions-fetch.service)", "pin": None}
-    images = {n: {"digest": None, "since": None, "error": "not fetched (agentbox-versions-fetch.service)"}
+    orca = {"version": None, "error": NOT_FETCHED, "pin": None}
+    images = {n: {"digest": None, "since": None, "error": NOT_FETCHED}
               for n in digests.NAMES}
-    vm_image = {"image": None, "error": "not fetched (agentbox-versions-fetch.service)"}
+    vm_image = {"image": None, "error": NOT_FETCHED}
     out = {"fetched": None, "package_min_age_days": None, "npm": npm, "orca": orca, "digests": images,
            "build_vm_image": vm_image}
     data = _read_untrusted(AVAILABLE)

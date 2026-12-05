@@ -82,6 +82,12 @@ class GeneratedUnitsTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             written = sorted(os.listdir(os.path.join(root, "etc", "systemd", "system")))
         patterns = generated_patterns()
+        # the Host's own units it writes are those agentbox/host_units.py names generated
+        sys.path.insert(0, REPO)
+        from agentbox import footprint, host_units
+        per_vm = [footprint.UNIT_TEMPLATES[kind].format(vm="*") for kind in footprint.UNIT_KINDS]
+        self.assertEqual([n for n in written if not any(fnmatch.fnmatchcase(n, p) for p in per_vm)],
+                         sorted(host_units.GENERATED))
         self.assertIn("agentbox-proxy-work.service", written)
         self.assertIn("agentbox-maintenance.timer", written)
         self.assertIn("agentbox-ssh-work.socket", written)

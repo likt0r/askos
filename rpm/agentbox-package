@@ -26,7 +26,7 @@ code_before=/run/agentbox-proxy-code
 restart_pending=/run/agentbox-proxy-restart
 units_dir=/etc/systemd/system
 # the unit files agentbox regenerate writes (tests/test_rpm_upgrade.py checks this list against
-# what it writes)
+# what it writes, tests/test_rpm.py against agentbox/footprint.py and agentbox/host_units.py)
 generated="agentbox-proxy-*.socket agentbox-proxy-*.service agentbox-ghvm-*.socket agentbox-ghvm-*@.service
            agentbox-claude-*.socket agentbox-claude-*@.service agentbox-gui-*.socket agentbox-gui-*@.service
            agentbox-ssh-*.socket agentbox-ssh-*@.service agentbox-maintenance.timer
