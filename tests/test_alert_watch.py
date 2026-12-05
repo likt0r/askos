@@ -86,17 +86,18 @@ class AlertWatchTest(unittest.TestCase):
             json.dump(self.journal, f)
         os.replace(tmp, os.path.join(self.dir, "journal.json"))
 
-    def line(self, message, identifier, by, age=0):
-        """A proxy line in the Activity namespace as journald stamps it for `by`, `age` seconds old."""
+    def line(self, message, identifier, by, age=0, usec=None):
+        """A proxy line in the Activity namespace as journald stamps it for `by`, `age` seconds old
+        (or at `usec`)."""
         e = {"MESSAGE": message, "SYSLOG_IDENTIFIER": identifier,
-             "__REALTIME_TIMESTAMP": str(int((time.time() - age) * 1e6)), "__CURSOR": f"c{len(self.journal)}",
+             "__REALTIME_TIMESTAMP": str(usec or int((time.time() - age) * 1e6)), "__CURSOR": f"c{len(self.journal)}",
              "PRIORITY": "6", "_FAKE_NAMESPACE": "agentbox", **by}
         self.journal.append(e)
         self.write_journal()
 
-    def alert(self, vm, host, *signals, age=0):
+    def alert(self, vm, host, *signals, age=0, usec=None):
         """An Alert of the VM's own proxy."""
-        self.line(f"[{vm}] ALERT {host} [{','.join(signals)}]", f"agentbox-proxy-{vm}", proxy(vm), age)
+        self.line(f"[{vm}] ALERT {host} [{','.join(signals)}]", f"agentbox-proxy-{vm}", proxy(vm), age, usec)
 
     def read_up_to(self, age):
         """As if an earlier run had read the journal up to `age` seconds ago."""
@@ -106,7 +107,7 @@ class AlertWatchTest(unittest.TestCase):
 
     # --- the watcher ------------------------------------------------------------------
 
-    def start(self):
+    def start(self, follower=True):
         self.err = open(os.path.join(self.dir, "alert-watch.err"), "w+")
         self.addCleanup(self.err.close)
         self.out = open(os.path.join(self.dir, "alert-watch.out"), "w+")
@@ -116,7 +117,8 @@ class AlertWatchTest(unittest.TestCase):
                                      stderr=self.err, env=self.env())
         self.addCleanup(self.stop)
         # its journalctl reports what is written after it started
-        self.until(lambda: len(self.followers()) > before, "no journal follower")
+        if follower:
+            self.until(lambda: len(self.followers()) > before, "no journal follower")
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -423,6 +425,58 @@ class LockTest(AlertWatchTest):
         self.assertEqual(self.saves(), ["priv"])
 
 
+class FollowTest(AlertWatchTest):
+    """While it runs, a journalctl that ends is followed again after the last entry it saw, and
+    one that cannot follow yet is tried again less and less often (journal_follow, #275)."""
+
+    def warnings(self, start):
+        return [line for line in self.stderr().splitlines() if line.startswith(f"agentbox alert-watch: {start}")]
+
+    def test_a_journalctl_that_ends_is_followed_again_after_the_last_entry(self):
+        self.start()
+        self.alert("work", "exfil.example", "exfil")
+        self.paused("work")
+        self.assertEqual(self.run_agentbox("start", "work")[0], 0)      # the owner resumed it
+        subprocess.run(["pkill", "-f", "-P", str(self.proc.pid), "fake_journalctl.py.*--follow"])
+        self.alert("priv", "exfil.example", "exfil")             # while journalctl is down, or after
+        self.paused("priv")
+        time.sleep(QUIET)
+        self.assertEqual(self.saves(), ["work", "priv"])           # work's Alert not read again
+        first, again = self.followers()
+        self.assertEqual(again, [*first[:-1], "--after-cursor=c0"])
+        self.assertEqual(self.warnings("journalctl ends"),
+                         ["agentbox alert-watch: journalctl ends (exit -15), next attempt in 0.4 s"])
+
+    def test_without_the_proxies_user_it_tries_again_less_and_less_often(self):
+        with open(self.path("etc/passwd"), "w") as f:
+            f.write("root:x:0:0:root:/root:/bin/bash\n")
+        self.start(follower=False)
+        self.until(lambda: len(self.warnings("no user")) >= 3, "not three attempts")
+        self.assertEqual(self.warnings("no user")[:3],
+                         [f"agentbox alert-watch: no user agentbox-proxy, no proxy logs, next attempt in {d} s"
+                          for d in ("0.2", "0.4", "0.8")])
+        self.assertEqual(self.followers(), [])
+        # an Alert from before the user exists is read once it does (from its start on)
+        self.alert("work", "exfil.example", "exfil")
+        write_passwd(self.root)
+        self.paused("work")
+        [argv] = self.followers()
+        self.assertTrue(argv[-1].startswith("--since=@"), argv)
+
+    def test_a_journalctl_that_ends_at_once_is_tried_again_less_and_less_often(self):
+        self.scenario(journalctl_exit=1)
+        self.start(follower=False)
+        self.until(lambda: len(self.warnings("journalctl ends")) >= 2, "not two attempts")
+        self.alert("work", "exfil.example", "exfil")             # read once journalctl runs
+        self.assertEqual(self.warnings("journalctl ends")[:2],
+                         [f"agentbox alert-watch: journalctl ends (exit 1), next attempt in {d} s"
+                          for d in ("0.4", "0.8")])
+        self.scenario()
+        self.paused("work")
+        # without a cursor every attempt reads from the watcher's start on
+        self.assertTrue(all(argv[-1].startswith("--since=@") for argv in self.followers()), self.followers())
+
+
 class RestartTest(AlertWatchTest):
     def test_a_restarted_watcher_goes_on_after_the_last_alert_it_read(self):
         self.start()
@@ -437,6 +491,22 @@ class RestartTest(AlertWatchTest):
         self.assertEqual(self.saves(), ["work", "priv"])
         self.assertEqual(self.describe("work")["state"], "starting")      # resumed, not paused again
         self.assertTrue(self.followers()[-1][-1].startswith("--since=@"))
+
+    def test_none_of_the_alerts_read_before_is_read_again(self):
+        """--since takes seconds: the run before read two Alerts in the second it ended in; both
+        come again, and both are passed over until the first entry that counts (journal_follow.PASSED)."""
+        second = (int(time.time()) - 5) * 10**6
+        vm_records.write(self.root, vm_records.record("lab", 3))
+        self.alert("work", "exfil.example", "exfil", usec=second + 100_000)
+        self.alert("lab", "exfil.example", "exfil", usec=second + 200_000)
+        with open(self.path("var/lib/agentbox/alert-watch.json"), "w") as f:
+            json.dump({"last": second + 200_000}, f)
+        self.start()
+        self.assertEqual(self.followers()[0][-1], f"--since=@{second // 10**6}")
+        self.alert("priv", "exfil.example", "exfil")             # the sentinel
+        self.paused("priv")
+        time.sleep(QUIET)
+        self.assertEqual(self.saves(), ["priv"])
 
     def test_it_ends_on_sigterm(self):
         self.start()
