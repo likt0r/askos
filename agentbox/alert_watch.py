@@ -39,13 +39,12 @@ import json
 import os
 import re
 import signal
-import subprocess
 import sys
 import threading
 import time
 
-from . import activity, footprint, paths, programs, proxy_log, registry, responding, settings, state_files, states
-from . import times, virsh
+from . import activity, footprint, journal_follow, paths, programs, proxy_log, registry, responding, settings
+from . import state_files, states, times, virsh
 from .commands import declare
 from .errors import Fail, die
 from .list_records import STRONG
@@ -56,13 +55,11 @@ PROXY = "agentbox-proxy-"            # the identifier of a VM's proxy, before th
 MAX_AGE = 600                        # seconds: an older Alert pauses nothing
 STATE_FILE = os.path.join(paths.STATE, "alert-watch.json")
 RETRY = paths.tunable("AGENTBOX_ALERT_WATCH_RETRY_MS", 5000) / 1000
-MAX_RETRY = 300
 SIGNAL = re.compile(r"[a-z][a-z0-9-]{0,31}")
 MAX_SIGNALS = 16
 MAX_HOST = 253
 
 _lock = threading.Lock()             # stderr
-_child = None                        # the follower's journalctl
 
 
 def warn(text):
@@ -225,73 +222,44 @@ def handle(e, pauses, now=None):
 
 def follow(pauses):
     """Follow the proxies' Alert lines for ever (journalctl --follow); after an end, again
-    after the last entry seen."""
-    global _child
+    after the last entry seen (journal_follow)."""
     # a first run reads from its start on, also after a journalctl that ended before any line
-    cursor, last, delay = None, _last() or int(time.time() * 1e6), RETRY
-    while True:
-        started = time.monotonic()
+    last = _last() or int(time.time() * 1e6)
+
+    def argv(cursor):
         users = activity.proxy_user_matches()
         if not users:
-            warn(f"no user {activity.PROXY_USER}, no proxy logs, next attempt in {delay:g} s")
-            time.sleep(delay)
-            delay = min(delay * 2, MAX_RETRY)
-            continue
+            raise journal_follow.Later(f"no user {activity.PROXY_USER}, no proxy logs")
         if cursor:
             where = [f"--after-cursor={cursor}"]
         else:                                # read up to then (or started then), within MAX_AGE
             where = [f"--since=@{max(int(last // 10**6), int(time.time()) - MAX_AGE)}"]
-        argv = ["journalctl", f"--namespace={activity.NAMESPACE}", "--follow", "--output=json", "--no-pager",
+        return ["journalctl", f"--namespace={activity.NAMESPACE}", "--follow", "--output=json", "--no-pager",
                 f"--grep={proxy_log.grep('ALERT')}", *users, *where]
+
+    def take(e):
+        nonlocal last
+        usec = times.journal_usec(e)
+        if not follower.cursor and usec is not None and usec <= last:
+            return journal_follow.PASSED     # read by the run before
+        pausing = False
         try:
-            p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        except OSError as e:
-            warn(f"journalctl does not start ({e.strerror or e}), next attempt in {delay:g} s")
-            time.sleep(delay)
-            delay = min(delay * 2, MAX_RETRY)
-            continue
-        _child = p
-        try:
-            for raw in p.stdout:
-                try:
-                    e = json.loads(raw)
-                except ValueError:
-                    continue
-                if not isinstance(e, dict):
-                    continue
-                usec = times.journal_usec(e)
-                if not cursor and usec is not None and usec <= last:
-                    continue                 # read by the run before
-                c = field(e, "__CURSOR", limit=512)
-                if c:
-                    cursor = c
-                try:
-                    pausing = handle(e, pauses)
-                except Exception as ex:      # one odd entry must not end the watcher
-                    pausing = False
-                    warn(f"entry skipped ({type(ex).__name__})")
-                if usec is not None and usec > last:
-                    last = usec
-                    if pausing:              # a restart reads weak ones again, which pause nothing
-                        _keep(usec)
-                untrusted = activity.untrusted_warning()
-                if untrusted:
-                    warn(untrusted)
+            pausing = handle(e, pauses)      # an exception: the entry skipped (journal_follow), read all the same
         finally:
-            code = p.wait()
-            _child = None
-        delay = RETRY if time.monotonic() - started > 60 else min(delay * 2, MAX_RETRY)
-        warn(f"journalctl ends (exit {code}), next attempt in {delay:g} s")
-        time.sleep(delay)
+            if usec is not None and usec > last:
+                last = usec
+                if pausing:                  # a restart reads weak ones again, which pause nothing
+                    _keep(usec)
+            untrusted = activity.untrusted_warning()
+            if untrusted:
+                warn(untrusted)
+
+    follower = journal_follow.Follower(argv, take, warn=warn, retry=RETRY)
+    follower.run()
 
 
 def _end(signum, frame):
-    child = _child                   # no lock: the handler may interrupt a holder of _lock
-    if child is not None:
-        try:
-            child.terminate()
-        except OSError:
-            pass
+    journal_follow.end_children()    # no lock: the handler may interrupt a holder of _lock
     os._exit(0)
 
 
