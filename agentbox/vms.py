@@ -49,7 +49,7 @@ import time
 
 from . import activity, allowlist, footprint, generate, images, lifecycle, paths, registry, settings, state_files
 from . import options, ssh_access, states, times, virsh, vm_change, vmenv
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .credentials import OWNER
 from .errors import Fail, die
 from .registry import dom
@@ -177,10 +177,11 @@ def _known(lookup, name):
         return False
 
 
-def create(args):
+def create(args, say):
     """agentbox create <vm> [--image I] [--memory-mib N] [--data-disk-gib N]
     [--container-image-cleanup on|off] [--container-image-cleanup-days N] [--owner O]...
-    [--copy-allowlist-from VM] [--copy-ssh-keys-from VM] [--json]"""
+    [--copy-allowlist-from VM] [--copy-ssh-keys-from VM] [--json]: says its progress; the said
+    lines are the "message" of its result (cli.show)"""
     positional, opts = options.parse(args)
     name = _new_name(positional[0])
     defaults = settings.load()     # the defaults for new VMs (Settings)
@@ -194,7 +195,6 @@ def create(args):
     owners = _owners(opts.get("owner", []))
     source = opts.get("copy-allowlist-from")
     ssh_source = opts.get("copy-ssh-keys-from")
-    say, lines = lifecycle.reporter("json" in opts)
     with state_files.locked(paths.REGISTRY):
         records = registry.all_records()         # a broken registry stops create, as it stops regenerate
         generate.ports_free()                    # so does a service holding the resolver's or the proxy's ports
@@ -248,32 +248,28 @@ def create(args):
     for line in generate.report(result):
         say(line)
     say(f"{name} created. Pair with: agentbox pair {name} (starts the VM)")
-    if "json" in opts:
-        print(json_line({"vm": name, **{k: rec[k] for k in ("network", "orca_port", "image", "memory_mib",
-                                                             "data_disk_gib", "container_image_cleanup",
-                                                             "container_image_cleanup_days", "github_owners")},
-                         "allowlist_from": source, "ssh_keys_from": ssh_source,
-                         "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
-                                      for k in keys],
-                         "message": lifecycle.message(lines)}))
+    return Result({"vm": name, **{k: rec[k] for k in ("network", "orca_port", "image", "memory_mib",
+                                                     "data_disk_gib", "container_image_cleanup",
+                                                     "container_image_cleanup_days", "github_owners")},
+                   "allowlist_from": source, "ssh_keys_from": ssh_source,
+                   "ssh_keys": [{"fingerprint": k["fingerprint"], "name": k["name"], "type": k["type"]}
+                                for k in keys]})
 
 
 # --- delete ------------------------------------------------------------------
 
-def delete(args):
-    """agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]"""
+def delete(args, say):
+    """agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]: says its progress, as
+    create does"""
     positional, opts = options.parse(args)
     name = positional[0]
     if not registry.NAME.fullmatch(name):
         die("No such VM: " + clean(name, False)[:40], error="vm_not_found", vm=clean(name, False)[:40])
     if opts.get("confirm") != name:
         die(f"deleting only with --confirm {name}", error="confirmation_required", vm=name)
-    say, lines = lifecycle.reporter("json" in opts)
     data, archive, resumed = footprint.delete(name, "delete-data-disk" in opts, say)
     say(f"{name} deleted")
-    if "json" in opts:
-        print(json_line({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed,
-                         "message": lifecycle.message(lines)}))
+    return Result({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed})
 
 
 # --- set-memory --------------------------------------------------------------
@@ -282,7 +278,7 @@ def set_memory(args):
     """agentbox set-memory <vm> <mib> [--json]: the VM's memory limit, from 1024 MiB up to
     the Host's memory; applies at the VM's next start, so a running VM at its next
     Restart or Reset. Refused while the VM is paused."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name = registry.check(positional[0])
     memory = _whole(positional[1], "memory limit (MiB)", MIN_MEMORY_MIB, _host_memory_mib(), "invalid_memory")
     # the registry lock: no regenerate defines the domain meanwhile; the lifecycle lock: no Pause,
@@ -307,11 +303,8 @@ def set_memory(args):
     else:
         message = (f"{what}, applies from the next Restart (agentbox restart {name}) or Reset; "
                    f"until then the running VM keeps its memory")
-    if "json" in opts:
-        print(json_line({"vm": name, "memory_mib": memory, "previous_mib": before, "changed": changed,
-                         "state": state, "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, memory_mib=memory, previous_mib=before, changed=changed, state=state,
+                   applies=applies)
 
 
 # --- set-container-image-cleanup ----------------------------------------------
@@ -344,14 +337,9 @@ def set_container_cleanup(args):
     was = f"after {before_days} days" if before_on else f"off, {before_days} days"
     message = (f"{name}: Container image cleanup stays {_cleanup_text(*now)}" if not changed else
                f"{name}: Container image cleanup {_cleanup_text(*now)} (was {was})")
-    if "json" in opts:
-        print(json_line({"vm": name, "container_image_cleanup": now[0],
-                         "container_image_cleanup_days": now[1],
-                         "previous": {"container_image_cleanup": before_on,
-                                      "container_image_cleanup_days": before_days},
-                         "changed": changed, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, container_image_cleanup=now[0], container_image_cleanup_days=now[1],
+                   previous={"container_image_cleanup": before_on, "container_image_cleanup_days": before_days},
+                   changed=changed)
 
 
 # --- VM variables ------------------------------------------------------------
@@ -409,16 +397,13 @@ def _applies_message(name, said, applies, defined, what):
             f"until then the VM keeps the {what} it started with")
 
 
-def _env_answer(name, opts, before, after, state, applies, defined, what):
+def _env_answer(name, before, after, state, applies, defined, what):
+    """The result of set-env and unset-env."""
     said = f"{name}: VM variables unchanged" if applies is None else f"{name}: {what}"
     if applies is None:
         activity.unchanged()
-    message = _applies_message(name, said, applies, defined, "VM variables")
-    if "json" in opts:
-        print(json_line({"vm": name, "env": after, "changed": applies is not None, "state": state,
-                         "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(_applies_message(name, said, applies, defined, "VM variables"), vm=name, env=after,
+                   changed=applies is not None, state=state, applies=applies)
 
 
 def set_env(args):
@@ -429,45 +414,46 @@ def set_env(args):
     given = vmenv.pairs(positional[1:])
     replace = "replace" in opts
     result = _change_env(name, lambda env: dict(given) if replace else {**env, **given})
-    _env_answer(name, opts, *result, _what(*result[:2]))
+    return _env_answer(name, *result, _what(*result[:2]))
 
 
 def unset_env(args):
     """agentbox unset-env <vm> NAME [NAME ...] [--json]: remove VM variables; names the VM
     does not have change nothing."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name = registry.check(positional[0])
     names = [vmenv.valid_name(n) for n in positional[1:]]
     result = _change_env(name, lambda env: {k: v for k, v in env.items() if k not in names})
-    _env_answer(name, opts, *result, _what(*result[:2]))
+    return _env_answer(name, *result, _what(*result[:2]))
 
 
 def env(args):
     """agentbox env <vm> [--json]: the VM's VM variables, names and values, and the names of its
     secrets, never their values."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name = registry.check(positional[0])
     rec = registry.load(name)
     variables, secrets = rec.get("env", {}), registry.secrets(rec)
-    refused, secrets_refused = vmenv.refused(variables), vmenv.refused(dict.fromkeys(secrets))
-    if "json" in opts:
-        print(json_line({"vm": name, "env": variables, "refused": refused, "secrets": secrets,
-                         "secrets_refused": secrets_refused}))
-        return
+    return Result({"vm": name, "env": variables, "refused": vmenv.refused(variables), "secrets": secrets,
+                   "secrets_refused": vmenv.refused(dict.fromkeys(secrets))}, _env_text)
+
+
+def _env_text(found):
+    name, variables, secrets = found["vm"], found["env"], found["secrets"]
     if not variables and not secrets:
-        print(f"{name}: no VM variables and no secrets")
+        yield f"{name}: no VM variables and no secrets"
         return
     # one line each; the values are text without line breaks (vmenv.check_value)
     for n, v in variables.items():
-        print(f"{n}={clean(v, False)}")
+        yield f"{n}={clean(v, False)}"
     for n in secrets:
-        print(f"{n} (secret, its value is not shown)")
-    for n in refused:
-        print(f"{name}: {n} is not passed on to the VM: a Safeguard or Agent Box itself sets or reads it "
-              f"(agentbox unset-env {name} {n} removes it)")
-    for n in secrets_refused:
-        print(f"{name}: the secret {n} is not passed on to the VM: a Safeguard or Agent Box itself sets or "
-              f"reads it (agentbox unset-secret {name} {n} removes it)")
+        yield f"{n} (secret, its value is not shown)"
+    for n in found["refused"]:
+        yield (f"{name}: {n} is not passed on to the VM: a Safeguard or Agent Box itself sets or reads it "
+               f"(agentbox unset-env {name} {n} removes it)")
+    for n in found["secrets_refused"]:
+        yield (f"{name}: the secret {n} is not passed on to the VM: a Safeguard or Agent Box itself sets or "
+               f"reads it (agentbox unset-secret {name} {n} removes it)")
 
 
 # --- Secrets per VM ----------------------------------------------------------
@@ -549,18 +535,14 @@ def _change_secrets(name, edit):
     return before, after, written, defined, state
 
 
-def _secret_answer(name, opts, secrets, changed, defined, state, said):
-    """The answer of set-secret and unset-secret: names only, never a value."""
+def _secret_answer(name, secrets, changed, defined, state, said):
+    """The result of set-secret and unset-secret: names only, never a value."""
     applies = vm_change.applies(state, changed or defined == "domain")
     if applies is None:
         activity.unchanged()
     message = _applies_message(name, f"{name}: {said}" if applies else f"{name}: secrets unchanged", applies,
                                defined, "secrets")
-    if "json" in opts:
-        print(json_line({"vm": name, "secrets": secrets, "changed": applies is not None, "state": state,
-                         "applies": applies, "message": message}))
-    else:
-        print(message)
+    return outcome(message, vm=name, secrets=secrets, changed=applies is not None, state=state, applies=applies)
 
 
 def set_secret(args):
@@ -581,20 +563,20 @@ def set_secret(args):
         return after, {**values, secret: value}
 
     _, after, _, defined, state = _change_secrets(name, change)
-    _secret_answer(name, opts, after, True, defined, state, f"secret {secret} set")
+    return _secret_answer(name, after, True, defined, state, f"secret {secret} set")
 
 
 def unset_secret(args):
     """agentbox unset-secret <vm> NAME [--json]: remove a secret, its name and its value; a name
     the VM does not have changes nothing."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name = registry.check(positional[0])
     secret = vmenv.valid_name(positional[1], vmenv.SECRET)
     before, after, written, defined, state = _change_secrets(
         name, lambda rec, names, values: ([n for n in names if n != secret],
                                           {k: v for k, v in values.items() if k != secret}))
-    _secret_answer(name, opts, after, before != after or written, defined, state,
-                   f"secret {secret} removed" if secret in before else "secrets written again")
+    return _secret_answer(name, after, before != after or written, defined, state,
+                          f"secret {secret} removed" if secret in before else "secrets written again")
 
 
 DECLARATIONS = {
@@ -602,7 +584,7 @@ DECLARATIONS = {
                       options={"image": True, "memory-mib": True, "data-disk-gib": True, "owner": options.MANY,
                                "container-image-cleanup": True, "container-image-cleanup-days": True,
                                "copy-allowlist-from": True, "copy-ssh-keys-from": True, "json": False},
-                      control_room=True, option_exit=1,
+                      control_room=True, option_exit=1, says=True,
                       describe=lambda a: activity.said(
                           "Create the VM" + (f" with Image {activity.name(a.values.get('image'), settings.IMAGE)}"
                                              if activity.name(a.values.get("image"), settings.IMAGE) else ""),
@@ -612,7 +594,7 @@ DECLARATIONS = {
                       arguments=("<vm>",)),
     "delete": declare(delete, "agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]",
                       options={"confirm": True, "delete-data-disk": False, "json": False}, control_room=True,
-                      option_exit=1,
+                      option_exit=1, says=True,
                        describe=lambda a: activity.said("Delete the VM and its Data disk", delete_data_disk=True)
                        if "delete-data-disk" in a.values else activity.said("Delete the VM"),
                       help=("\n"

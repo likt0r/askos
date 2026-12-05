@@ -344,7 +344,10 @@ class CreateTest(VmsTest):
         self.scenario(virt_install_fails=["agentbox-lab", "agentbox-lab2"])
         code, out, err = self.run_agentbox("create", "lab2", "--json")
         self.assertEqual((code, out), (1, ""))
-        said = json.loads(err)
+        # the progress up to the failure as text first, then the failure as the last line (cli.Say)
+        *progress, last = err.splitlines()
+        self.assertEqual(progress[0], "lab2: entered into the registry (network 4, Orca port 6804)")
+        said = json.loads(last)
         self.assertEqual((said["error"], said["params"]["vm"]), ("action_failed", "lab2"))
         self.assertIn("virt-install failed", said["message"])
         self.assertIn("\nlab2 is registered, but not completely set up: agentbox regenerate finishes it",
