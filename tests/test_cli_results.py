@@ -1,0 +1,284 @@
+"""What the dispatcher (cli.main) does with a handler's result (issue #277): a handler returns a
+Result, which the dispatcher prints as text or, with --json, as one line of JSON; a handler that
+returns None printed itself. A command that reports progress gets `say`, whose lines are printed
+at once in text mode and become the "message" of its JSON result; a failure after progress still
+shows them. A declaration may name its positional arguments; the dispatcher then checks their
+number and refuses another with "usage: <usage>".
+
+The commands here are made up for the test and run in this process; agentbox version is the one
+real command that returns its Result (tests/test_version.py).
+
+Run from the repo root: python3 -m unittest discover -s tests
+"""
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from agentbox import cli, commands  # noqa: E402
+from agentbox.commands import Result, declare  # noqa: E402
+from agentbox.errors import Fail  # noqa: E402
+
+
+NONE = object()          # a handler of SayTest.command that returns None
+
+
+class DispatchTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.recorded = []
+        for patch in (mock.patch.object(cli.os, "geteuid", return_value=0),
+                      mock.patch.object(cli.paths, "ROOT", True),
+                      mock.patch.object(cli.activity, "known_vm", return_value=None),
+                      mock.patch.object(cli.activity, "record", side_effect=self.record)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def record(self, kind, action, description, vm=None, outcome="ok", **fields):
+        self.recorded.append((action, description, outcome, fields.get("error")))
+
+    def run_cli(self, declarations, *argv):
+        """(exit code, stdout, stderr) of agentbox <argv> with these commands added."""
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with mock.patch.object(cli, "DECLARATIONS", {**cli.DECLARATIONS, **declarations}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(list(argv))
+        finally:
+            self.streams = (out.getvalue(), err.getvalue())     # also when the run raised
+        return code, out.getvalue(), err.getvalue()
+
+
+class ResultTest(DispatchTest):
+    def command(self, result, **facts):
+        def handler(parsed):
+            self.calls.append(parsed)
+            return result
+        return {"thing": declare(handler, "agentbox thing [--note TEXT] [--json]",
+                                 options={"note": True, "json": False}, **facts)}
+
+    def test_a_result_is_printed_as_its_text(self):
+        for text, shown in (("one line", "one line\n"), (["two", "lines"], "two\nlines\n"),
+                            (("a", "tuple"), "a\ntuple\n"), ("", "\n"), (None, ""),
+                            (lambda data: f"{data['n']} things", "3 things\n"),
+                            (lambda data: [f"{i}" for i in range(data["n"])], "0\n1\n2\n")):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_cli(self.command(Result({"n": 3}, text)), "thing"), (0, shown, ""))
+
+    def test_with_json_the_data_as_one_line_without_escaping_non_ascii(self):
+        text = mock.Mock(return_value="not shown")
+        code, out, err = self.run_cli(self.command(Result({"name": "Grüße ✓", "n": [1, None]}, text)),
+                                      "thing", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, '{"name": "Grüße ✓", "n": [1, null]}\n')
+        text.assert_not_called()
+        # a list is data as well
+        self.assertEqual(self.run_cli(self.command(Result([1, 2], "1 2")), "thing", "--json"), (0, "[1, 2]\n", ""))
+
+    def test_text_or_json_is_decided_by_the_command_s_parsed_arguments(self):
+        # the note "--json" is the value of --note, not the flag
+        declarations = self.command(Result({"n": 1}, "text"))
+        self.assertEqual(self.run_cli(declarations, "thing", "--note", "--json"), (0, "text\n", ""))
+        self.assertEqual(self.calls[-1].values, {"note": "--json"})
+        self.assertEqual(self.run_cli(declarations, "thing", "--note=x", "--json"), (0, '{"n": 1}\n', ""))
+        self.assertEqual(self.run_cli(declarations, "--actor", "me", "thing", "--json"), (0, '{"n": 1}\n', ""))
+
+    def test_none_means_the_handler_printed_itself(self):
+        def handler(parsed):
+            print("printed by the handler")
+        declarations = {"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}
+        for argv in (["thing"], ["thing", "--json"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(declarations, *argv), (0, "printed by the handler\n", ""))
+
+    def test_the_handler_gets_no_say_unless_it_says_progress(self):
+        def handler(parsed, *more):
+            self.calls.append(more)
+        self.run_cli({"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}, "thing")
+        self.assertEqual(self.calls, [()])
+
+    def test_anything_else_than_a_result_is_a_mistake(self):
+        with self.assertRaises(TypeError):
+            self.run_cli(self.command({"n": 1}), "thing", "--json")
+
+    def test_a_recorded_command_is_ok_after_its_result_is_printed(self):
+        self.assertEqual(self.run_cli(self.command(Result({}, "done")), "thing"), (0, "done\n", ""))
+        self.assertEqual(self.recorded, [("thing", "thing", "ok", None)])
+
+    def test_a_failure_prints_no_result(self):
+        def handler(parsed):
+            raise Fail("No such VM: x", error="vm_not_found", vm="x")
+        declarations = {"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}
+        self.assertEqual(self.run_cli(declarations, "thing"), (1, "", "agentbox: No such VM: x\n"))
+        code, out, err = self.run_cli(declarations, "thing", "--json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(json.loads(err), {"error": "vm_not_found", "message": "No such VM: x",
+                                           "params": {"vm": "x"}})
+
+
+class SayTest(DispatchTest):
+    def command(self, *lines, result=None, fail=None):
+        """A command that says these lines, then fails with `fail` or returns its result."""
+        def handler(parsed, say):
+            for line in lines:
+                say(line)
+            if fail:
+                raise fail
+            if result is NONE:
+                return None
+            return Result({"vm": "work"}, "result text") if result is None else result
+        return {"step": declare(handler, "agentbox step [--json]", options={"json": False}, says=True)}
+
+    def test_text_prints_each_line_at_once_then_the_result(self):
+        printed = []
+
+        def handler(parsed, say):
+            say("first")
+            printed.append(sys.stdout.getvalue())
+            say("second")
+            return Result({}, "done")
+        declarations = {"step": declare(handler, "agentbox step [--json]", options={"json": False}, says=True)}
+        self.assertEqual(self.run_cli(declarations, "step"), (0, "first\nsecond\ndone\n", ""))
+        self.assertEqual(printed, ["first\n"])
+
+    def test_json_has_the_lines_as_message_and_prints_none_of_them(self):
+        code, out, err = self.run_cli(self.command("stopped", "System disk replaced"), "step", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.count("\n"), 1, out)
+        self.assertEqual(json.loads(out), {"vm": "work", "message": "stopped\nSystem disk replaced"})
+        # without a line the message is null, as the commands' "message" has it
+        self.assertEqual(json.loads(self.run_cli(self.command(), "step", "--json")[1]),
+                         {"vm": "work", "message": None})
+
+    def test_a_command_that_says_returns_a_dict_without_message(self):
+        for result in (Result([1]), Result({"message": "mine"})):
+            with self.subTest(result=result), self.assertRaises(TypeError):
+                self.run_cli(self.command("x", result=result), "step", "--json")
+
+    def test_a_failure_after_progress_still_shows_the_progress(self):
+        fail = Fail("work: Orca does not answer", 4, error="action_failed", vm="work")
+        declarations = self.command("stopped", "started", fail=fail)
+        self.assertEqual(self.run_cli(declarations, "step"),
+                         (4, "stopped\nstarted\n", "agentbox: work: Orca does not answer\n"))
+        # with --json the lines go to stderr before the failure, which stays its last line
+        code, out, err = self.run_cli(declarations, "step", "--json")
+        self.assertEqual((code, out), (4, ""))
+        *before, last = err.splitlines()
+        self.assertEqual(before, ["stopped", "started"])
+        self.assertEqual(json.loads(last), {"error": "action_failed", "message": "work: Orca does not answer",
+                                            "params": {"vm": "work"}})
+        self.assertEqual([r[2:] for r in self.recorded], [("failed", "action_failed")] * 2)
+
+    def test_a_failure_before_any_progress_is_only_the_failure(self):
+        declarations = self.command(fail=Fail("nope", error="action_failed"))
+        code, out, err = self.run_cli(declarations, "step", "--json")
+        self.assertEqual((code, out, err.count("\n")), (1, "", 1))
+
+    def test_an_unexpected_error_after_progress_shows_it_as_well(self):
+        # what was said goes out before the error: on stderr with --json, on stdout in text mode
+        declarations = self.command("stopped", fail=OSError(5, "Input/output error"))
+        for argv, streams in ((("step", "--json"), ("", "stopped\n")), (("step",), ("stopped\n", ""))):
+            with self.subTest(argv=argv):
+                with self.assertRaises(OSError):
+                    self.run_cli(declarations, *argv)
+                self.assertEqual(self.streams, streams)
+
+    def test_a_command_that_says_returns_its_result(self):
+        for argv in (("step", "--json"), ("step",)):
+            with self.subTest(argv=argv), self.assertRaises(TypeError):
+                self.run_cli(self.command("stopped", result=NONE), *argv)
+
+    def test_an_interrupt_after_progress_shows_it_as_well(self):
+        declarations = self.command("stopped", fail=KeyboardInterrupt())
+        self.assertEqual(self.run_cli(declarations, "step", "--json"), (130, "", "stopped\n"))
+        self.assertEqual(self.run_cli(declarations, "step"), (130, "stopped\n", ""))
+
+
+class ArityTest(DispatchTest):
+    USAGE = "agentbox copy <vm> <folder> [<target>] [--json]"
+
+    def command(self, arguments, usage=USAGE, **facts):
+        def handler(parsed):
+            self.calls.append(parsed.positional)
+            return Result({}, "ok")
+        return {"copy": declare(handler, usage, options={"json": False}, arguments=arguments, **facts)}
+
+    def test_the_declared_number_of_arguments_runs_the_handler(self):
+        declarations = self.command(("<vm>", "<folder>", "[<target>]"))
+        for argv in (["work", "src"], ["work", "src", "dst"], ["work", "--json", "src"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(declarations, "copy", *argv)[0], 0)
+        self.assertEqual(self.calls, [("work", "src"), ("work", "src", "dst"), ("work", "src")])
+
+    def test_another_number_is_the_usage_the_same_way_for_every_command(self):
+        declarations = self.command(("<vm>", "<folder>", "[<target>]"))
+        for argv in ([], ["work"], ["work", "src", "dst", "more"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(declarations, "copy", *argv),
+                                 (2, "", f"agentbox: usage: {self.USAGE}\n"))
+                code, out, err = self.run_cli(declarations, "copy", *argv, "--json")
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(json.loads(err), {"error": "invalid_argument", "message": f"usage: {self.USAGE}",
+                                                   "params": {}})
+        self.assertEqual(self.calls, [])
+
+    def test_the_exit_code_is_the_command_s_option_exit(self):
+        declarations = self.command(("<vm>",), "agentbox copy <vm> [--json]", option_exit=1)
+        self.assertEqual(self.run_cli(declarations, "copy"), (1, "", "agentbox: usage: agentbox copy <vm> [--json]\n"))
+
+    def test_repeated_and_optional_arguments(self):
+        cases = {("<vm>", "<owner>..."): ([1], [2, 3, 9]), ("[<vm>...]",): ([], [0, 1, 7]),
+                 ("[<vm>]...",): ([], [0, 4]), ("[<vm|all>]",): ([2], [0, 1]), (): ([1], [0]),
+                 ("<vm>", "on|off"): ([1, 3], [2])}
+        for arguments, (refused, taken) in cases.items():
+            declarations = self.command(arguments, "agentbox copy " + " ".join(arguments))
+            for n in refused + taken:
+                with self.subTest(arguments=arguments, n=n):
+                    code = self.run_cli(declarations, "copy", *[f"a{i}" for i in range(n)])[0]
+                    self.assertEqual(code, 2 if n in refused else 0)
+
+    def test_arguments_before_the_options_count(self):
+        # option_offset: the VM comes first, then only options (agentbox logs <vm> ...)
+        declarations = self.command(("<vm>",), "agentbox copy <vm> [--json]", option_offset=1, positional=False)
+        self.assertEqual(self.run_cli(declarations, "copy", "work", "--json"), (0, "{}\n", ""))
+        self.assertEqual(self.run_cli(declarations, "copy")[0], 2)
+
+    def test_undeclared_arguments_are_the_handler_s_own(self):
+        declarations = self.command(None)
+        for n in (0, 5):
+            self.assertEqual(self.run_cli(declarations, "copy", *["x"] * n)[0], 0)
+
+    def test_a_refusal_is_recorded_with_the_command_s_description(self):
+        declarations = self.command(("<vm>",), "agentbox copy <vm> [--json]",
+                                    describe=lambda parsed: (f"Copy {len(parsed.positional)}", {}))
+        self.run_cli(declarations, "copy", "a", "b")
+        self.assertEqual(self.recorded, [("copy", "Copy 2: usage: agentbox copy <vm> [--json]", "failed",
+                                          "invalid_argument")])
+
+
+class ArityNotationTest(unittest.TestCase):
+    def test_least_and_most(self):
+        self.assertEqual(commands.arity(()), (0, 0))
+        self.assertEqual(commands.arity(("<vm>", "<folder>", "[<target>]")), (2, 3))
+        self.assertEqual(commands.arity(("<owner>...",)), (1, None))
+        self.assertEqual(commands.arity(("<vm>", "[<vm>...]")), (1, None))
+        self.assertEqual(commands.arity(("[<a>]", "[<b>]...")), (0, None))
+        self.assertEqual(commands.arity(("<vm|all>", "NAME=VALUE...")), (2, None))
+        self.assertIsNone(declare(print, "agentbox x").arity)
+        self.assertEqual(declare(print, "agentbox x <vm>", arguments=["<vm>"]).arguments, ("<vm>",))
+
+    def test_mistakes_fail_when_declared(self):
+        for arguments in (("[<a>]", "<b>"), ("<a>...", "<b>"), ("[<a>...]", "[<b>]"), ("",), ("[]",),
+                          ("<a> <b>",), ("<a>|--regex PATTERN",), ("[[<a>]]",), ("<a>......",),
+                          ("--json",), ("[--force]",), ("<--x>",)):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                declare(print, "agentbox x", arguments=arguments)
+
+
+if __name__ == "__main__":
+    unittest.main()

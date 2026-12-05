@@ -205,7 +205,8 @@ and exits with the same exit code as without `--json`:
 - `params`: values for programs, such as `vm`, `domain`, `image`, `setting` or `option`;
   never a secret. The backend takes `field` from them (`setting` of `invalid_setting`).
 
-Lines before it may come from programs agentbox ran, and a warning about journal entries
+Lines before it may come from programs agentbox ran, or be agentbox's own progress up to the
+failure (as text, also with `--json`), and a warning about journal entries
 left out may follow it as text, so the backend reads the last line of stderr that is such
 an object. A new failure the Control Room can trigger needs a code in this table, in the
 backend's table (`AGENTBOX_ERRORS` in `web/agentbox-web`) and in both locale files of the

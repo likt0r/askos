@@ -51,6 +51,8 @@ class CliVersionTest(unittest.TestCase):
     def test_json(self):
         code, out, _ = self.run_agentbox("version", "--json")
         self.assertEqual((code, json.loads(out)), (0, {"release": version_file()}))
+        # one line, as before the dispatcher printed it (agentbox/cli.py show)
+        self.assertEqual(out, json.dumps({"release": version_file()}) + "\n")
 
     def test_refuses_options_it_does_not_know(self):
         self.assertEqual(self.run_agentbox("version", "--bogus")[0], 2)

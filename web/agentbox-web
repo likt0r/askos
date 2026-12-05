@@ -1115,8 +1115,8 @@ AGENTBOX_EXITS = {2: "invalid_argument", 3: "vm_not_running", 4: "guest_agent_un
 
 def cli_error(stderr):
     """The failure agentbox reported with --json, as (code, message, params), else None:
-    the last line of stderr that is such a JSON object. Programs agentbox ran may have
-    written lines before it."""
+    the last line of stderr that is such a JSON object. Programs agentbox ran, or agentbox's
+    own progress up to the failure, may have written lines before it."""
     for line in reversed(stderr.splitlines()):
         line = line.strip()
         if not line.startswith("{"):

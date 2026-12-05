@@ -13,6 +13,7 @@ from . import activity, alert_watch, allowlist, container_images, credentials, d
 from . import github, guest, host_units
 from . import images, lifecycle, lists, maintenance, network, options, pairings, paths, recipes, settings, setup, transfer
 from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch
+from .commands import Result
 from .errors import Fail
 
 # the Builds' template without its suffix, as systemctl and journalctl take it
@@ -283,9 +284,67 @@ def wants_json(args, known=None):
     return False
 
 
+class Say:
+    """say(line) for a command that reports progress (Declaration.says): in text mode each
+    line is printed at once; with --json the lines are collected, for the "message" of the
+    command's result, or for stderr before its failure (cli.main)."""
+
+    def __init__(self, as_json):
+        self.as_json = as_json
+        self.lines = []
+
+    def __call__(self, line):
+        self.lines.append(line)
+        if not self.as_json:
+            print(line, flush=True)
+
+    def message(self):
+        """The lines as one text, None without any (as the commands' "message" has it)."""
+        return "\n".join(self.lines) if self.lines else None
+
+    def unsaid(self):
+        """With --json, what text mode would have printed, on stderr: a failure after progress
+        still shows how far the command got (before the failure's line, which the Control
+        Room reads as the last JSON line of stderr)."""
+        if self.as_json and self.lines:
+            print("\n".join(self.lines), file=sys.stderr, flush=True)
+
+
+def show(result, as_json, say=None):
+    """Print a handler's Result: with --json its data as one line of JSON (with say, a dict
+    that gets the said lines as "message"), else its text."""
+    if not isinstance(result, Result):
+        raise TypeError(f"a handler returns a Result or None, not {type(result).__name__}")
+    if as_json:
+        data = result.data
+        if say is not None:
+            if not isinstance(data, dict) or "message" in data:
+                raise TypeError("the result of a command that says its progress is a dict without \"message\"")
+            data = {**data, "message": say.message()}
+        print(json.dumps(data, ensure_ascii=False))
+        return
+    text = result.text(result.data) if callable(result.text) else result.text
+    if text is None:
+        return
+    for line in [text] if isinstance(text, str) else text:
+        print(line)
+
+
+def check_arity(declaration, args, positional):
+    """The number of positional arguments, those before option_offset included, against the
+    declared arguments: another number is "usage: <usage>" with the command's option exit."""
+    if declaration.arguments is None:
+        return
+    least, most = declaration.arity
+    given = len(args[:declaration.option_offset]) + len(positional)
+    if given < least or (most is not None and given > most):
+        raise Fail(f"usage: {declaration.usage}", declaration.option_exit, error="invalid_argument")
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = wants_json(args, GLOBAL_OPTIONS)
+    say = None
     try:
         actor, args = activity.take_actor(args)
         as_json = wants_json(args, GLOBAL_OPTIONS)
@@ -326,16 +385,43 @@ def main(argv=None):
                                                positional=declaration.positional,
                                                allow_unknown=declaration.allow_unknown,
                                                hide=declaration.hide_arguments)
+            try:
+                check_arity(declaration, args, positional)
+            except Fail as failure:
+                failure.parsed = options.Parsed(args, positional, values)
+                raise
             return options.Parsed(args, positional, values)
 
+        # A handler returns its Result, which is printed here, or None when it printed itself.
+        # Text or JSON as the command's arguments say (--json, as parsed for it).
         with activity.command(cmd, args, declaration, parse_command) as parsed:
-            declaration.handler(parsed)
+            result_json = "json" in parsed.values
+            if declaration.says:
+                say = Say(result_json)
+                try:
+                    result = declaration.handler(parsed, say)
+                except (Fail, KeyboardInterrupt):
+                    raise
+                except BaseException:
+                    # an unexpected error after progress: what was said goes out before it
+                    say.unsaid()
+                    raise
+                if result is None:
+                    raise TypeError(f"{cmd} reports progress, so it returns its result, not None")
+            else:
+                result = declaration.handler(parsed)
+            if result is not None:
+                show(result, result_json, say)
         return 0
     except Fail as f:
         sys.stdout.flush()
+        if say is not None:
+            say.unsaid()
         report(f, as_json)
         return f.exit
     except KeyboardInterrupt:
+        if say is not None:
+            say.unsaid()
         return 130
     finally:
         # journal entries left out because no known writer wrote them: how many, once
