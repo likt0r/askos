@@ -37,7 +37,9 @@ def json_line(value, **kw):
 class Result:
     """What a command's handler returns; cli.main prints it, with --json `data` as one JSON
     line, else `text`. text: a str, lines (any iterable of str), a function of `data` that
-    gives either, or None for nothing. A handler that returns None printed itself (a stream)."""
+    gives either, or None for nothing. A text function runs only in text mode, to its end: a
+    warning it prints on stderr after its lines belongs to the text (images, build-log). A
+    handler that returns None printed itself (a stream)."""
     data: object
     text: object = None
 
@@ -134,6 +136,10 @@ class Declaration:
     arguments: object = ()
     # the handler reports progress: it is called as handler(parsed, say) (cli.Say)
     says: bool = False
+    # with says, the said lines are the "message" of the JSON result; False: the JSON result is
+    # the data alone, and the said lines go out with --json only before a failure (the version
+    # check's record, which has no message)
+    said_in_json: bool = True
     # what the command does, for `agentbox help` (help_lines)
     help: str = ""
     help_column: int = None
@@ -165,15 +171,17 @@ class Declaration:
 def declare(handler, usage, *, options=None, needs_root=True, control_room=False, control_room_options=None,
             control_room_positional=None, read_only=False, own_entries=False, kind="action", describe=None,
             option_exit=2, prefix="", positional=True, option_offset=0,
-            hide_arguments=False, arguments=(), says=False, help="", help_column=None):
+            hide_arguments=False, arguments=(), says=False, said_in_json=True, help="", help_column=None):
     """Keep all command facts beside its handler; usage and help are its part of `agentbox help`."""
     options = options or {}
     arguments = _checked_arguments(arguments, options)     # a mistake fails when the module is imported
+    if not said_in_json and not says:
+        raise ValueError("said_in_json is about what a command says: it needs says=True")
     if control_room_positional is not None:
         most = [arity(names)[1] for names in variants(arguments).values()]
         if None not in most and control_room_positional >= max(most):
             raise ValueError("control_room_positional limits nothing the arguments do not")
     return Declaration(handler, usage, options, needs_root, control_room, control_room_options,
                        control_room_positional, read_only, own_entries, kind, describe, option_exit, prefix,
-                       positional, option_offset, hide_arguments, arguments, says, help,
+                       positional, option_offset, hide_arguments, arguments, says, said_in_json, help,
                        help_column)

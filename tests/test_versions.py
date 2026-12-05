@@ -488,6 +488,19 @@ class CheckTest(VersionsTest):
         self.assertEqual(rec, self.record())
         self.assertEqual(self.activity(""), [])
 
+    def test_with_json_a_failure_after_progress_shows_the_progress_as_text(self):
+        # what text mode prints goes to stderr before the failure, which stays the last line (#277)
+        self.run_agentbox("fetch-versions")
+        said = self.ok("check-versions").splitlines()
+        os.remove(self.path(VERSIONS))
+        os.makedirs(self.path(VERSIONS))         # the record cannot be saved
+        code, out, err = self.run_agentbox("check-versions", "--json")
+        self.assertEqual((code, out), (1, ""))
+        *before, last = err.splitlines()
+        self.assertTrue(before)
+        self.assertEqual(before, said[:len(before)])
+        self.assertEqual(json.loads(last)["error"], "action_failed")
+
 
 class FetchTest(VersionsTest):
     """The part that talks to the internet, as agentbox-feeds: it needs nothing of root's."""
@@ -535,6 +548,20 @@ class FetchTest(VersionsTest):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(self.fetched()["npm"]["playwright"], {"version": version, "error": None,
                                                                        "pin": pin or None})
+
+    def test_json_is_the_record_alone_and_a_failure_after_progress_shows_the_progress_as_text(self):
+        code, out, err = self.run_agentbox("fetch-versions", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out), self.fetched())
+        said = self.ok("fetch-versions").splitlines()
+        os.remove(self.path(AVAILABLE))
+        os.makedirs(self.path(AVAILABLE))        # what was fetched cannot be saved
+        code, out, err = self.run_agentbox("fetch-versions", "--json")
+        self.assertEqual((code, out), (1, ""))
+        *before, last = err.splitlines()
+        self.assertTrue(before)
+        self.assertEqual(before, said[:len(before)])
+        self.assertEqual(json.loads(last)["error"], "action_failed")
 
     def test_curl_reads_no_configuration_of_its_user(self):
         self.run_agentbox("fetch-versions")

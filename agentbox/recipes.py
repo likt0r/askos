@@ -16,7 +16,7 @@ import tarfile
 import time
 
 from . import activity, build_record, images, options, paths, state_files, times
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .sanitize import clean
 
@@ -411,7 +411,8 @@ def _version_listing(name, version, data, summary, newer=None, newer_summary=Non
 # --- commands -----------------------------------------------------------------
 
 def recipe_pack_cmd(args):
-    """agentbox recipe-pack <directory>: a reproducible Recipe tar on stdout."""
+    """agentbox recipe-pack <directory>: a reproducible Recipe tar on stdout. Writes it itself
+    (binary, no text or JSON result): returns None."""
     positional, _ = options.parse(args)
     if sys.stdout.isatty():
         die("recipe-pack writes a binary tar; redirect the tar to a file or pipe it into "
@@ -423,7 +424,7 @@ def recipe_pack_cmd(args):
 
 def recipe_set_cmd(args):
     """agentbox recipe-set <name> [--json]: create or replace a Recipe from stdin."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name, digest = positional[0], None
     try:
         _new_name(name)
@@ -432,41 +433,34 @@ def recipe_set_cmd(args):
         summary = check(data)
         created, changed = _save(name, data, summary)
         if not changed:
-            message = f"Recipe {name} unchanged ({digest}); no new version"
-            result = {"name": name, "sha256": digest, "created": False, "changed": False,
-                      "unchanged": True, "message": message}
-        else:
-            what = "created" if created else "changed"
-            message = f"Recipe {name} {what} ({digest})"
-            result = {"name": name, "sha256": digest, "created": created, "changed": True,
-                      "unchanged": False, "message": message}
-            _record("recipe.set", name, digest, f"Recipe {name} {what}", created=created)
+            return outcome(f"Recipe {name} unchanged ({digest}); no new version", name=name, sha256=digest,
+                           created=False, changed=False, unchanged=True)
+        what = "created" if created else "changed"
+        _record("recipe.set", name, digest, f"Recipe {name} {what}", created=created)
+        return outcome(f"Recipe {name} {what} ({digest})", name=name, sha256=digest, created=created, changed=True,
+                       unchanged=False)
     except Fail as failure:
         _failed("recipe.set", name, digest, f"Set Recipe {name}", failure)
         raise
-    if "json" in opts:
-        print(json_line(result))
-    else:
-        print(message)
 
 
 def recipes_cmd(args):
     """agentbox recipes [--json]: every Recipe, its use and current Build."""
-    _, opts = options.parse(args)
     result = []
     for name in names():
         with state_files.locked(_folder(name)):
             data, summary = _load(name)
             result.append(_recipe_summary(name, data, summary))
-    if "json" in opts:
-        print(json_line({"recipes": result}))
-        return
-    if not result:
-        print("No Recipes.")
-    for recipe in result:
-        print(f"Recipe {recipe['name']}: sha256 {recipe['sha256']}, {times.size(recipe['size'])}, "
-              f"{recipe['member_count']} members, saved {recipe['saved']}, {recipe['versions']} kept versions, "
-              f"VMs: {', '.join(recipe['vms']) or '-'}, current Build: {recipe['current'] or '-'}")
+    return Result({"recipes": result}, _recipes_text)
+
+
+def _recipes_text(found):
+    if not found["recipes"]:
+        yield "No Recipes."
+    for recipe in found["recipes"]:
+        yield (f"Recipe {recipe['name']}: sha256 {recipe['sha256']}, {times.size(recipe['size'])}, "
+               f"{recipe['member_count']} members, saved {recipe['saved']}, {recipe['versions']} kept versions, "
+               f"VMs: {', '.join(recipe['vms']) or '-'}, current Build: {recipe['current'] or '-'}")
 
 
 def recipe_show_cmd(args):
@@ -488,21 +482,25 @@ def recipe_show_cmd(args):
             info = next(m for m in summary["members"] if m["name"] == wanted)
             result = {"name": name, "version": version, "file": wanted, "sha256": info["sha256"],
                       "size": len(content), "text": text}
-    if "json" in opts:
-        print(json_line(result))
-    elif "file" in opts:
-        sys.stdout.write(result["text"] if not result["text"] or result["text"].endswith("\n")
-                         else result["text"] + "\n")
-    else:
-        print(f"Recipe {name}" + (f" version {version}" if version else "") + f": {summary['sha256']}")
-        for member in summary["members"]:
-            print(f"{member['kind']:<9} {member['mode']:04o} {member['size']:>10} "
-                  f"{member['sha256'] or '-':<64} {member['name']}")
+    return Result(result, _show_text)
+
+
+def _show_text(shown):
+    """A file as it is, ending in a newline; else the Recipe's members."""
+    if "file" in shown:
+        if shown["text"]:
+            yield shown["text"].removesuffix("\n")         # printed with its last newline
+        return
+    yield f"Recipe {shown['name']}" + (f" version {shown['version']}" if shown["version"] else "") \
+        + f": {shown['sha256']}"
+    for member in shown["members"]:
+        yield (f"{member['kind']:<9} {member['mode']:04o} {member['size']:>10} "
+               f"{member['sha256'] or '-':<64} {member['name']}")
 
 
 def recipe_versions_cmd(args):
     """agentbox recipe-versions <name> [--json]: kept versions newest first and their diffs."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name = _name(positional[0])
     result = []
     with state_files.locked(_folder(name)):
@@ -512,22 +510,22 @@ def recipe_versions_cmd(args):
             data, summary = _load(name, version)
             result.append(_version_listing(name, version, data, summary, previous_version, previous_summary))
             previous_summary, previous_version = summary, version
-    if "json" in opts:
-        print(json_line({"name": name, "current_sha256": current_summary["sha256"],
-                         "versions": result}))
-        return
-    if not result:
-        print(f"Recipe {name}: no kept versions.")
-    for item in result:
-        print(f"{item['version']}  {item['time']}  {item['sha256']}  against {item['against']}")
+    return Result({"name": name, "current_sha256": current_summary["sha256"], "versions": result}, _versions_text)
+
+
+def _versions_text(found):
+    if not found["versions"]:
+        yield f"Recipe {found['name']}: no kept versions."
+    for item in found["versions"]:
+        yield f"{item['version']}  {item['time']}  {item['sha256']}  against {item['against']}"
         for field, mark in (("added", "+"), ("removed", "-"), ("changed", "~")):
             for member in item[field]:
-                print(f"  {mark} {member}")
+                yield f"  {mark} {member}"
 
 
 def recipe_restore_cmd(args):
     """agentbox recipe-restore <name> <version> [--json]: save a kept version as current."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name, version, digest = positional[0], positional[1], None
     try:
         _new_name(name)                 # a restore is a save: a Release Image's name is refused
@@ -535,21 +533,17 @@ def recipe_restore_cmd(args):
         data, summary = _load(name, version)
         digest = summary["sha256"]
         _save(name, data, summary, always=True)
-        message = f"Recipe {name} restored to {version} ({digest})"
-        result = {"name": name, "version": version, "sha256": digest, "restored": True, "message": message}
         _record("recipe.restore", name, digest, f"Recipe {name} restored to {version}", version=version)
     except Fail as failure:
         _failed("recipe.restore", name, digest, f"Restore Recipe {name} version {version}", failure, version)
         raise
-    if "json" in opts:
-        print(json_line(result))
-    else:
-        print(message)
+    return outcome(f"Recipe {name} restored to {version} ({digest})", name=name, version=version, sha256=digest,
+                   restored=True)
 
 
 def recipe_remove_cmd(args):
     """agentbox recipe-remove <name> [--json]: remove a Recipe, not its Builds."""
-    positional, opts = options.parse(args)
+    positional, _ = options.parse(args)
     name, digest = positional[0], None
     try:
         _name(name)
@@ -573,16 +567,11 @@ def recipe_remove_cmd(args):
                 die(f"Recipe {name}: a Build is running, which may build this Recipe; remove it once the Build "
                     "has ended", error="build_running", image=name)
             shutil.rmtree(_folder(name))
-        message = f"Recipe {name} removed ({digest}); its Builds stay"
-        result = {"name": name, "sha256": digest, "removed": True, "message": message}
         _record("recipe.remove", name, digest, f"Recipe {name} removed; its Builds stay")
     except Fail as failure:
         _failed("recipe.remove", name, digest, f"Remove Recipe {name}", failure)
         raise
-    if "json" in opts:
-        print(json_line(result))
-    else:
-        print(message)
+    return outcome(f"Recipe {name} removed ({digest}); its Builds stay", name=name, sha256=digest, removed=True)
 
 
 DECLARATIONS = {
