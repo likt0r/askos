@@ -74,24 +74,28 @@ class JsonFailureTest(LifecycleTest):
         code, out, err = self.run_agentbox("github-tokens", "nope", "--bogus")
         self.assertEqual((code, out, err), (1, "", "agentbox: No such VM: nope\n"))
 
-    def test_usage_lines_and_declarations_have_the_same_options(self):
-        lines = [line.strip() for line in cli.USAGE.splitlines()
-                 if line.strip().startswith("agentbox ") and not line.strip().startswith("agentbox [")]
-        declarations = cli.DECLARATIONS
-        for name, declaration in declarations.items():
+    def test_help_shows_every_command_once_from_its_declaration(self):
+        # cli.USAGE is generated (Declaration.help_lines): what is checked here is that each part
+        # is consistent with the rest of its declaration, not that two texts are equal
+        self.assertEqual(sorted(cli.ORDER), sorted(cli.DECLARATIONS))
+        lines = cli.USAGE.splitlines()
+        self.assertEqual(lines[:3], cli.HEADER.splitlines())
+        self.assertEqual(lines[-3:], ["", *cli.FOOTER.splitlines()])
+        commands = [line.split()[1] for line in lines[3:-3] if line.startswith("  agentbox ")]
+        self.assertEqual(commands, list(cli.ORDER))
+        for name, declaration in cli.DECLARATIONS.items():
             with self.subTest(command=name):
-                matches = [line for line in lines if line == declaration.usage
-                           or line.startswith(declaration.usage + " ")]
-                self.assertEqual(len(matches), 1, declaration.usage)
-                declared = set(re.findall(r"--([a-z][a-z-]*)", declaration.usage))
-                self.assertEqual(declared, set(declaration.options))
-        for line in lines:
-            command = line.split()[1]
-            self.assertIn(command, declarations, line)
-            declaration = declarations[command]
-            syntax = re.split(r"\s{2,}", line, maxsplit=1)[0]
-            shown = set(re.findall(r"--([a-z][a-z-]*)", syntax))
-            self.assertEqual(shown, set(declaration.options), line)
+                self.assertTrue(declaration.usage.startswith(f"agentbox {name}"), declaration.usage)
+                self.assertNotIn("\n", declaration.usage)
+                # the options its usage shows are the ones it takes
+                self.assertEqual(set(re.findall(r"--([a-z][a-z-]*)", declaration.usage)), set(declaration.options))
+                shown = declaration.help_lines()
+                self.assertEqual(shown[0].split("  ")[1], declaration.usage)
+                for line in shown:
+                    self.assertEqual(line, line.rstrip())
+                    self.assertNotIn("\t", line)
+                # help lines start below the usage's indentation and never look like a command
+                self.assertFalse(any(line.startswith("  agentbox ") for line in shown[1:]), shown)
 
     def test_declared_arguments_are_in_the_usage_in_their_order(self):
         for name, declaration in cli.DECLARATIONS.items():

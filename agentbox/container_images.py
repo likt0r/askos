@@ -187,5 +187,8 @@ def cleanup(args):
 
 DECLARATIONS = {
     "cleanup-container-images": declare(cleanup, "agentbox cleanup-container-images [--json]",
-                                        options={"json": False}, own_entries=True),
+                                        options={"json": False}, own_entries=True,
+                                        help=("(timer, hourly) in each running VM with the Container\n"
+                                              "image cleanup on, remove the Container images no\n"
+                                              "container uses that were not used for its days")),
 }

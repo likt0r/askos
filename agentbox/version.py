@@ -64,5 +64,6 @@ def version(args):
 
 DECLARATIONS = {
     "version": declare(version, "agentbox version [--json]", options={"json": False}, needs_root=False,
-                        read_only=True),
+                        read_only=True,
+                       help="the version of this Release (also: agentbox --version)"),
 }

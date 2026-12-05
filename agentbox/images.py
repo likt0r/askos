@@ -115,6 +115,7 @@ UPDATE = "update"           # the target of an update of everything: build-run u
 TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
 # a Build's unit as journald names it
 UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "[a-z0-9-]{1,32}"))
+_BUILD = host_units.stem(host_units.BUILD)        # the Builds' template without its suffix, as `agentbox help` names it
 # the version check as systemctl and journalctl take it
 VERSION_CHECK = build_ways.VERSION_CHECK          # the version check, as a message names it
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
@@ -1505,7 +1506,10 @@ def set_image(args):
 
 DECLARATIONS = {
     "images": declare(images_cmd, "agentbox images [--json]", options={"json": False}, read_only=True,
-                       control_room=True, allow_unknown=True),
+                       control_room=True, allow_unknown=True,
+                      help=("Images and their Builds, which VM uses which, the versions\n"
+                            "of Orca, Claude Code, codex, opencode, Playwright and\n"
+                            "Fedora in them and what a new Build would bring")),
     "build": declare(build_cmd, "agentbox build <image>|--all [--reset <vm>]... [--json]",
                       options={"all": False, "reset": options.MANY, "json": False}, control_room=True,
                       kind="build",
@@ -1513,17 +1517,32 @@ DECLARATIONS = {
                           a, "Start a Build of all Images", all=True) if "all" in a.values else
                           activity.describe_then_reset(
                               a, f"Start a Build of {a.positional[0] if a.positional else ''}",
-                              image=activity.name(a.positional[0] if a.positional else "", settings.IMAGE))),
-    "build-run": declare(build_run, "agentbox build-run <image>|all", options={}, own_entries=True),
+                              image=activity.name(a.positional[0] if a.positional else "", settings.IMAGE)),
+                     help=("\n"
+                           f"Build from the installed Release (unit {_BUILD}<image>)\n"
+                           "Update: a Build and, if it succeeds, a Reset of these VMs onto it (sessions in them\n"
+                           "end, the Data disk stays; a failed Build resets nothing)")),
+    "build-run": declare(build_run, "agentbox build-run <image>|all", options={}, own_entries=True,
+                         help=f"(unit {_BUILD}) run a Build"),
     "build-log": declare(build_log, "agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]",
-                         options={**LOG_CHECKS, "json": False}, read_only=True, control_room=True),
+                         options={**LOG_CHECKS, "json": False}, read_only=True, control_room=True,
+                         help=("\n"
+                               "log of a Build (the running or newest one)"),
+                         help_column=53),
     "set-image": declare(set_image, "agentbox set-image <vm> <image> [--build B] [--json]",
                          options={"build": True, "json": False}, control_room=True, kind="build",
-                         describe=activity.describe_set_image),
+                         describe=activity.describe_set_image,
+                         help=("\n"
+                               "a VM's Image, pinned to an earlier Build or not; applies from the next Reset")),
     "update-now": declare(update_now_cmd, "agentbox update-now [--reset <vm>]... [--json]",
                            options={"reset": options.MANY, "json": False}, control_room=True, kind="build",
                            describe=lambda a: activity.describe_then_reset(
-                               a, "Update now: check the versions, build every Image with an update")),
+                               a, "Update now: check the versions, build every Image with an update"),
+                          help=(f"Update now (unit {_BUILD}update): check versions,\n"
+                                " build every Image with an update, then Reset these VMs"),
+                          help_column=52),
     "containerfile": declare(containerfile_cmd, "agentbox containerfile <image> [--json]",
-                              options={"json": False}, read_only=True, control_room=True),
+                              options={"json": False}, read_only=True, control_room=True,
+                             help=("the Image's Containerfile in the installed Release (what\n"
+                                   "its next Build takes), as text")),
 }

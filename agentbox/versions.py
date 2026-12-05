@@ -672,7 +672,16 @@ def check_versions(args):
 
 DECLARATIONS = {
     "check-versions": declare(check_versions, "agentbox check-versions [--json]", options={"json": False},
-                               own_entries=True),
+                               own_entries=True,
+                              help=("(Maintenance window, then as root) check and take over the answers,\n"
+                                    "pull and pin the digests of fedora-bootc and\n"
+                                    "bootc-image-builder, check and keep the build VM image,\n"
+                                    "package updates of the current Builds; with auto_update\n"
+                                    "then an Update of the Images with an update; everything\n"
+                                    f"again: systemctl start {host_units.VERSIONS}")),
     "fetch-versions": declare(fetch_versions, "agentbox fetch-versions [--json]", options={"json": False},
-                               needs_root=False, own_entries=True),
+                               needs_root=False, own_entries=True,
+                              help=("(Maintenance window, as agentbox-feeds) ask npm, GitHub,\n"
+                                    "quay.io and fedoraproject.org for the versions and digests\n"
+                                    "available, and download a new build VM image")),
 }

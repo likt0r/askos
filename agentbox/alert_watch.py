@@ -274,5 +274,7 @@ def alert_watch(args):
 
 
 DECLARATIONS = {
-    "alert-watch": declare(alert_watch, "agentbox alert-watch", options={}, own_entries=True),
+    "alert-watch": declare(alert_watch, "agentbox alert-watch", options={}, own_entries=True,
+                           help=("(service) pause a VM whose proxy raised an Alert with a\n"
+                                 "strong Signal, while alert_action is pause")),
 }

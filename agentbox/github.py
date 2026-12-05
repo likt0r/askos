@@ -452,17 +452,25 @@ DECLARATIONS = {
                                describe=lambda a: (f"Add or replace the GitHub App (App ID {a.positional[0]})",
                                                    {"app_id": a.positional[0]})
                                if a.positional and APP_ID.fullmatch(a.positional[0])
-                               else ("Add or replace the GitHub App", {})),
+                               else ("Add or replace the GitHub App", {}),
+                              help=("add a GitHub App or replace its private key\n"
+                                    "(stdin), checked with GitHub first")),
     "remove-github-app": declare(remove_github_app, "agentbox remove-github-app <app-id> [--json]",
                                   options={"json": False}, control_room=True, kind="credentials", allow_unknown=True,
                                   describe=lambda a: (f"Remove the GitHub App (App ID {a.positional[0]})",
                                                       {"app_id": a.positional[0]})
                                   if a.positional and APP_ID.fullmatch(a.positional[0])
-                                  else ("Remove a GitHub App", {})),
+                                  else ("Remove a GitHub App", {}),
+                                 help="the token service no longer uses this App"),
     "github-app": declare(github_app, "agentbox github-app [--json]", options={"json": False},
-                           read_only=True, control_room=True, allow_unknown=True),
+                           read_only=True, control_room=True, allow_unknown=True,
+                          help=("where each App is installed, which VMs need that,\n"
+                                "GitHub owners without an Installation, install links")),
     "github-tokens": declare(github_tokens, "agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]",
                               options={**{k: activity.CHECKS[k] for k in ("since", "until", "lines")},
                                        "json": False}, read_only=True, control_room=True, positional=False,
-                              option_offset=1, prefix=_vm_prefix),
+                              option_offset=1, prefix=_vm_prefix,
+                             help=("\n"
+                                   "repositories the VM got tokens for, and refusals"),
+                             help_column=53),
 }

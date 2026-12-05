@@ -315,5 +315,7 @@ def describe(args):
 
 DECLARATIONS = {
     "describe": declare(describe, "agentbox describe [<vm>] [--json]", options={"json": False},
-                        read_only=True, control_room=True, allow_unknown=True),
+                        read_only=True, control_room=True, allow_unknown=True,
+                        help=("VMs for the Control Room: state, agents, System disk,\n"
+                              "Image and Build, connected devices")),
 }

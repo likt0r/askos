@@ -1119,5 +1119,8 @@ def regenerate(args):
 
 DECLARATIONS = {
     "regenerate": declare(regenerate, "agentbox regenerate [--json]", options={"json": False},
-                            describe=lambda a: activity.said("Generate the configuration from the VM registry")),
+                            describe=lambda a: activity.said("Generate the configuration from the VM registry"),
+                          help=("networks, units, disks and VM definitions from the registry,\n"
+                                "the VMs' ports in the firewalld zone libvirt and, in\n"
+                                "network mode, the firewall rules of the SSH ports")),
 }

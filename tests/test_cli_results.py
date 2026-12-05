@@ -280,5 +280,26 @@ class ArityNotationTest(unittest.TestCase):
                 declare(print, "agentbox x", arguments=arguments)
 
 
+class HelpLinesTest(unittest.TestCase):
+    def lines(self, usage, help, **facts):
+        return declare(print, usage, help=help, **facts).help_lines()
+
+    def test_beside_the_usage_then_below_it_at_the_same_column(self):
+        self.assertEqual(self.lines("agentbox x <vm>", "does x\nto <vm>"),
+                         ["  agentbox x <vm>" + " " * 36 + "does x", " " * 53 + "to <vm>"])
+        self.assertEqual(self.lines("agentbox x", ""), ["  agentbox x"])
+
+    def test_a_usage_that_reaches_the_column_keeps_three_spaces(self):
+        usage = "agentbox x " + "y" * 50
+        self.assertEqual(self.lines(usage, "does x")[0], f"  {usage}   does x")
+
+    def test_a_leading_newline_starts_below_and_indents_further_spaces(self):
+        self.assertEqual(self.lines("agentbox x", "\ndoes x\n  in detail"),
+                         ["  agentbox x", " " * 16 + "does x", " " * 18 + "in detail"])
+        self.assertEqual(self.lines("agentbox x", "\ndoes x", help_column=53), ["  agentbox x", " " * 53 + "does x"])
+        self.assertEqual(self.lines("agentbox x", "does x\nmore", help_column=20),
+                         ["  agentbox x" + " " * 8 + "does x", " " * 20 + "more"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -541,19 +541,31 @@ def check_regex(args):
 
 DECLARATIONS = {
     "allowlist": declare(show, "agentbox allowlist [<vm>|all] [--json]", options={"json": False},
-                         read_only=True, control_room=True, option_exit=1),
+                         read_only=True, control_room=True, option_exit=1,
+                         help=("Allowlist entries (all, a VM's, those for all VMs)\n"
+                               "with time left and use in the last 24 hours")),
     "allow": declare(allow, "agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]",
                      options={"regex": True, "confirm-pattern": False, "for": True, "temporary": False,
                               "note": True, "force": False, "json": False}, option_exit=1,
                      control_room=True, kind="allowlist",
-                     describe=activity.listed("Allow {}", "for", temporary=True, force=True)),
+                     describe=activity.listed("Allow {}", "for", temporary=True, force=True),
+                     help=("\n"
+                           "Allowlist entry for one VM or all, permanent or temporary; strong Signals block a\n"
+                           "destination whatever allows it, so none for one with them, also with --force\n"
+                           "(lift the Signal instead); while they cannot be checked only with --force\n"
+                           "Regex entry: without --confirm-pattern it only shows which hosts of the proxy\n"
+                           "log of the last 7 days it would allow")),
     "disallow": declare(disallow, "agentbox disallow <vm|all> <domain> [--regex PATTERN] [--json]",
                         options={"regex": True, "json": False}, option_exit=1, control_room=True,
-                        kind="allowlist", describe=activity.listed("Remove the Allowlist entry {}")),
+                        kind="allowlist", describe=activity.listed("Remove the Allowlist entry {}"),
+                        help=("\n"
+                              "remove an Allowlist entry, close open tunnels to it")),
     "extend": declare(extend, "agentbox extend <vm|all> <domain> --for D [--regex PATTERN] [--force] [--json]",
                       options={"for": True, "regex": True, "force": False, "json": False}, option_exit=1,
                       control_room=True, kind="allowlist",
-                      describe=activity.listed("Extend the Allowlist entry {}", "by", force=True)),
+                      describe=activity.listed("Extend the Allowlist entry {}", "by", force=True),
+                      help=("\n"
+                            "extend a temporary one")),
     "make-permanent": declare(make_permanent, "agentbox make-permanent <vm|all> <domain> [--regex PATTERN] [--force] [--json]",
                               options={"regex": True, "force": False, "json": False}, option_exit=1,
                               control_room=True, kind="allowlist",
@@ -562,8 +574,15 @@ DECLARATIONS = {
                         options={"note": True, "regex": True, "json": False}, option_exit=1, control_room=True,
                         kind="allowlist", describe=activity.listed("Note on the Allowlist entry {}")),
     "expire-allowlist": declare(expire, "agentbox expire-allowlist [--json]", options={"json": False},
-                                 own_entries=True, kind="allowlist", option_exit=1),
+                                 own_entries=True, kind="allowlist", option_exit=1,
+                                help=("(timer, every minute) remove expired Allowlist entries\n"
+                                      "and expired Forbids")),
     "check-regex": declare(check_regex, "agentbox check-regex <list> --regex PATTERN [<host>...] [--scope vm|all] [--json]",
                            options={"regex": True, "scope": True, "json": False}, read_only=True,
-                           control_room=True, option_exit=1),
+                           control_room=True, option_exit=1,
+                           help=("\n"
+                                 "whether the pattern can be an entry of that list,\n"
+                                 "                                     which hosts it matches, for the Allowlist the preview\n"
+                                 "Every command of the four lists takes --regex PATTERN in place of <domain>: a Regex\n"
+                                 "entry, matched with re.fullmatch against the whole host name (ADR 0013)")),
 }

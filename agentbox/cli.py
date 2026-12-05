@@ -9,219 +9,43 @@ import os
 import sys
 
 from . import activity, alert_watch, allowlist, container_images, credentials, describe, detection, forbids, generate
-from . import github, guest, host_units
+from . import github, guest
 from . import images, lifecycle, lists, maintenance, network, options, pairings, paths, recipes, settings, setup, transfer
 from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch
 from .commands import Result, json_line
 from .errors import Fail
 
-# the Builds' template without its suffix, as systemctl and journalctl take it
-_BUILD = host_units.stem(host_units.BUILD)
-
-USAGE = f"""\
+# `agentbox help`: what a call without a known command prints. Each command's part is its
+# declaration's (Declaration.help_lines); the header, the order of the commands and the footer are here.
+HEADER = """\
 Controls the agent VMs on this Host.
   agentbox [--actor TEXT] <command> ...              who causes the command (Activity); else the user;
-                                                     also right after <command>
-  agentbox status [--json]
-  agentbox version [--json]                          the version of this Release (also: agentbox --version)
-  agentbox describe [<vm>] [--json]                  VMs for the Control Room: state, agents, System disk,
-                                                     Image and Build, connected devices
-  agentbox setup [--mode local|network] [--bind A --home-network N] [--web-port P] [--cert-name N] [--owner-user U] [--password-file F|--password-stdin] [--new-password] [--force] [--json]
-                                                     set up the Host: Host setup, Control Room password,
-                                                     certificate, Host steps (groups, lists, firewall,
-                                                     units), service; local: this machine only,
-                                                     network: also home network N; without options on a
-                                                     Host that is set up, only the Host steps
-  agentbox watch                                     (Control Room) events as JSON lines until stdin ends
-  agentbox sign-in-link [--json]                     a link that signs a browser in to the Control Room once,
-                                                     within 2 minutes, without the password (root and the
-                                                     members of libvirt)
-  agentbox create <vm> [--image I] [--memory-mib N] [--data-disk-gib N] [--owner O]... [--container-image-cleanup on|off] [--container-image-cleanup-days N] [--copy-allowlist-from VM] [--copy-ssh-keys-from VM] [--json]
-                new VM; network and Orca port are picked automatically
-  agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]
-                delete a VM; its Data disk is archived, or deleted with --delete-data-disk
-  agentbox set-memory <vm> <mib> [--json]            memory limit (1024 MiB up to the Host's memory); applies
-                                                     from the next start, for a running VM after a Restart
-  agentbox set-container-image-cleanup <vm> [on|off] [--days N] [--json]
-                                                     the VM's Container image cleanup: on or off, and after
-                                                     how many days an unused Container image goes (1 to 365);
-                                                     whatever state the VM is in
-  agentbox env <vm> [--json]                         the VM's VM variables (environment variables for orca
-                                                     serve, agents, terminals and shells) and the names of
-                                                     its secrets
-  agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]
-                add or change VM variables (--replace: these are all of them); names a Safeguard or
-                Agent Box reads are refused; applies from the next start, for a running VM after a Restart
-  agentbox unset-env <vm> NAME [NAME ...] [--json]   remove VM variables; applies like set-env
-  agentbox set-secret <vm> NAME [--no-prompt] [--json]
-                add a secret or replace its value, read from stdin (typed without echo on a terminal):
-                the VM gets it like a VM variable, the Host never shows or logs it; applies like set-env
-  agentbox unset-secret <vm> NAME [--json]           remove a secret; applies like set-env
-  agentbox ssh <vm> [--json]                         the VM's SSH access: on or off, its SSH port, the host key's
-                                                     fingerprint with a known_hosts line, its SSH keys
-  agentbox set-ssh <vm> on|off [--json]              SSH access through the SSH port (2200 + network number, on
-                                                     127.0.0.1); off ends every SSH session, the keys stay
-  agentbox add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]
-                add an SSH key (a line of a .pub file) from FILE or stdin; its comment is its name; a
-                running VM takes it at once, a paused one when it resumes. --from: a one-time copy of
-                another VM's keys; --mine: your own ~/.ssh/*.pub, read with your rights, after you
-                confirm (--yes: without asking); keys refused or entered already are named and left out
-  agentbox remove-ssh-key <vm> <fingerprint> [--json]
-                remove an SSH key (its SHA256 fingerprint, agentbox ssh lists them); it stops working at
-                once and every SSH session of the VM ends
-  agentbox ssh-config [<vm>...] [--known-hosts] [--json]
-                a ~/.ssh/config block per VM with SSH access (ssh <vm>.agentbox), host keys under the
-                HostKeyAlias <vm>.agentbox; --known-hosts: their known_hosts lines; for root and libvirt
-  agentbox start <vm> [--json]
-  agentbox wake <vm> [--json]
-  agentbox pause <vm> [--json]
-  agentbox restart <vm> [--json]
-  agentbox reset <vm> [--no-start] [--json]          fresh System disk from the VM's Image
-  agentbox focus <vm|off> [--json]                   pause every other VM
-  agentbox pair <vm> [--json]                        show the current Orca Pairing code (starts the VM if needed)
-  agentbox pairings <vm> [--json]                    Paired devices (the Observer marked, not removable)
-  agentbox unpair <vm> <device> [--json]             remove a single device: Orca does not support it
-  agentbox revoke-pairings <vm> --confirm <vm> [--json]
-                revoke all pairings (new Orca identity); the Host pairs again as Observer
-  agentbox import <vm> <folder> [<target>] [--json]
-                copy a folder of the Host into the VM, unpacked, to ~/code/<target> (default: the folder's
-                name); of a Git repository .git and the files Git does not ignore; starts the VM if needed
-  agentbox logs <vm> [--unit U] [--priority P] [--since T] [--until T] [--boot current|all] [--grep TEXT] [--lines N] [--after-cursor C] [--json]
-                the VM's journal
-  agentbox set-claude-token <vm> [--no-prompt] [--json]   token from `claude setup-token` (stdin); used from
-                                                         the next request on, it never enters the VM
-  agentbox remove-claude-token <vm> [--json]              the next request of the VM is refused
-  agentbox blocked <vm> [--json]
-  agentbox alerts <vm> [--json]
-  agentbox allowlist [<vm>|all] [--json]             Allowlist entries (all, a VM's, those for all VMs)
-                                                     with time left and use in the last 24 hours
-  agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]
-                Allowlist entry for one VM or all, permanent or temporary; strong Signals block a
-                destination whatever allows it, so none for one with them, also with --force
-                (lift the Signal instead); while they cannot be checked only with --force
-                Regex entry: without --confirm-pattern it only shows which hosts of the proxy
-                log of the last 7 days it would allow
-  agentbox check-regex <list> --regex PATTERN [<host>...] [--scope vm|all] [--json]
-                whether the pattern can be an entry of that list,
-                                                     which hosts it matches, for the Allowlist the preview
-                Every command of the four lists takes --regex PATTERN in place of <domain>: a Regex
-                entry, matched with re.fullmatch against the whole host name (ADR 0013)
-  agentbox disallow <vm|all> <domain> [--regex PATTERN] [--json]
-                remove an Allowlist entry, close open tunnels to it
-  agentbox extend <vm|all> <domain> --for D [--regex PATTERN] [--force] [--json]
-                extend a temporary one
-  agentbox make-permanent <vm|all> <domain> [--regex PATTERN] [--force] [--json]
-  agentbox set-note <vm|all> <domain> --note TEXT [--regex PATTERN] [--json]
-  agentbox expire-allowlist [--json]                 (timer, every minute) remove expired Allowlist entries
-                                                     and expired Forbids
-  agentbox forbids [<vm>] [--json]                   Forbids (all, a VM's) with time left and connections
-                                                     refused in the last 24 hours
-  agentbox forbid <vm> <domain> [--for D|--temporary] [--note TEXT] [--json]
-                Forbid for one VM, permanent or temporary: the proxy refuses the domain and its
-                subdomains at once (no hold, also in Open web); of a Forbid and an Allowlist entry
-                the more specific wins (a longer domain, then one VM's over all VMs', a domain over
-                a pattern); takes the place of the VM's own entry of the domain
-  agentbox unforbid <vm> <domain> [--json]           remove a Forbid: the domain is held and notified again
-  agentbox forbid-extend <vm> <domain> --for D [--json]
-                extend a temporary one
-  agentbox forbid-make-permanent <vm> <domain> [--json]
-  agentbox forbid-set-note <vm> <domain> --note TEXT [--json]
-  agentbox open-web <vm> <minutes> [--json]          allow every public domain for a while (Open web)
-  agentbox close-web <vm> [--json]
-  agentbox mark-seen <vm> [<domain>] [--json]        mark Alerts (all, or one domain's) as seen
-  agentbox alert-watch                               (service) pause a VM whose proxy raised an Alert with a
-                                                     strong Signal, while alert_action is pause
-  agentbox check-domain <domain> [--json]            a domain's Signals with their reasons
-  agentbox watchlist [--json]                        the Watchlist kept by hand, state of the HaGeZi lists
-  agentbox watch-add <domain>|--regex PATTERN --category C [--source S] [--note TEXT] [--force] [--json]
-                Watchlist entry (with subdomains), category exfil, c2, tunnel, paste, phishing,
-                blockchain or payload; downgrading a strong one only with --force
-  agentbox watch-remove <domain>|--regex PATTERN [--force] [--json]
-                remove an entry (strong ones only with --force)
-  agentbox watch-set-note <domain>|--regex PATTERN --note TEXT [--json]
-  agentbox legitimate [--json]                       Legitimate domains (added and built-in)
-  agentbox legitimate-add <domain>|--regex PATTERN [--note TEXT] [--force] [--json]
-                no more pattern Signals (except blockchain) and HaGeZi hits for it and its
-                subdomains (HaGeZi hits below github.io, githubusercontent.com and
-                claudeusercontent.com still count); lifting strong Signals only with --force
-  agentbox legitimate-remove <domain>|--regex PATTERN [--json]
-                remove an added one (built-in ones stay)
-  agentbox legitimate-set-note <domain>|--regex PATTERN --note TEXT [--json]
-  agentbox harmless [--json]                         domains with a Harmless mark (no Alerts)
-  agentbox mark-harmless <domain> [--regex PATTERN] [--json]
-                no more Alerts (blocks stay)
-  agentbox unmark-harmless <domain> [--regex PATTERN] [--json]
-  agentbox owners <vm> [--json]                      GitHub owners for App tokens
-  agentbox set-owners <vm> <owner>... [--json]
-  agentbox set-github-app <app-id> [--no-prompt] [--json]   add a GitHub App or replace its private key
-                                                     (stdin), checked with GitHub first
-  agentbox remove-github-app <app-id> [--json]       the token service no longer uses this App
-  agentbox github-app [--json]                       where each App is installed, which VMs need that,
-                                                     GitHub owners without an Installation, install links
-  agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]
-                                                     repositories the VM got tokens for, and refusals
-  agentbox observe <vm> [--json]                     pair the Host with Orca in the VM (for agent status)
-  agentbox regenerate [--json]                       networks, units, disks and VM definitions from the registry,
-                                                     the VMs' ports in the firewalld zone libvirt and, in
-                                                     network mode, the firewall rules of the SSH ports
-  agentbox maintenance [--json]                      (timer, daily at maintenance_time) the Maintenance window:
-                                                     fetch the Feeds, check versions (with auto_update the
-                                                     Builds of each Image with an update), the weekly rebuild
-                                                     on rebuild_day, then the Reset check, each step after the
-                                                     one before and its Builds have finished
-  agentbox reset-check [--json]                      the Reset check of the Maintenance window on its own: Reset
-                                                     old VMs when idle; with auto_update also VMs whose Image
-                                                     has a newer Build
-  agentbox cleanup-container-images [--json]         (timer, hourly) in each running VM with the Container
-                                                     image cleanup on, remove the Container images no
-                                                     container uses that were not used for its days
-  agentbox images [--json]                           Images and their Builds, which VM uses which, the versions
-                                                     of Orca, Claude Code, codex, opencode, Playwright and
-                                                     Fedora in them and what a new Build would bring
-  agentbox containerfile <image> [--json]            the Image's Containerfile in the installed Release (what
-                                                     its next Build takes), as text
-  agentbox build <image>|--all [--reset <vm>]... [--json]
-                Build from the installed Release (unit {_BUILD}<image>)
-                Update: a Build and, if it succeeds, a Reset of these VMs onto it (sessions in them
-                end, the Data disk stays; a failed Build resets nothing)
-  agentbox update-now [--reset <vm>]... [--json]    Update now (unit {_BUILD}update): check versions,
-                                                     build every Image with an update, then Reset these VMs
-  agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]
-                                                     log of a Build (the running or newest one)
-  agentbox recipe-pack <directory>                     pack a Recipe as a reproducible tar on stdout (binary)
-  agentbox recipe-set <name> [--json]                  create or replace the Recipe from the tar on stdin
-  agentbox recipes [--json]                            every Recipe, its versions, use and current Build
-  agentbox recipe-show <name> [--version V] [--file PATH] [--json]
-                                                     list a Recipe's members, or show one UTF-8 text file
-  agentbox recipe-versions <name> [--json]             kept Recipe versions, newest first, with their file diffs
-  agentbox recipe-restore <name> <version> [--json]    save a kept version as the current Recipe
-  agentbox recipe-remove <name> [--json]               remove a Recipe and its versions; its Builds stay
-  agentbox set-image <vm> <image> [--build B] [--json]
-                a VM's Image, pinned to an earlier Build or not; applies from the next Reset
-  agentbox build-run <image>|all                     (unit {_BUILD}) run a Build
-  agentbox fetch-versions [--json]                   (Maintenance window, as agentbox-feeds) ask npm, GitHub,
-                                                     quay.io and fedoraproject.org for the versions and digests
-                                                     available, and download a new build VM image
-  agentbox check-versions [--json]                   (Maintenance window, then as root) check and take over the answers,
-                                                     pull and pin the digests of fedora-bootc and
-                                                     bootc-image-builder, check and keep the build VM image,
-                                                     package updates of the current Builds; with auto_update
-                                                     then an Update of the Images with an update; everything
-                                                     again: systemctl start {host_units.VERSIONS}
-  agentbox settings [--json]                         Settings (defaults, what applies only later)
-  agentbox set-settings KEY=VALUE... [--json]        change Settings (VALUE default: the default); all or
-                                                     nothing, dependent timers and units are generated
-  agentbox activity [--kind K[,K]] [--vm VM] [--since T] [--until T] [--search TEXT] [--lines N] [--json]
-                Activity: sign-ins, actions, Allowlist changes, Alerts,
-                                                     GitHub tokens, pairing, Builds, automatic Resets, Settings
-
+                                                     also right after <command>"""
+ORDER = (
+    "status", "version", "describe", "setup", "watch", "sign-in-link", "create", "delete", "set-memory",
+    "set-container-image-cleanup", "env", "set-env", "unset-env", "set-secret", "unset-secret", "ssh",
+    "set-ssh", "add-ssh-key", "remove-ssh-key", "ssh-config", "start", "wake", "pause", "restart", "reset",
+    "focus", "pair", "pairings", "unpair", "revoke-pairings", "import", "logs", "set-claude-token",
+    "remove-claude-token", "blocked", "alerts", "allowlist", "allow", "check-regex", "disallow", "extend",
+    "make-permanent", "set-note", "expire-allowlist", "forbids", "forbid", "unforbid", "forbid-extend",
+    "forbid-make-permanent", "forbid-set-note", "open-web", "close-web", "mark-seen", "alert-watch",
+    "check-domain", "watchlist", "watch-add", "watch-remove", "watch-set-note", "legitimate",
+    "legitimate-add", "legitimate-remove", "legitimate-set-note", "harmless", "mark-harmless",
+    "unmark-harmless", "owners", "set-owners", "set-github-app", "remove-github-app", "github-app",
+    "github-tokens", "observe", "regenerate", "maintenance", "reset-check", "cleanup-container-images",
+    "images", "containerfile", "build", "update-now", "build-log", "recipe-pack", "recipe-set", "recipes",
+    "recipe-show", "recipe-versions", "recipe-restore", "recipe-remove", "set-image", "build-run",
+    "fetch-versions", "check-versions", "settings", "set-settings", "activity",
+)
+FOOTER = """\
 With --json, a failure also goes to stderr as one JSON object:
-  {{"error": "<code>", "message": "<text>", "params": {{...}}}}"""
+  {"error": "<code>", "message": "<text>", "params": {...}}"""
 
 MODULES = (lifecycle, version, describe, setup, watch, alert_watch, vms, pairings, transfer, guest, credentials, network,
            allowlist, forbids, detection, lists, generate, settings, github, images, recipes, versions, activity, maintenance,
            container_images, ssh_access, ssh_config, sign_in_links)
 DECLARATIONS = {name: declaration for module in MODULES for name, declaration in module.DECLARATIONS.items()}
+USAGE = "\n".join([HEADER, *(line for name in ORDER for line in DECLARATIONS[name].help_lines()), "", FOOTER])
 
 
 # The Control Room's backend (web/agentbox-web) runs agentbox through sudo as this user. Its

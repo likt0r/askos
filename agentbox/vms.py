@@ -627,33 +627,55 @@ DECLARATIONS = {
                       describe=lambda a: activity.said(
                           "Create the VM" + (f" with Image {activity.name(a.values.get('image'), settings.IMAGE)}"
                                              if activity.name(a.values.get("image"), settings.IMAGE) else ""),
-                          image=activity.name(a.values.get("image"), settings.IMAGE))),
+                          image=activity.name(a.values.get("image"), settings.IMAGE)),
+                      help=("\n"
+                            "new VM; network and Orca port are picked automatically")),
     "delete": declare(delete, "agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]",
                       options={"confirm": True, "delete-data-disk": False, "json": False}, control_room=True,
                       option_exit=1,
                        describe=lambda a: activity.said("Delete the VM and its Data disk", delete_data_disk=True)
-                       if "delete-data-disk" in a.values else activity.said("Delete the VM")),
+                       if "delete-data-disk" in a.values else activity.said("Delete the VM"),
+                      help=("\n"
+                            "delete a VM; its Data disk is archived, or deleted with --delete-data-disk")),
     "set-memory": declare(set_memory, "agentbox set-memory <vm> <mib> [--json]", options={"json": False},
                            control_room=True, option_exit=1,
                            describe=lambda a: activity.said(f"Memory limit {a.positional[1]} MiB", mib=a.positional[1])
                            if len(a.positional) > 1 and re.fullmatch(r"[0-9]{1,9}", a.positional[1])
-                           else activity.said("Change the memory limit")),
+                           else activity.said("Change the memory limit"),
+                          help=("memory limit (1024 MiB up to the Host's memory); applies\n"
+                                "from the next start, for a running VM after a Restart")),
     "set-container-image-cleanup": declare(
         set_container_cleanup, "agentbox set-container-image-cleanup <vm> [on|off] [--days N] [--json]",
         options={"days": True, "json": False}, control_room=True, option_exit=1,
-         describe=lambda a: activity.said("Set the Container image cleanup")),
+         describe=lambda a: activity.said("Set the Container image cleanup"),
+        help=("\n"
+              "the VM's Container image cleanup: on or off, and after\n"
+              "how many days an unused Container image goes (1 to 365);\n"
+              "whatever state the VM is in"),
+        help_column=53),
     "set-env": declare(set_env, "agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]",
                        options={"replace": False, "json": False}, control_room=True, option_exit=1,
-                       describe=activity.describe_set_env),
+                       describe=activity.describe_set_env,
+                       help=("\n"
+                             "add or change VM variables (--replace: these are all of them); names a Safeguard or\n"
+                             "Agent Box reads are refused; applies from the next start, for a running VM after a Restart")),
     "unset-env": declare(unset_env, "agentbox unset-env <vm> NAME [NAME ...] [--json]", options={"json": False},
-                         describe=activity.describe_unset_env, option_exit=1),
+                         describe=activity.describe_unset_env, option_exit=1,
+                         help="remove VM variables; applies like set-env"),
     "env": declare(env, "agentbox env <vm> [--json]", options={"json": False}, read_only=True,
-                   option_exit=1),
+                   option_exit=1,
+                   help=("the VM's VM variables (environment variables for orca\n"
+                         "serve, agents, terminals and shells) and the names of\n"
+                         "its secrets")),
     "set-secret": declare(set_secret, "agentbox set-secret <vm> NAME [--no-prompt] [--json]",
                           options={"no-prompt": False, "json": False}, control_room=True,
                           option_exit=1, hide_arguments=True,
-                          describe=activity.describe_secret("Set the secret", "Set a secret")),
+                          describe=activity.describe_secret("Set the secret", "Set a secret"),
+                          help=("\n"
+                                "add a secret or replace its value, read from stdin (typed without echo on a terminal):\n"
+                                "the VM gets it like a VM variable, the Host never shows or logs it; applies like set-env")),
     "unset-secret": declare(unset_secret, "agentbox unset-secret <vm> NAME [--json]", options={"json": False},
                             control_room=True, option_exit=1, hide_arguments=True,
-                            describe=activity.describe_secret("Remove the secret", "Remove a secret")),
+                            describe=activity.describe_secret("Remove the secret", "Remove a secret"),
+                            help="remove a secret; applies like set-env"),
 }

@@ -356,7 +356,15 @@ def reset_check(args):
 
 DECLARATIONS = {
     "maintenance": declare(maintenance, "agentbox maintenance [--json]", options={"json": False},
-                            own_entries=True, allow_unknown=True),
+                            own_entries=True, allow_unknown=True,
+                           help=("(timer, daily at maintenance_time) the Maintenance window:\n"
+                                 "fetch the Feeds, check versions (with auto_update the\n"
+                                 "Builds of each Image with an update), the weekly rebuild\n"
+                                 "on rebuild_day, then the Reset check, each step after the\n"
+                                 "one before and its Builds have finished")),
     "reset-check": declare(reset_check, "agentbox reset-check [--json]", options={"json": False},
-                            own_entries=True),
+                            own_entries=True,
+                           help=("the Reset check of the Maintenance window on its own: Reset\n"
+                                 "old VMs when idle; with auto_update also VMs whose Image\n"
+                                 "has a newer Build")),
 }

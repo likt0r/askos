@@ -506,5 +506,8 @@ def import_cmd(args):
 
 DECLARATIONS = {
     "import": declare(import_cmd, "agentbox import <vm> <folder> [<target>] [--json]",
-                       options={"json": False}, describe=activity.describe_import),
+                       options={"json": False}, describe=activity.describe_import,
+                      help=("\n"
+                            "copy a folder of the Host into the VM, unpacked, to ~/code/<target> (default: the folder's\n"
+                            "name); of a Git repository .git and the files Git does not ignore; starts the VM if needed")),
 }

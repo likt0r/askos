@@ -358,17 +358,27 @@ def set_note(args):
 
 DECLARATIONS = {
     "forbids": declare(show, "agentbox forbids [<vm>] [--json]", options={"json": False}, read_only=True,
-                       control_room=True, option_exit=1),
+                       control_room=True, option_exit=1,
+                       help=("Forbids (all, a VM's) with time left and connections\n"
+                             "refused in the last 24 hours")),
     "forbid": declare(forbid, "agentbox forbid <vm> <domain> [--for D|--temporary] [--note TEXT] [--json]",
                       options={"for": True, "temporary": False, "note": True, "json": False},
                       option_exit=1, control_room=True, kind="allowlist",
-                      describe=activity.listed("Forbid {}", "for", temporary=True)),
+                      describe=activity.listed("Forbid {}", "for", temporary=True),
+                      help=("\n"
+                            "Forbid for one VM, permanent or temporary: the proxy refuses the domain and its\n"
+                            "subdomains at once (no hold, also in Open web); of a Forbid and an Allowlist entry\n"
+                            "the more specific wins (a longer domain, then one VM's over all VMs', a domain over\n"
+                            "a pattern); takes the place of the VM's own entry of the domain")),
     "unforbid": declare(unforbid, "agentbox unforbid <vm> <domain> [--json]", options={"json": False},
                         option_exit=1, control_room=True, kind="allowlist",
-                        describe=activity.listed("Remove the Forbid {}")),
+                        describe=activity.listed("Remove the Forbid {}"),
+                        help="remove a Forbid: the domain is held and notified again"),
     "forbid-extend": declare(extend, "agentbox forbid-extend <vm> <domain> --for D [--json]",
                              options={"for": True, "json": False}, option_exit=1, control_room=True,
-                             kind="allowlist", describe=activity.listed("Extend the Forbid {}", "by")),
+                             kind="allowlist", describe=activity.listed("Extend the Forbid {}", "by"),
+                             help=("\n"
+                                   "extend a temporary one")),
     "forbid-make-permanent": declare(make_permanent, "agentbox forbid-make-permanent <vm> <domain> [--json]",
                                      options={"json": False}, option_exit=1, control_room=True, kind="allowlist",
                                      describe=activity.listed("Make the Forbid {} permanent")),

@@ -238,15 +238,20 @@ def alert_view(ctx, rows):
 from . import activity
 DECLARATIONS = {
     "check-domain": declare(check_domain, "agentbox check-domain <domain> [--json]", options={"json": False},
-                             read_only=True, control_room=True, option_exit=1),
+                             read_only=True, control_room=True, option_exit=1,
+                            help="a domain's Signals with their reasons"),
     "harmless": declare(harmless, "agentbox harmless [--json]", options={"json": False}, read_only=True,
-                        control_room=True, option_exit=1),
+                        control_room=True, option_exit=1,
+                        help="domains with a Harmless mark (no Alerts)"),
     "mark-harmless": declare(mark_harmless, "agentbox mark-harmless <domain> [--regex PATTERN] [--json]",
                              options={"regex": True, "json": False}, control_room=True, option_exit=1,
-                             describe=activity.describe_domain("Harmless mark for {}")),
+                             describe=activity.describe_domain("Harmless mark for {}"),
+                             help=("\n"
+                                   "no more Alerts (blocks stay)")),
     "unmark-harmless": declare(unmark_harmless, "agentbox unmark-harmless <domain> [--regex PATTERN] [--json]",
                                options={"regex": True, "json": False}, control_room=True, option_exit=1,
                                describe=activity.describe_domain("Remove the Harmless mark for {}")),
     "mark-seen": declare(mark_seen, "agentbox mark-seen <vm> [<domain>] [--json]", options={"json": False},
-                          control_room=True, option_exit=1, describe=activity.describe_mark_seen),
+                          control_room=True, option_exit=1, describe=activity.describe_mark_seen,
+                         help="mark Alerts (all, or one domain's) as seen"),
 }

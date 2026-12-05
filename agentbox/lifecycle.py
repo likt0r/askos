@@ -649,14 +649,17 @@ DECLARATIONS = {
     "reset": declare(reset_cmd, "agentbox reset <vm> [--no-start] [--json]",
                      options={"no-start": False, "json": False}, control_room=True,
                       describe=lambda a: activity.said("Reset without start", no_start=True)
-                      if "no-start" in a.values else activity.said("Reset")),
+                      if "no-start" in a.values else activity.said("Reset"),
+                     help="fresh System disk from the VM's Image"),
     "restart": declare(restart_cmd, "agentbox restart <vm> [--json]", options={"json": False},
                         control_room=True, describe=lambda a: activity.said("Restart")),
     "focus": declare(focus_cmd, "agentbox focus <vm|off> [--json]", options={"json": False},
                       control_room=True, allow_unknown=True,
                       describe=lambda a: activity.said("Focus off", off=True) if a.positional and a.positional[0] == "off"
                       else activity.said(f"Focus on {a.positional[0] if a.positional else ''}",
-                                         target=activity.name(a.positional[0] if a.positional else ""))),
+                                         target=activity.name(a.positional[0] if a.positional else "")),
+                     help="pause every other VM"),
     "observe": declare(observe, "agentbox observe <vm> [--json]", options={"json": False},
-                        kind="pairing", describe=lambda a: activity.said("Pair the Host as Observer")),
+                        kind="pairing", describe=lambda a: activity.said("Pair the Host as Observer"),
+                       help="pair the Host with Orca in the VM (for agent status)"),
 }

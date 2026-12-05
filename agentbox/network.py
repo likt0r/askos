@@ -165,7 +165,8 @@ DECLARATIONS = {
                          describe=lambda a: activity.said(
                             f"Open web for {a.positional[1] if len(a.positional) > 1 else ''} minutes",
                             minutes=(a.positional[1] if len(a.positional) > 1 and
-                                     re.fullmatch(r"[0-9]{1,6}", a.positional[1]) else None))),
+                                     re.fullmatch(r"[0-9]{1,6}", a.positional[1]) else None)),
+                        help="allow every public domain for a while (Open web)"),
     "close-web": declare(close_web, "agentbox close-web <vm> [--json]", options={"json": False},
                          control_room=True, kind="allowlist",
                           describe=lambda a: activity.said("Close Open web")),

@@ -302,8 +302,11 @@ from . import activity
 DECLARATIONS = {
     "logs": declare(logs, "agentbox logs <vm> [--unit U] [--priority P] [--since T] [--until T] [--boot current|all] [--grep TEXT] [--lines N] [--after-cursor C] [--json]",
                     options={**CHECKS, "json": False}, needs_root=False, read_only=True, control_room=True, prefix=_logs_prefix, positional=False,
-                    option_offset=1),
+                    option_offset=1,
+                    help=("\n"
+                          "the VM's journal")),
     "pair": declare(pair, "agentbox pair <vm> [--json]", options={"json": False}, needs_root=False,
                     control_room=True, kind="pairing",
-                    describe=lambda a: activity.said("Show the Pairing code")),
+                    describe=lambda a: activity.said("Show the Pairing code"),
+                    help="show the current Orca Pairing code (starts the VM if needed)"),
 }

@@ -172,11 +172,15 @@ def revoke_all(args):
 
 DECLARATIONS = {
     "pairings": declare(pairings, "agentbox pairings <vm> [--json]", options={"json": False},
-                         read_only=True, control_room=True),
+                         read_only=True, control_room=True,
+                        help="Paired devices (the Observer marked, not removable)"),
     "unpair": declare(unpair, "agentbox unpair <vm> <device> [--json]", options={"json": False},
                        control_room=True, kind="pairing",
-                       describe=lambda a: activity.said("Remove a single device")),
+                       describe=lambda a: activity.said("Remove a single device"),
+                      help="remove a single device: Orca does not support it"),
     "revoke-pairings": declare(revoke_all, "agentbox revoke-pairings <vm> --confirm <vm> [--json]",
                                 options={"confirm": True, "json": False}, control_room=True, kind="pairing",
-                                describe=lambda a: activity.said("Revoke all pairings")),
+                                describe=lambda a: activity.said("Revoke all pairings"),
+                               help=("\n"
+                                     "revoke all pairings (new Orca identity); the Host pairs again as Observer")),
 }

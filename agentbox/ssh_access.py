@@ -788,15 +788,27 @@ def ssh(args):
 
 
 DECLARATIONS = {
-    "ssh": declare(ssh, "agentbox ssh <vm> [--json]", options={"json": False}, read_only=True, option_exit=1),
+    "ssh": declare(ssh, "agentbox ssh <vm> [--json]", options={"json": False}, read_only=True, option_exit=1,
+                   help=("the VM's SSH access: on or off, its SSH port, the host key's\n"
+                         "fingerprint with a known_hosts line, its SSH keys")),
     "set-ssh": declare(set_ssh, "agentbox set-ssh <vm> on|off [--json]", options={"json": False},
-                       control_room=True, own_entries=True, option_exit=1),
+                       control_room=True, own_entries=True, option_exit=1,
+                       help=("SSH access through the SSH port (2200 + network number, on\n"
+                             "127.0.0.1); off ends every SSH session, the keys stay")),
     # the Control Room sends the key's text on stdin, or copies another VM's keys (--from):
     # never a FILE, --mine or --yes, which read files on the Host
     "add-ssh-key": declare(add_ssh_key, "agentbox " + USAGE_ADD,
                            options={"name": True, "from": True, "mine": False, "yes": False, "json": False},
                            control_room=True, control_room_options=("name", "from"), control_room_positional=1,
-                           own_entries=True, option_exit=1),
+                           own_entries=True, option_exit=1,
+                           help=("\n"
+                                 "add an SSH key (a line of a .pub file) from FILE or stdin; its comment is its name; a\n"
+                                 "running VM takes it at once, a paused one when it resumes. --from: a one-time copy of\n"
+                                 "another VM's keys; --mine: your own ~/.ssh/*.pub, read with your rights, after you\n"
+                                 "confirm (--yes: without asking); keys refused or entered already are named and left out")),
     "remove-ssh-key": declare(remove_ssh_key, "agentbox remove-ssh-key <vm> <fingerprint> [--json]",
-                              options={"json": False}, control_room=True, own_entries=True, option_exit=1),
+                              options={"json": False}, control_room=True, own_entries=True, option_exit=1,
+                              help=("\n"
+                                    "remove an SSH key (its SHA256 fingerprint, agentbox ssh lists them); it stops working at\n"
+                                    "once and every SSH session of the VM ends")),
 }
