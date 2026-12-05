@@ -398,7 +398,16 @@ def main(argv=None):
             result_json = "json" in parsed.values
             if declaration.says:
                 say = Say(result_json)
-                result = declaration.handler(parsed, say)
+                try:
+                    result = declaration.handler(parsed, say)
+                except (Fail, KeyboardInterrupt):
+                    raise
+                except BaseException:
+                    # an unexpected error after progress: what was said goes out before it
+                    say.unsaid()
+                    raise
+                if result is None:
+                    raise TypeError(f"{cmd} reports progress, so it returns its result, not None")
             else:
                 result = declaration.handler(parsed)
             if result is not None:

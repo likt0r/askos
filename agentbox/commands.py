@@ -27,7 +27,7 @@ def arity(arguments):
             inner = inner[1:-1]
             many = many or inner.endswith("...")
             inner = inner.removesuffix("...")
-        if not inner or any(c in inner for c in "[] ") or inner.endswith("..."):
+        if not inner or any(c in inner for c in "[] ") or inner.endswith("...") or inner.lstrip("<").startswith("-"):
             raise ValueError(f"not an argument: {name!r}")
         if many and i != len(arguments) - 1:
             raise ValueError(f"only the last argument repeats: {name!r}")

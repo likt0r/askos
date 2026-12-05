@@ -25,6 +25,9 @@ from agentbox.commands import Result, declare  # noqa: E402
 from agentbox.errors import Fail  # noqa: E402
 
 
+NONE = object()          # a handler of SayTest.command that returns None
+
+
 class DispatchTest(unittest.TestCase):
     def setUp(self):
         self.calls = []
@@ -42,9 +45,12 @@ class DispatchTest(unittest.TestCase):
     def run_cli(self, declarations, *argv):
         """(exit code, stdout, stderr) of agentbox <argv> with these commands added."""
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "DECLARATIONS", {**cli.DECLARATIONS, **declarations}), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(argv))
+        try:
+            with mock.patch.object(cli, "DECLARATIONS", {**cli.DECLARATIONS, **declarations}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(list(argv))
+        finally:
+            self.streams = (out.getvalue(), err.getvalue())     # also when the run raised
         return code, out.getvalue(), err.getvalue()
 
 
@@ -123,6 +129,8 @@ class SayTest(DispatchTest):
                 say(line)
             if fail:
                 raise fail
+            if result is NONE:
+                return None
             return Result({"vm": "work"}, "result text") if result is None else result
         return {"step": declare(handler, "agentbox step [--json]", options={"json": False}, says=True)}
 
@@ -170,6 +178,20 @@ class SayTest(DispatchTest):
         declarations = self.command(fail=Fail("nope", error="action_failed"))
         code, out, err = self.run_cli(declarations, "step", "--json")
         self.assertEqual((code, out, err.count("\n")), (1, "", 1))
+
+    def test_an_unexpected_error_after_progress_shows_it_as_well(self):
+        # what was said goes out before the error: on stderr with --json, on stdout in text mode
+        declarations = self.command("stopped", fail=OSError(5, "Input/output error"))
+        for argv, streams in ((("step", "--json"), ("", "stopped\n")), (("step",), ("stopped\n", ""))):
+            with self.subTest(argv=argv):
+                with self.assertRaises(OSError):
+                    self.run_cli(declarations, *argv)
+                self.assertEqual(self.streams, streams)
+
+    def test_a_command_that_says_returns_its_result(self):
+        for argv in (("step", "--json"), ("step",)):
+            with self.subTest(argv=argv), self.assertRaises(TypeError):
+                self.run_cli(self.command("stopped", result=NONE), *argv)
 
     def test_an_interrupt_after_progress_shows_it_as_well(self):
         declarations = self.command("stopped", fail=KeyboardInterrupt())
@@ -252,7 +274,8 @@ class ArityNotationTest(unittest.TestCase):
 
     def test_mistakes_fail_when_declared(self):
         for arguments in (("[<a>]", "<b>"), ("<a>...", "<b>"), ("[<a>...]", "[<b>]"), ("",), ("[]",),
-                          ("<a> <b>",), ("<a>|--regex PATTERN",), ("[[<a>]]",), ("<a>......",)):
+                          ("<a> <b>",), ("<a>|--regex PATTERN",), ("[[<a>]]",), ("<a>......",),
+                          ("--json",), ("[--force]",), ("<--x>",)):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 declare(print, "agentbox x", arguments=arguments)
 
