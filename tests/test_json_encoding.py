@@ -15,8 +15,10 @@ import glob
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,12 +83,14 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(commands.json_line({"note": "Grüße ✓", "n": None}), '{"note": "Grüße ✓", "n": null}')
 
     def test_what_utf8_cannot_write_or_a_terminal_would_obey_stays_escaped(self):
-        # a lone surrogate (a VM's answer may carry one), C1 controls, line separators, bidi marks
+        # by the categories sanitize.clean drops: a lone surrogate (a VM's answer may carry one),
+        # C1 controls, line separators, bidi and zero-width marks, tag characters (as a pair)
         value = {"\ud800": "x\udcff", "c1": "\x85\x9b", "lines": "\u2028\u2029", "bidi": "\u202e\u2066\u200f\u061c",
-                 "plain": "Grüße ✓"}
+                 "hidden": "a\u200bb\ufeff\xad\U000E0041", "plain": "Grüße ✓ 😀"}
         line = commands.json_line(value)
         self.assertEqual(line, '{"\\ud800": "x\\udcff", "c1": "\\u0085\\u009b", "lines": "\\u2028\\u2029", '
-                               '"bidi": "\\u202e\\u2066\\u200f\\u061c", "plain": "Grüße ✓"}')
+                               '"bidi": "\\u202e\\u2066\\u200f\\u061c", "hidden": "a\\u200bb\\ufeff\\u00ad\\udb40\\udc41", '
+                               '"plain": "Grüße ✓ 😀"}')
         self.assertEqual(json.loads(line), value)
         line.encode("utf-8")                       # strict: nothing UTF-8 cannot write
 
@@ -128,15 +132,25 @@ class StreamTest(unittest.TestCase):
         self.assertIn('"data": {"name": "lab", "owners": ["Jürgen"]}}\n', out.getvalue())
 
     def test_a_lone_surrogate_from_a_vm_does_not_end_watch(self):
-        # a strict UTF-8 stdout, as the Host's locale gives it: the event is written, watch goes on
+        # a strict UTF-8 stdout, as a real UTF-8 locale gives it (no -I, which would ignore
+        # PYTHONIOENCODING): the events are written, watch goes on
         child = (f"import sys; sys.path.insert(0, {ROOT!r}); from agentbox import watch\n"
                  "watch.emit('vm', {'agents': {'\\ud800': '1'}})\n"
-                 "print('still here', flush=True)\n")
-        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, timeout=30,
+                 "watch.emit('vm', {'agents': {'\\udcff': '1'}})\n"
+                 "print(sys.stdout.errors, flush=True)\n")
+        r = subprocess.run([sys.executable, "-c", child], capture_output=True, timeout=30, cwd=self.id_dir(),
                            env={"PYTHONIOENCODING": "utf-8:strict", "PATH": os.environ["PATH"]})
         self.assertEqual((r.returncode, r.stderr), (0, b""))
-        event, after = r.stdout.decode("utf-8").splitlines()
-        self.assertEqual((json.loads(event)["data"], after), ({"agents": {"\ud800": "1"}}, "still here"))
+        first, second, errors = r.stdout.decode("utf-8").splitlines()
+        self.assertEqual(errors, "strict")
+        self.assertEqual([json.loads(e)["data"] for e in (first, second)],
+                         [{"agents": {"\ud800": "1"}}, {"agents": {"\udcff": "1"}}])
+
+    def id_dir(self):
+        """An empty directory to run a child in, so nothing in the current one shadows a module."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return d
 
     def test_a_failure_with_parameters_that_are_no_json(self):
         err = io.StringIO()

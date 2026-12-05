@@ -2,21 +2,35 @@
 result a handler returns for the dispatcher (cli.main) to print."""
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
-# kept as \\u escapes: what UTF-8 cannot encode (a lone surrogate, which a VM's answer may carry
-# and would end the command on writing), and what can steer a terminal or hide text (C1
-# controls, the line and paragraph separators, bidirectional and directional marks). They only
-# occur inside JSON strings, so the line stays valid JSON with the same values.
-_ESCAPED = re.compile("[\ud800-\udfff\x80-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
+# kept as \\u escapes, by the categories sanitize.clean drops: what UTF-8 cannot encode (Cs,
+# a lone surrogate a VM's answer may carry, which would end the command on writing), controls
+# (Cc, C1 among them), format characters that hide or reorder text (Cf: bidi and directional
+# marks, zero-width characters, tag characters), and the line and paragraph separators (Zl,
+# Zp). They only occur inside JSON strings, so the line stays valid JSON with the same values.
+_ESCAPED_CATEGORIES = ("Cc", "Cs", "Cf", "Zl", "Zp")
+_NON_ASCII = re.compile("[^\x00-\x7f]")
+
+
+def _escaped(match):
+    c = match.group()
+    if unicodedata.category(c) not in _ESCAPED_CATEGORIES:
+        return c
+    n = ord(c)
+    if n > 0xFFFF:                       # beyond the BMP: JSON writes it as a surrogate pair
+        n -= 0x10000
+        return f"\\u{0xD800 + (n >> 10):04x}\\u{0xDC00 + (n & 0x3FF):04x}"
+    return f"\\u{n:04x}"
 
 
 def json_line(value, **kw):
     """value as the one line of JSON a command prints (its --json result, a watch event, a
     failure on stderr): every command encodes it this way, non-ASCII text as UTF-8, not as
-    \\u escapes, but for what _ESCAPED names. kw as json.dumps takes them (default=str). Files
+    \\u escapes, but for the characters above. kw as json.dumps takes them (default=str). Files
     keep their own encoding."""
-    return _ESCAPED.sub(lambda m: f"\\u{ord(m.group()):04x}", json.dumps(value, ensure_ascii=False, **kw))
+    return _NON_ASCII.sub(_escaped, json.dumps(value, ensure_ascii=False, **kw))
 
 
 @dataclass(frozen=True)

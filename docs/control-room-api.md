@@ -24,7 +24,9 @@ Vocabulary as in [GLOSSARY.md](../GLOSSARY.md). How the backend works:
   agentbox's own English text for people at a terminal, not translated; the UI should
   build its own text from the structured fields. agentbox writes all its JSON (results,
   failures, the events of `agentbox watch`) as UTF-8 with non-ASCII text as it is, not as
-  `\u` escapes (`json_line` in `agentbox/commands.py`); the backend parses it and answers
+  `\u` escapes, but for lone surrogates, controls, format characters (bidi and zero-width
+  marks) and line separators, which stay escaped (`json_line` in `agentbox/commands.py`);
+  the backend parses it and answers
   with its own encoding, so a response carries the same values either way.
 - **Secrets.** Claude tokens and the GitHub App key go only in request bodies, are passed
   to `agentbox` on stdin and never appear in a response, an error or a log. The Pairing code
