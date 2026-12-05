@@ -203,6 +203,18 @@ class RecordTest(ActivityTest):
                           for e in self.entries()],
                          [("create", "lab", FIREFOX, "ok"), ("delete", "lab", FIREFOX, "ok")])
 
+    def test_the_vm_is_the_one_parsed_wherever_an_option_stands(self):
+        # also for delete, after which the VM is gone, and for a refusal while parsing
+        images = self.path("var/lib/agentbox/images")
+        open(os.path.join(images, "base-20261101.qcow2"), "w").close()
+        os.symlink("base-20261101.qcow2", os.path.join(images, "base.qcow2"))
+        self.scenario(vms={"lab": {"defined": False}})
+        for args in (["create", "--json", "lab"], ["delete", "--json", "lab", "--confirm", "lab"],
+                     ["allow", "--json", "work"]):
+            self.run_agentbox(*args)
+        self.assertEqual([(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM"), e["AGENTBOX_OUTCOME"]) for e in self.entries()],
+                         [("create", "lab", "ok"), ("delete", "lab", "ok"), ("allow", "work", "failed")])
+
     def test_code_parameters_and_error_code(self):
         """#69: the action is the entry's code, its parameters are fields of their own, and a
         failure adds its error code and that error's parameters; the English text stays."""

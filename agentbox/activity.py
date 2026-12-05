@@ -432,18 +432,19 @@ def command(cmd, raw, declaration, parse_args):
         vm = vm_before or known_vm(args)
         text = what
         if text is None:          # new commands: the command line without the VM and --json
-            words = [a for a in args if a != "--json"]
-            if vm in words:
-                words.remove(vm)
-            text = " ".join([cmd, *words])
+            text = " ".join([cmd, *(a for a in (args[1:] if vm else args) if a != "--json")])
         record(kind, cmd, f"{text}: {message}" if message else text, vm, outcome, params={**params, **_result},
                error=error, error_params=error_params, **fields)
 
     try:
         args = parse_args()
+        # the VM as parsed, wherever an option stood; before the handler, as delete removes it
+        vm_before = vm_before or known_vm(args)
         what, params = declaration.describe(args) if declaration.describe else (None, {})
         yield args
     except Fail as f:
+        if hasattr(f, "parsed") and args is raw:
+            args = f.parsed                        # refused while parsed: its VM as parsed too
         if declaration.describe and what is None and hasattr(f, "parsed"):
             what, params = declaration.describe(f.parsed)
         if not _own_entry:
