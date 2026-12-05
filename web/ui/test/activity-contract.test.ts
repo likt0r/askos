@@ -37,7 +37,7 @@ const NOT_WORDED: Record<string, Record<string, string>> = {
  * failure does not have. */
 const STORED: Record<string, string> = {
   'allow invalid_domain': 'no domain',
-  'allow vm_not_found': 'no VM',
+  'allow invalid_argument': 'no VM or no domain',
   'forbid invalid_argument': 'no domain',
   'build invalid_argument': 'no Image',
   'build invalid_image': 'no Image',

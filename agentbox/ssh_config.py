@@ -99,5 +99,9 @@ def ssh_config(args):
 DECLARATIONS = {
     "ssh-config": declare(ssh_config, "agentbox ssh-config [<vm>...] [--known-hosts] [--json]",
                           options={"known-hosts": False, "json": False}, needs_root=False, read_only=True,
-                          control_room=True, option_exit=1),
+                          control_room=True, option_exit=1,
+                          help=("\n"
+                                "a ~/.ssh/config block per VM with SSH access (ssh <vm>.agentbox), host keys under the\n"
+                                "HostKeyAlias <vm>.agentbox; --known-hosts: their known_hosts lines; for root and libvirt"),
+                          arguments=("[<vm>...]",)),
 }

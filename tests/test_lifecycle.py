@@ -606,7 +606,7 @@ class FocusTest(LifecycleTest):
         os.remove(self.path("etc/agentbox/vms/work.json"))
         os.remove(self.path("etc/agentbox/vms/priv.json"))
         self.assertEqual(self.run_agentbox("focus", "typo"), (1, "", "agentbox: No such VM: typo\n"))
-        self.assertEqual(self.run_agentbox("focus"), (1, "", "agentbox: focus <vm>|off\n"))
+        self.assertEqual(self.run_agentbox("focus"), (2, "", "agentbox: usage: agentbox focus <vm|off> [--json]\n"))
         self.assertEqual(self.calls(), [])
 
     def test_json(self):

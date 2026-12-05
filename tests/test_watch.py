@@ -696,11 +696,11 @@ class LifetimeTest(WatchTest):
 
     def test_no_arguments(self):
         code, _, err = self.run_agentbox("watch", "extra")
-        self.assertEqual((code, err), (1, "agentbox: watch (without arguments)\n"))
-        # with --json the same failure as one JSON object
+        self.assertEqual((code, err), (2, "agentbox: usage: agentbox watch\n"))
+        # it takes no options either; with --json the failure as one JSON object
         code, _, err = self.run_agentbox("watch", "--json")
-        self.assertEqual((code, json.loads(err)), (1, {"error": "invalid_argument", "params": {},
-                                                       "message": "watch (without arguments)"}))
+        self.assertEqual((code, json.loads(err)), (2, {"error": "invalid_argument", "params": {"option": "--json"},
+                                                       "message": "unknown option: --json"}))
 
 
 class DescribeTest(WatchTest):

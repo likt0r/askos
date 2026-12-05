@@ -441,9 +441,10 @@ class SetContainerImageCleanupTest(VmsTest):
         self.assertEqual(self.virsh("define", "shutdown", "destroy", "start", "managedsave"), [])
 
     def test_refusals(self):
-        usage = "agentbox: set-container-image-cleanup <vm> [on|off] [--days N] [--json]\n"
-        cases = {(): usage, ("work",): usage, ("work", "maybe"): usage, ("work", "on", "off"): usage,
-                 ("work", "8192", "--days", "3"): usage,
+        usage = "agentbox: usage: agentbox set-container-image-cleanup <vm> [on|off] [--days N] [--json]\n"
+        cases = {(): usage, ("work",): usage, ("work", "on", "off"): usage, ("work", "--days", "3", "on", "x"): usage,
+                 ("work", "maybe"): "agentbox: expected on or off, not maybe\n",
+                 ("work", "8192", "--days", "3"): "agentbox: expected on or off, not 8192\n",
                  ("work", "on", "--force"): "agentbox: unknown option: --force\n",
                  ("nope", "on"): "agentbox: No such VM: nope\n"}
         for args, message in cases.items():
@@ -844,9 +845,9 @@ class SetMemoryTest(VmsTest):
         self.assertEqual([vm_records.read(self.root, vm)["memory_mib"] for vm in ("work", "priv")], [16384, 1024])
 
     def test_usage(self):
-        cases = {(): "agentbox: set-memory <vm> <mib> [--json]\n",
-                 ("work",): "agentbox: set-memory <vm> <mib> [--json]\n",
-                 ("work", "8192", "9000"): "agentbox: set-memory <vm> <mib> [--json]\n",
+        cases = {(): "agentbox: usage: agentbox set-memory <vm> <mib> [--json]\n",
+                 ("work",): "agentbox: usage: agentbox set-memory <vm> <mib> [--json]\n",
+                 ("work", "8192", "9000"): "agentbox: usage: agentbox set-memory <vm> <mib> [--json]\n",
                  ("work", "8192", "--force"): "agentbox: unknown option: --force\n",
                  ("work", "8192", "--json=yes"): "agentbox: --json takes no value\n",
                  ("nope", "8192"): "agentbox: No such VM: nope\n",

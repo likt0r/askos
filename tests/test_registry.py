@@ -766,7 +766,8 @@ class RegistryLookupTest(RegistryTest):
         for name in ("nope", "../work", "Work", "work.json"):
             with self.subTest(name=name):
                 self.assertEqual(self.run_agentbox("logs", name), (1, "", f"agentbox: No such VM: {name}\n"))
-        self.assertEqual(self.run_agentbox("logs"), (1, "", "agentbox: no VM given\n"))
+        self.assertEqual(self.run_agentbox("logs", ""), (1, "", "agentbox: no VM given\n"))
+        self.assertEqual(self.run_agentbox("logs")[:2], (2, ""))
 
     def status_vms(self):
         code, out, err = self.run_agentbox("status", "--json")

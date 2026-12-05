@@ -43,7 +43,6 @@ from . import activity, allowlist, entry_store, list_records, options, paths, pr
 from .commands import declare, json_line
 from .errors import Fail, die
 from .network import done, valid_domain
-from .sanitize import clean
 
 ALL = list_records.ALL
 USES_WINDOW = allowlist.USES_WINDOW
@@ -57,14 +56,9 @@ def store_file():
 
 def _target(positional):
     """(VM, domain) of `<vm> <domain>`: a Forbid is for one VM, never all, and names a domain."""
-    vm = positional[0] if positional else ""
-    if vm == ALL:
+    if positional[0] == ALL:
         die("a forbid is for one VM, not all", error="invalid_argument")
-    vm = registry.check(vm)
-    domain = valid_domain(positional[1] if len(positional) > 1 else "")
-    if len(positional) > 2:
-        die("too many arguments: " + clean(positional[2], False)[:60], error="invalid_argument")
-    return vm, domain
+    return registry.check(positional[0]), valid_domain(positional[1])
 
 
 # --- storage ---------------------------------------------------------------------
@@ -215,8 +209,6 @@ def show(args):
     connections each refused in the last 24 hours (refused_24h, null when the journal cannot be
     read)."""
     positional, opts = options.parse(args)
-    if len(positional) > 1:
-        die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
     vm = registry.check(positional[0]) if positional else None
     entries = read()
     if vm:
@@ -358,21 +350,37 @@ def set_note(args):
 
 DECLARATIONS = {
     "forbids": declare(show, "agentbox forbids [<vm>] [--json]", options={"json": False}, read_only=True,
-                       control_room=True, option_exit=1),
+                       control_room=True, option_exit=1,
+                       help=("Forbids (all, a VM's) with time left and connections\n"
+                             "refused in the last 24 hours"),
+                       arguments=("[<vm>]",)),
     "forbid": declare(forbid, "agentbox forbid <vm> <domain> [--for D|--temporary] [--note TEXT] [--json]",
                       options={"for": True, "temporary": False, "note": True, "json": False},
                       option_exit=1, control_room=True, kind="allowlist",
-                      describe=activity.listed("Forbid {}", "for", temporary=True)),
+                      describe=activity.listed("Forbid {}", "for", temporary=True),
+                      help=("\n"
+                            "Forbid for one VM, permanent or temporary: the proxy refuses the domain and its\n"
+                            "subdomains at once (no hold, also in Open web); of a Forbid and an Allowlist entry\n"
+                            "the more specific wins (a longer domain, then one VM's over all VMs', a domain over\n"
+                            "a pattern); takes the place of the VM's own entry of the domain"),
+                      arguments=("<vm>", "<domain>")),
     "unforbid": declare(unforbid, "agentbox unforbid <vm> <domain> [--json]", options={"json": False},
                         option_exit=1, control_room=True, kind="allowlist",
-                        describe=activity.listed("Remove the Forbid {}")),
+                        describe=activity.listed("Remove the Forbid {}"),
+                        help="remove a Forbid: the domain is held and notified again",
+                        arguments=("<vm>", "<domain>")),
     "forbid-extend": declare(extend, "agentbox forbid-extend <vm> <domain> --for D [--json]",
                              options={"for": True, "json": False}, option_exit=1, control_room=True,
-                             kind="allowlist", describe=activity.listed("Extend the Forbid {}", "by")),
+                             kind="allowlist", describe=activity.listed("Extend the Forbid {}", "by"),
+                             help=("\n"
+                                   "extend a temporary one"),
+                             arguments=("<vm>", "<domain>")),
     "forbid-make-permanent": declare(make_permanent, "agentbox forbid-make-permanent <vm> <domain> [--json]",
                                      options={"json": False}, option_exit=1, control_room=True, kind="allowlist",
-                                     describe=activity.listed("Make the Forbid {} permanent")),
+                                     describe=activity.listed("Make the Forbid {} permanent"),
+                                     arguments=("<vm>", "<domain>")),
     "forbid-set-note": declare(set_note, "agentbox forbid-set-note <vm> <domain> --note TEXT [--json]",
                                options={"note": True, "json": False}, option_exit=1, control_room=True,
-                               kind="allowlist", describe=activity.listed("Note on the Forbid {}")),
+                               kind="allowlist", describe=activity.listed("Note on the Forbid {}"),
+                               arguments=("<vm>", "<domain>")),
 }

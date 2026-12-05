@@ -44,12 +44,12 @@ class Result:
 
 def arity(arguments):
     """(least, most) positional arguments of a declaration's `arguments`, written as in its
-    usage: "<vm>" one, "[<target>]" one or none, "<owner>..." one or more, "[<vm>...]" any
-    number; most is None for no limit. Optional ones follow the required ones, and only the
-    last one repeats; anything else is a mistake in the declaration (ValueError)."""
+    usage: "<vm>" one, "[<target>]" one or none, "<owner>..." one or more, "[<vm>...]" (or
+    "[NAME ...]") any number; most is None for no limit. Optional ones follow the required ones,
+    and only the last one repeats; anything else is a mistake in the declaration (ValueError)."""
     least, most, optional = 0, 0, False
     for i, name in enumerate(arguments):
-        inner = name
+        inner = name.replace(" ...", "...")
         many = inner.endswith("...")
         inner = inner.removesuffix("...")
         bracketed = inner.startswith("[") and inner.endswith("]")
@@ -71,6 +71,34 @@ def arity(arguments):
     return least, most
 
 
+def variants(arguments):
+    """A declaration's `arguments` as {option: arguments}: the arguments with that option
+    ("--regex"), and under None those without any of them; plain arguments are the one variant."""
+    return arguments if isinstance(arguments, dict) else {None: arguments}
+
+
+def _checked_arguments(arguments, options):
+    """arguments as declared (a tuple, or variants: a dict), checked when the module is imported."""
+    if not isinstance(arguments, dict):
+        arguments = tuple(arguments)
+        arity(arguments)
+        return arguments
+    checked = {}
+    for option, names in arguments.items():
+        if option is not None and not (option.startswith("--") and option[2:] in options):
+            raise ValueError(f"arguments are chosen by a declared option, not {option!r}")
+        checked[option] = tuple(names)
+        arity(checked[option])
+    if len(checked) < 2:
+        raise ValueError("variants are two or more")
+    return checked
+
+
+# where a command's help text starts in `agentbox help` (cli.USAGE): beside the usage line, or on
+# the lines below it
+BESIDE, BELOW = 53, 16
+
+
 @dataclass(frozen=True)
 class Declaration:
     handler: object
@@ -89,31 +117,57 @@ class Declaration:
     option_exit: int = 2
     prefix: object = ""
     positional: bool = True
-    allow_unknown: bool = False
     option_offset: int = 0
     # no message repeats an unknown option or a value (a secret's commands)
     hide_arguments: bool = False
     # the positional arguments as the usage writes them (arity), counting those before
-    # option_offset; the dispatcher refuses another number with "usage: <usage>". None: the
-    # handler checks them itself
-    arguments: tuple = None
+    # option_offset; the dispatcher refuses another number with "usage: <usage>". Where an
+    # option changes them, variants: {"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")},
+    # the arguments with that option and (None) without any of the options named; the options
+    # exclude each other
+    arguments: object = ()
     # the handler reports progress: it is called as handler(parsed, say) (cli.Say)
     says: bool = False
+    # what the command does, for `agentbox help` (help_lines)
+    help: str = ""
+    help_column: int = None
 
-    @property
-    def arity(self):
-        """(least, most) positional arguments, most None for no limit; None when undeclared."""
-        return None if self.arguments is None else arity(self.arguments)
+    def arity(self, values):
+        """(least, most) positional arguments (most None for no limit) with the options given
+        (values as parsed); None when they choose more than one variant, or none declared."""
+        found = variants(self.arguments)
+        chosen = [option for option in found if option is not None and option[2:] in values]
+        if len(chosen) > 1 or (chosen[0] if chosen else None) not in found:
+            return None
+        return arity(found[chosen[0] if chosen else None])
+
+    def help_lines(self):
+        """The command in `agentbox help`: its usage, then its help. The help's first line goes
+        beside the usage at help_column (default BESIDE; at least three spaces after it), the
+        others below at help_column; a help that starts with a newline starts below the usage,
+        by default at BELOW. Spaces at the start of a line indent it further."""
+        head = "  " + self.usage
+        if not self.help:
+            return [head]
+        first, *rest = self.help.split("\n")
+        column = self.help_column or (BESIDE if first else BELOW)
+        if first:
+            head += " " * max(column - len(head), 3) + first
+        return [head, *(" " * column + line for line in rest)]
 
 
 def declare(handler, usage, *, options=None, needs_root=True, control_room=False, control_room_options=None,
             control_room_positional=None, read_only=False, own_entries=False, kind="action", describe=None,
-            option_exit=2, prefix="", positional=True, allow_unknown=False, option_offset=0,
-            hide_arguments=False, arguments=None, says=False):
-    """Keep all command facts beside its handler; usage is also the operator reference."""
-    if arguments is not None:
-        arguments = tuple(arguments)
-        arity(arguments)             # a mistake in them fails here, when the module is imported
-    return Declaration(handler, usage, options or {}, needs_root, control_room, control_room_options,
+            option_exit=2, prefix="", positional=True, option_offset=0,
+            hide_arguments=False, arguments=(), says=False, help="", help_column=None):
+    """Keep all command facts beside its handler; usage and help are its part of `agentbox help`."""
+    options = options or {}
+    arguments = _checked_arguments(arguments, options)     # a mistake fails when the module is imported
+    if control_room_positional is not None:
+        most = [arity(names)[1] for names in variants(arguments).values()]
+        if None not in most and control_room_positional >= max(most):
+            raise ValueError("control_room_positional limits nothing the arguments do not")
+    return Declaration(handler, usage, options, needs_root, control_room, control_room_options,
                        control_room_positional, read_only, own_entries, kind, describe, option_exit, prefix,
-                       positional, allow_unknown, option_offset, hide_arguments, arguments, says)
+                       positional, option_offset, hide_arguments, arguments, says, help,
+                       help_column)

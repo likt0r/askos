@@ -84,7 +84,7 @@ def scope_arg(s):
 def _target(positional, opts):
     """Scope and the entry asked for (entry_store.target): the scope first, then the domain
     (any valid one) or --regex."""
-    scope = scope_arg(positional[0] if positional else "")
+    scope = scope_arg(positional[0])
     return scope, entry_store.target(positional[1:], opts, valid_domain)
 
 
@@ -324,8 +324,6 @@ def show(args):
     and uses in the last 24 hours. Each row has domain and regex, one of them null, and
     refused: why the rules refuse a stored pattern (it allows nothing until removed), else null."""
     positional, opts = options.parse(args)
-    if len(positional) > 1:
-        die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
     scope = scope_arg(positional[0]) if positional else None
     entries = read()
     if scope == ALL:
@@ -481,9 +479,7 @@ def expire(args):
     """agentbox expire-allowlist [--json] (timer, every minute): removes expired
     entries and expired Forbids and records each expiry in Activity"""
     from . import forbids
-    positional, opts = options.parse(args)
-    if positional:
-        die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
+    _, opts = options.parse(args)
     now = int(time.time())
     with changing() as entries:
         gone = [e for e in entries if e["expires"] is not None and e["expires"] <= now]
@@ -513,7 +509,7 @@ def check_regex(args):
     unless --scope)"""
     positional, opts = options.parse(args)
     lists = ("allowlist", "watchlist", "legitimate", "harmless")
-    if not positional or positional[0] not in lists:
+    if positional[0] not in lists:
         die(f"check-regex needs the list: {', '.join(lists)}", error="invalid_argument")
     which, hosts = positional[0], positional[1:]
     if "regex" not in opts:
@@ -541,29 +537,55 @@ def check_regex(args):
 
 DECLARATIONS = {
     "allowlist": declare(show, "agentbox allowlist [<vm>|all] [--json]", options={"json": False},
-                         read_only=True, control_room=True, option_exit=1),
+                         read_only=True, control_room=True, option_exit=1,
+                         help=("Allowlist entries (all, a VM's, those for all VMs)\n"
+                               "with time left and use in the last 24 hours"),
+                         arguments=("[<vm>|all]",)),
     "allow": declare(allow, "agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]",
                      options={"regex": True, "confirm-pattern": False, "for": True, "temporary": False,
                               "note": True, "force": False, "json": False}, option_exit=1,
                      control_room=True, kind="allowlist",
-                     describe=activity.listed("Allow {}", "for", temporary=True, force=True)),
+                     describe=activity.listed("Allow {}", "for", temporary=True, force=True),
+                     help=("\n"
+                           "Allowlist entry for one VM or all, permanent or temporary; strong Signals block a\n"
+                           "destination whatever allows it, so none for one with them, also with --force\n"
+                           "(lift the Signal instead); while they cannot be checked only with --force\n"
+                           "Regex entry: without --confirm-pattern it only shows which hosts of the proxy\n"
+                           "log of the last 7 days it would allow"),
+                     arguments={"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")}),
     "disallow": declare(disallow, "agentbox disallow <vm|all> <domain> [--regex PATTERN] [--json]",
                         options={"regex": True, "json": False}, option_exit=1, control_room=True,
-                        kind="allowlist", describe=activity.listed("Remove the Allowlist entry {}")),
+                        kind="allowlist", describe=activity.listed("Remove the Allowlist entry {}"),
+                        help=("\n"
+                              "remove an Allowlist entry, close open tunnels to it"),
+                        arguments={"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")}),
     "extend": declare(extend, "agentbox extend <vm|all> <domain> --for D [--regex PATTERN] [--force] [--json]",
                       options={"for": True, "regex": True, "force": False, "json": False}, option_exit=1,
                       control_room=True, kind="allowlist",
-                      describe=activity.listed("Extend the Allowlist entry {}", "by", force=True)),
+                      describe=activity.listed("Extend the Allowlist entry {}", "by", force=True),
+                      help=("\n"
+                            "extend a temporary one"),
+                      arguments={"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")}),
     "make-permanent": declare(make_permanent, "agentbox make-permanent <vm|all> <domain> [--regex PATTERN] [--force] [--json]",
                               options={"regex": True, "force": False, "json": False}, option_exit=1,
                               control_room=True, kind="allowlist",
-                              describe=activity.listed("Make the Allowlist entry {} permanent", force=True)),
+                              describe=activity.listed("Make the Allowlist entry {} permanent", force=True),
+                              arguments={"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")}),
     "set-note": declare(set_note, "agentbox set-note <vm|all> <domain> --note TEXT [--regex PATTERN] [--json]",
                         options={"note": True, "regex": True, "json": False}, option_exit=1, control_room=True,
-                        kind="allowlist", describe=activity.listed("Note on the Allowlist entry {}")),
+                        kind="allowlist", describe=activity.listed("Note on the Allowlist entry {}"),
+                        arguments={"--regex": ("<vm|all>",), None: ("<vm|all>", "<domain>")}),
     "expire-allowlist": declare(expire, "agentbox expire-allowlist [--json]", options={"json": False},
-                                 own_entries=True, kind="allowlist", option_exit=1),
+                                 own_entries=True, kind="allowlist", option_exit=1,
+                                help=("(timer, every minute) remove expired Allowlist entries\n"
+                                      "and expired Forbids")),
     "check-regex": declare(check_regex, "agentbox check-regex <list> --regex PATTERN [<host>...] [--scope vm|all] [--json]",
                            options={"regex": True, "scope": True, "json": False}, read_only=True,
-                           control_room=True, option_exit=1),
+                           control_room=True, option_exit=1,
+                           help=("\n"
+                                 "whether the pattern can be an entry of that list,\n"
+                                 "                                     which hosts it matches, for the Allowlist the preview\n"
+                                 "Every command of the four lists takes --regex PATTERN in place of <domain>: a Regex\n"
+                                 "entry, matched with re.fullmatch against the whole host name (ADR 0013)"),
+                           arguments=("<list>", "[<host>...]")),
 }

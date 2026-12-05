@@ -248,10 +248,33 @@ class ArityTest(DispatchTest):
         self.assertEqual(self.run_cli(declarations, "copy", "work", "--json"), (0, "{}\n", ""))
         self.assertEqual(self.run_cli(declarations, "copy")[0], 2)
 
-    def test_undeclared_arguments_are_the_handler_s_own(self):
-        declarations = self.command(None)
-        for n in (0, 5):
-            self.assertEqual(self.run_cli(declarations, "copy", *["x"] * n)[0], 0)
+    def test_without_declared_arguments_a_command_takes_none(self):
+        declarations = {"copy": declare(lambda parsed: Result({}, "ok"), "agentbox copy [--json]",
+                                        options={"json": False})}
+        self.assertEqual(self.run_cli(declarations, "copy")[0], 0)
+        self.assertEqual(self.run_cli(declarations, "copy", "x"), (2, "", "agentbox: usage: agentbox copy [--json]\n"))
+
+    def test_an_option_chooses_the_variant_of_the_arguments(self):
+        usage = "agentbox copy <vm> <domain>|--regex PATTERN | --all [--json]"
+        declarations = {"copy": declare(lambda parsed: Result({}, "ok"), usage,
+                                        options={"regex": True, "all": False, "json": False},
+                                        arguments={"--regex": ("<vm>",), "--all": (),
+                                                   None: ("<vm>", "<domain>")})}
+        for argv in (["work", "a.org"], ["work", "--regex", "^a$"], ["--all"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(declarations, "copy", *argv)[0], 0)
+        # each variant's own number, and two options that choose a variant at once
+        for argv in (["work"], ["work", "a.org", "--regex", "^a$"], ["work", "--all"],
+                     ["work", "--regex", "^a$", "--all"], ["--regex", "^a$", "--all"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(declarations, "copy", *argv), (2, "", f"agentbox: usage: {usage}\n"))
+
+    def test_without_a_variant_for_no_option_one_of_the_options_is_needed(self):
+        declarations = {"copy": declare(lambda parsed: Result({}, "ok"), "agentbox copy --a|--b <x>",
+                                        options={"a": False, "b": False},
+                                        arguments={"--a": ("<x>",), "--b": ("<x>",)})}
+        self.assertEqual(self.run_cli(declarations, "copy", "--b", "x")[0], 0)
+        self.assertEqual(self.run_cli(declarations, "copy", "x")[0], 2)
 
     def test_a_refusal_is_recorded_with_the_command_s_description(self):
         declarations = self.command(("<vm>",), "agentbox copy <vm> [--json]",
@@ -269,8 +292,14 @@ class ArityNotationTest(unittest.TestCase):
         self.assertEqual(commands.arity(("<vm>", "[<vm>...]")), (1, None))
         self.assertEqual(commands.arity(("[<a>]", "[<b>]...")), (0, None))
         self.assertEqual(commands.arity(("<vm|all>", "NAME=VALUE...")), (2, None))
-        self.assertIsNone(declare(print, "agentbox x").arity)
+        self.assertEqual(commands.arity(("<vm>", "NAME", "[NAME ...]")), (2, None))
+        self.assertEqual(declare(print, "agentbox x").arguments, ())
+        self.assertEqual(declare(print, "agentbox x").arity({}), (0, 0))
         self.assertEqual(declare(print, "agentbox x <vm>", arguments=["<vm>"]).arguments, ("<vm>",))
+        x = declare(print, "agentbox x <vm> [<a>]|--all", options={"all": False},
+                    arguments={"--all": ["<vm>"], None: ("<vm>", "[<a>]")})
+        self.assertEqual(x.arguments, {"--all": ("<vm>",), None: ("<vm>", "[<a>]")})
+        self.assertEqual((x.arity({}), x.arity({"all": True})), ((1, 2), (1, 1)))
 
     def test_mistakes_fail_when_declared(self):
         for arguments in (("[<a>]", "<b>"), ("<a>...", "<b>"), ("[<a>...]", "[<b>]"), ("",), ("[]",),
@@ -278,6 +307,38 @@ class ArityNotationTest(unittest.TestCase):
                           ("--json",), ("[--force]",), ("<--x>",)):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 declare(print, "agentbox x", arguments=arguments)
+        # variants: chosen by a declared option, two or more, each well formed
+        for arguments in ({"--all": ()}, {"--other": (), None: ("<a>",)}, {"all": (), None: ("<a>",)},
+                          {"--all": ("[<a>]", "<b>"), None: ()}):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                declare(print, "agentbox x", options={"all": False}, arguments=arguments)
+
+    def test_a_control_room_limit_is_below_what_the_arguments_take(self):
+        self.assertEqual(declare(print, "agentbox x <vm> [FILE]", arguments=("<vm>", "[FILE]"),
+                                 control_room_positional=1).control_room_positional, 1)
+        with self.assertRaises(ValueError):
+            declare(print, "agentbox x <vm>", arguments=("<vm>",), control_room_positional=1)
+
+
+class HelpLinesTest(unittest.TestCase):
+    def lines(self, usage, help, **facts):
+        return declare(print, usage, help=help, **facts).help_lines()
+
+    def test_beside_the_usage_then_below_it_at_the_same_column(self):
+        self.assertEqual(self.lines("agentbox x <vm>", "does x\nto <vm>"),
+                         ["  agentbox x <vm>" + " " * 36 + "does x", " " * 53 + "to <vm>"])
+        self.assertEqual(self.lines("agentbox x", ""), ["  agentbox x"])
+
+    def test_a_usage_that_reaches_the_column_keeps_three_spaces(self):
+        usage = "agentbox x " + "y" * 50
+        self.assertEqual(self.lines(usage, "does x")[0], f"  {usage}   does x")
+
+    def test_a_leading_newline_starts_below_and_indents_further_spaces(self):
+        self.assertEqual(self.lines("agentbox x", "\ndoes x\n  in detail"),
+                         ["  agentbox x", " " * 16 + "does x", " " * 18 + "in detail"])
+        self.assertEqual(self.lines("agentbox x", "\ndoes x", help_column=53), ["  agentbox x", " " * 53 + "does x"])
+        self.assertEqual(self.lines("agentbox x", "does x\nmore", help_column=20),
+                         ["  agentbox x" + " " * 8 + "does x", " " * 20 + "more"])
 
 
 if __name__ == "__main__":

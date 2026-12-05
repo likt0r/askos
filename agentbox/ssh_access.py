@@ -330,8 +330,8 @@ def set_ssh(args):
     on = positional[1:2] != ["off"]
     action, what = ("ssh.enabled", "Turn SSH access on") if on else ("ssh.disabled", "Turn SSH access off")
     try:
-        if len(positional) != 2 or positional[1] not in ("on", "off"):
-            die("set-ssh <vm> on|off [--json]", error="invalid_argument")
+        if positional[1] not in ("on", "off"):
+            die("expected on or off, not " + clean(positional[1], False)[:60], error="invalid_argument")
         name = registry.check(positional[0])
         before, after, state, applies, defined = _change(
             name, lambda rec: rec if registry.ssh_access(rec) == on else {**rec, "ssh_access": on},
@@ -386,9 +386,6 @@ def _read_key(path):
         die("not a valid SSH public key: not UTF-8 text", error="ssh_key_invalid")
 
 
-USAGE_ADD = "add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]"
-
-
 def add_ssh_key(args):
     """agentbox add-ssh-key <vm> [--name N] [FILE] [--json]: add an SSH key (a line of a .pub
     file) from FILE or stdin; its comment is its name unless --name gives one. With --from <vm>
@@ -398,8 +395,8 @@ def add_ssh_key(args):
         return _add_many(positional, opts)
     key = None
     try:
-        if len(positional) not in (1, 2) or "yes" in opts:
-            die(USAGE_ADD, error="invalid_argument")
+        if "yes" in opts:
+            die("--yes only with --mine", error="invalid_argument", option="--yes")
         name = registry.check(positional[0])
         key = sshkeys.parse(_read_key(positional[1] if len(positional) == 2 else None), opts.get("name"))
         entry = {"key": key["key"], "name": key["name"], "fingerprint": key["fingerprint"],
@@ -497,8 +494,10 @@ def _add_many(positional, opts):
     what = f"Copy the SSH keys of {clean(source, False)[:40]}" if source is not None else "Add your own SSH keys"
     added, refused, folder = [], [], None
     try:
-        if len(positional) != 1 or (source is not None) == mine or "name" in opts or ("yes" in opts and not mine):
-            die(USAGE_ADD, error="invalid_argument")
+        if "name" in opts:
+            die("--name only with a key from FILE or stdin", error="invalid_argument", option="--name")
+        if "yes" in opts and not mine:
+            die("--yes only with --mine", error="invalid_argument", option="--yes")
         name = registry.check(positional[0])
         candidates = None
         if source is not None:
@@ -703,8 +702,6 @@ def remove_ssh_key(args):
         return {**rec, "ssh_keys": [k for k in keys if k is not found[0]]}
 
     try:
-        if len(positional) != 2:
-            die("remove-ssh-key <vm> <fingerprint> [--json]", error="invalid_argument")
         name = registry.check(positional[0])
         _, after, state, applies, defined = _change(name, without, ends_sessions=True,
                                                     again=f"agentbox remove-ssh-key {name} {given}", pending_only=True)
@@ -761,8 +758,6 @@ def ssh(args):
     """agentbox ssh <vm> [--json]: the VM's SSH access, its SSH port, the fingerprint of its host
     key with a known_hosts line, its SSH keys, and whether the VM has yet to take a change."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("ssh <vm> [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     rec = registry.load(name)
     port, on = registry.ssh_port(rec), registry.ssh_access(rec)
@@ -788,15 +783,31 @@ def ssh(args):
 
 
 DECLARATIONS = {
-    "ssh": declare(ssh, "agentbox ssh <vm> [--json]", options={"json": False}, read_only=True, option_exit=1),
+    "ssh": declare(ssh, "agentbox ssh <vm> [--json]", options={"json": False}, read_only=True, option_exit=1,
+                   help=("the VM's SSH access: on or off, its SSH port, the host key's\n"
+                         "fingerprint with a known_hosts line, its SSH keys"),
+                   arguments=("<vm>",)),
     "set-ssh": declare(set_ssh, "agentbox set-ssh <vm> on|off [--json]", options={"json": False},
-                       control_room=True, own_entries=True, option_exit=1),
+                       control_room=True, own_entries=True, option_exit=1,
+                       help=("SSH access through the SSH port (2200 + network number, on\n"
+                             "127.0.0.1); off ends every SSH session, the keys stay"),
+                       arguments=("<vm>", "on|off")),
     # the Control Room sends the key's text on stdin, or copies another VM's keys (--from):
     # never a FILE, --mine or --yes, which read files on the Host
-    "add-ssh-key": declare(add_ssh_key, "agentbox " + USAGE_ADD,
+    "add-ssh-key": declare(add_ssh_key, "agentbox add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]",
                            options={"name": True, "from": True, "mine": False, "yes": False, "json": False},
                            control_room=True, control_room_options=("name", "from"), control_room_positional=1,
-                           own_entries=True, option_exit=1),
+                           own_entries=True, option_exit=1,
+                           help=("\n"
+                                 "add an SSH key (a line of a .pub file) from FILE or stdin; its comment is its name; a\n"
+                                 "running VM takes it at once, a paused one when it resumes. --from: a one-time copy of\n"
+                                 "another VM's keys; --mine: your own ~/.ssh/*.pub, read with your rights, after you\n"
+                                 "confirm (--yes: without asking); keys refused or entered already are named and left out"),
+                           arguments={"--from": ("<vm>",), "--mine": ("<vm>",), None: ("<vm>", "[FILE]")}),
     "remove-ssh-key": declare(remove_ssh_key, "agentbox remove-ssh-key <vm> <fingerprint> [--json]",
-                              options={"json": False}, control_room=True, own_entries=True, option_exit=1),
+                              options={"json": False}, control_room=True, own_entries=True, option_exit=1,
+                              help=("\n"
+                                    "remove an SSH key (its SHA256 fingerprint, agentbox ssh lists them); it stops working at\n"
+                                    "once and every SSH session of the VM ends"),
+                              arguments=("<vm>", "<fingerprint>")),
 }

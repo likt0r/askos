@@ -157,10 +157,8 @@ class SudoersTest(unittest.TestCase):
         for name, declaration in cli.DECLARATIONS.items():
             with self.subTest(command=name):
                 self.assertTrue(declaration.usage, "missing usage")
-                self.assertIn(name, cli.USAGE)
                 for option in declaration.options:
                     self.assertIn(f"--{option}", declaration.usage, f"--{option} is not documented")
-                    self.assertIn(f"--{option}", cli.USAGE, f"--{option} is missing from CLI usage")
 
     def test_it_takes_what_the_backend_passes(self):
         for command in sorted(cli.control_room_commands()):

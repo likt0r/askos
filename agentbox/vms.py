@@ -182,10 +182,6 @@ def create(args):
     [--container-image-cleanup on|off] [--container-image-cleanup-days N] [--owner O]...
     [--copy-allowlist-from VM] [--copy-ssh-keys-from VM] [--json]"""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("create <vm> [--image I] [--memory-mib N] [--data-disk-gib N] [--owner O]... "
-            "[--container-image-cleanup on|off] [--container-image-cleanup-days N] "
-            "[--copy-allowlist-from VM] [--copy-ssh-keys-from VM]", error="invalid_argument")
     name = _new_name(positional[0])
     defaults = settings.load()     # the defaults for new VMs (Settings)
     image = _image(opts.get("image", defaults["default_image"]))
@@ -267,8 +263,6 @@ def create(args):
 def delete(args):
     """agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]"""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("delete <vm> --confirm <vm> [--delete-data-disk]", error="invalid_argument")
     name = positional[0]
     if not registry.NAME.fullmatch(name):
         die("No such VM: " + clean(name, False)[:40], error="vm_not_found", vm=clean(name, False)[:40])
@@ -289,8 +283,6 @@ def set_memory(args):
     the Host's memory; applies at the VM's next start, so a running VM at its next
     Restart or Reset. Refused while the VM is paused."""
     positional, opts = options.parse(args)
-    if len(positional) != 2:
-        die("set-memory <vm> <mib> [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     memory = _whole(positional[1], "memory limit (MiB)", MIN_MEMORY_MIB, _host_memory_mib(), "invalid_memory")
     # the registry lock: no regenerate defines the domain meanwhile; the lifecycle lock: no Pause,
@@ -329,12 +321,9 @@ def set_container_cleanup(args):
     Container image cleanup, on or off and after how many days an unused Container image
     goes (1 to 365). Whatever state the VM is in; takes effect the next time the cleanup
     runs. A call that changes nothing records nothing."""
-    positional, opts = options.parse(args)
-    usage = "set-container-image-cleanup <vm> [on|off] [--days N] [--json]"
-    if (not 1 <= len(positional) <= 2                       # the VM and on or off, nothing else
-            or len(positional) == 2 and positional[1] not in ("on", "off")
-            or len(positional) == 1 and "days" not in opts):    # at least one of the two
-        die(usage, error="invalid_argument")
+    positional, opts = options.parse(args)      # the VM and on or off, or --days, or both (the declaration)
+    if len(positional) == 2 and positional[1] not in ("on", "off"):
+        die("expected on or off, not " + clean(positional[1], False)[:60], error="invalid_argument")
     name = registry.check(positional[0])
     on = positional[1] == "on" if len(positional) == 2 else None
     days = _cleanup_days(opts["days"]) if "days" in opts else None
@@ -436,8 +425,6 @@ def set_env(args):
     """agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]: add or change VM
     variables; --replace makes these the whole list (none: no VM variables)."""
     positional, opts = options.parse(args)
-    if not positional or len(positional) == 1 and "replace" not in opts:
-        die("set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     given = vmenv.pairs(positional[1:])
     replace = "replace" in opts
@@ -449,8 +436,6 @@ def unset_env(args):
     """agentbox unset-env <vm> NAME [NAME ...] [--json]: remove VM variables; names the VM
     does not have change nothing."""
     positional, opts = options.parse(args)
-    if len(positional) < 2:
-        die("unset-env <vm> NAME [NAME ...] [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     names = [vmenv.valid_name(n) for n in positional[1:]]
     result = _change_env(name, lambda env: {k: v for k, v in env.items() if k not in names})
@@ -461,8 +446,6 @@ def env(args):
     """agentbox env <vm> [--json]: the VM's VM variables, names and values, and the names of its
     secrets, never their values."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("env <vm> [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     rec = registry.load(name)
     variables, secrets = rec.get("env", {}), registry.secrets(rec)
@@ -585,8 +568,6 @@ def set_secret(args):
     read from stdin. Setting a value counts as a change even when it is the stored one, so no
     answer tells whether a value was the one stored."""
     positional, opts = options.parse(args)
-    if len(positional) != 2:
-        die("set-secret <vm> NAME [--no-prompt] [--json]  (the value on stdin)", error="invalid_argument")
     name = registry.check(positional[0])
     secret = vmenv.check_name(positional[1], vmenv.SECRET)
     value = vmenv.check_value(secret, _read_secret(name, secret, opts), vmenv.SECRET)
@@ -607,8 +588,6 @@ def unset_secret(args):
     """agentbox unset-secret <vm> NAME [--json]: remove a secret, its name and its value; a name
     the VM does not have changes nothing."""
     positional, opts = options.parse(args)
-    if len(positional) != 2:
-        die("unset-secret <vm> NAME [--json]", error="invalid_argument")
     name = registry.check(positional[0])
     secret = vmenv.valid_name(positional[1], vmenv.SECRET)
     before, after, written, defined, state = _change_secrets(
@@ -627,33 +606,64 @@ DECLARATIONS = {
                       describe=lambda a: activity.said(
                           "Create the VM" + (f" with Image {activity.name(a.values.get('image'), settings.IMAGE)}"
                                              if activity.name(a.values.get("image"), settings.IMAGE) else ""),
-                          image=activity.name(a.values.get("image"), settings.IMAGE))),
+                          image=activity.name(a.values.get("image"), settings.IMAGE)),
+                      help=("\n"
+                            "new VM; network and Orca port are picked automatically"),
+                      arguments=("<vm>",)),
     "delete": declare(delete, "agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]",
                       options={"confirm": True, "delete-data-disk": False, "json": False}, control_room=True,
                       option_exit=1,
                        describe=lambda a: activity.said("Delete the VM and its Data disk", delete_data_disk=True)
-                       if "delete-data-disk" in a.values else activity.said("Delete the VM")),
+                       if "delete-data-disk" in a.values else activity.said("Delete the VM"),
+                      help=("\n"
+                            "delete a VM; its Data disk is archived, or deleted with --delete-data-disk"),
+                      arguments=("<vm>",)),
     "set-memory": declare(set_memory, "agentbox set-memory <vm> <mib> [--json]", options={"json": False},
                            control_room=True, option_exit=1,
                            describe=lambda a: activity.said(f"Memory limit {a.positional[1]} MiB", mib=a.positional[1])
                            if len(a.positional) > 1 and re.fullmatch(r"[0-9]{1,9}", a.positional[1])
-                           else activity.said("Change the memory limit")),
+                           else activity.said("Change the memory limit"),
+                          help=("memory limit (1024 MiB up to the Host's memory); applies\n"
+                                "from the next start, for a running VM after a Restart"),
+                          arguments=("<vm>", "<mib>")),
     "set-container-image-cleanup": declare(
         set_container_cleanup, "agentbox set-container-image-cleanup <vm> [on|off] [--days N] [--json]",
         options={"days": True, "json": False}, control_room=True, option_exit=1,
-         describe=lambda a: activity.said("Set the Container image cleanup")),
+         describe=lambda a: activity.said("Set the Container image cleanup"),
+        help=("\n"
+              "the VM's Container image cleanup: on or off, and after\n"
+              "how many days an unused Container image goes (1 to 365);\n"
+              "whatever state the VM is in"),
+        help_column=53,
+        arguments={"--days": ("<vm>", "[on|off]"), None: ("<vm>", "on|off")}),
     "set-env": declare(set_env, "agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]",
                        options={"replace": False, "json": False}, control_room=True, option_exit=1,
-                       describe=activity.describe_set_env),
+                       describe=activity.describe_set_env,
+                       help=("\n"
+                             "add or change VM variables (--replace: these are all of them); names a Safeguard or\n"
+                             "Agent Box reads are refused; applies from the next start, for a running VM after a Restart"),
+                       arguments={"--replace": ("<vm>", "[NAME=VALUE ...]"), None: ("<vm>", "NAME=VALUE", "[NAME=VALUE ...]")}),
     "unset-env": declare(unset_env, "agentbox unset-env <vm> NAME [NAME ...] [--json]", options={"json": False},
-                         describe=activity.describe_unset_env, option_exit=1),
+                         describe=activity.describe_unset_env, option_exit=1,
+                         help="remove VM variables; applies like set-env",
+                         arguments=("<vm>", "NAME", "[NAME ...]")),
     "env": declare(env, "agentbox env <vm> [--json]", options={"json": False}, read_only=True,
-                   option_exit=1),
+                   option_exit=1,
+                   help=("the VM's VM variables (environment variables for orca\n"
+                         "serve, agents, terminals and shells) and the names of\n"
+                         "its secrets"),
+                   arguments=("<vm>",)),
     "set-secret": declare(set_secret, "agentbox set-secret <vm> NAME [--no-prompt] [--json]",
                           options={"no-prompt": False, "json": False}, control_room=True,
                           option_exit=1, hide_arguments=True,
-                          describe=activity.describe_secret("Set the secret", "Set a secret")),
+                          describe=activity.describe_secret("Set the secret", "Set a secret"),
+                          help=("\n"
+                                "add a secret or replace its value, read from stdin (typed without echo on a terminal):\n"
+                                "the VM gets it like a VM variable, the Host never shows or logs it; applies like set-env"),
+                          arguments=("<vm>", "NAME")),
     "unset-secret": declare(unset_secret, "agentbox unset-secret <vm> NAME [--json]", options={"json": False},
                             control_room=True, option_exit=1, hide_arguments=True,
-                            describe=activity.describe_secret("Remove the secret", "Remove a secret")),
+                            describe=activity.describe_secret("Remove the secret", "Remove a secret"),
+                            help="remove a secret; applies like set-env",
+                            arguments=("<vm>", "NAME")),
 }

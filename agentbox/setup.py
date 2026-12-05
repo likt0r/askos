@@ -443,5 +443,12 @@ DECLARATIONS = {
                               "password-stdin": False, "new-password": False, "force": False, "json": False},
                      positional=False,
                      describe=lambda a: ("Set up the Host with a new Control Room password"
-                                         if "new-password" in a.values else "Set up the Host", {})),
+                                         if "new-password" in a.values else "Set up the Host", {}),
+                     help=("\n"
+                           "set up the Host: Host setup, Control Room password,\n"
+                           "certificate, Host steps (groups, lists, firewall,\n"
+                           "units), service; local: this machine only,\n"
+                           "network: also home network N; without options on a\n"
+                           "Host that is set up, only the Host steps"),
+                     help_column=53),
 }

@@ -203,5 +203,8 @@ def sign_in_link(args):
 DECLARATIONS = {
     "sign-in-link": declare(sign_in_link, "agentbox sign-in-link [--json]", options={"json": False},
                             needs_root=False, positional=False, kind="credentials",
-                            describe=lambda a: (DESCRIPTION, {})),
+                            describe=lambda a: (DESCRIPTION, {}),
+                            help=("a link that signs a browser in to the Control Room once,\n"
+                                  "within 2 minutes, without the password (root and the\n"
+                                  "members of libvirt)")),
 }

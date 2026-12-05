@@ -353,8 +353,8 @@ class KeyRulesTest(SshTest):
     def test_usage(self):
         for args in ((), ("work", "a", "b")):
             with self.subTest(args=args):
-                self.assertEqual(self.refused("add-ssh-key", *args),
-                                 "agentbox: add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]\n")
+                self.assertEqual(self.refused("add-ssh-key", *args), "agentbox: usage: agentbox add-ssh-key <vm> "
+                                                                     "[--name N] [FILE] | --from <vm> | --mine [--yes] [--json]\n")
         self.assertEqual(self.refused("add-ssh-key", "nope"), "agentbox: No such VM: nope\n")
 
 
@@ -583,9 +583,10 @@ class SetSshTest(SshTest):
         self.assertIn("entry5.name=opt/agentbox/ssh", defined)
 
     def test_usage(self):
-        for args in ((), ("work",), ("work", "yes"), ("work", "on", "off")):
+        for args in ((), ("work",), ("work", "on", "off")):
             with self.subTest(args=args):
-                self.assertEqual(self.refused("set-ssh", *args), "agentbox: set-ssh <vm> on|off [--json]\n")
+                self.assertEqual(self.refused("set-ssh", *args), "agentbox: usage: agentbox set-ssh <vm> on|off [--json]\n")
+        self.assertEqual(self.refused("set-ssh", "work", "yes"), "agentbox: expected on or off, not yes\n")
         self.assertEqual(self.refused("set-ssh", "nope", "on"), "agentbox: No such VM: nope\n")
 
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):
@@ -764,7 +765,7 @@ class ShowTest(SshTest):
         self.assertEqual(lines[2], f"known_hosts: {shown['known_hosts']}")
         self.assertTrue(lines[3].startswith(f"SSH key: ssh-ed25519 {LAPTOP_FP} laptop, added "), lines[3])
         self.assertEqual(self.json("ssh", "priv")["port"], 2202)
-        self.assertEqual(self.refused("ssh"), "agentbox: ssh <vm> [--json]\n")
+        self.assertEqual(self.refused("ssh"), "agentbox: usage: agentbox ssh <vm> [--json]\n")
 
     def test_describe_shows_it_with_and_without_ssh_access(self):
         self.assertEqual(self.json("describe", "work")["ssh"], {"enabled": False, "port": 2201,
@@ -966,11 +967,14 @@ class ActivityTest(SshTest):
                          [("ssh.key-added", "failed"), ("ssh.key-added", "ok"), ("ssh.key-added", "failed")])
 
     def test_failures_before_the_change_are_recorded_too(self):
-        """A wrong argument, an unknown VM, a broken record: each command records its own entries."""
+        """A wrong argument, an unknown VM, a broken record: each command records its own entries.
+        A wrong number of arguments, as an unknown option, the dispatcher refuses before the
+        command runs: nothing is recorded (as for every command that records its own entries)."""
         self.refused("set-ssh", "work", "yes")
         self.refused("set-ssh", "work", "off", "again")
         self.refused("set-ssh", "nope", "off")
         self.refused("add-ssh-key", "work", "a", "b")
+        self.refused("add-ssh-key", "work", "--from", "priv", "--yes")
         code, _, _ = self.run_input("add-ssh-key", "nope", stdin=LAPTOP)
         self.assertEqual(code, 1)
         vm_records.write(self.root, {**self.record(), "ssh_access": "yes"}, self.record("priv"))
@@ -978,7 +982,7 @@ class ActivityTest(SshTest):
         code, _, _ = self.run_input("add-ssh-key", "work", stdin=LAPTOP)
         self.assertEqual(code, 1)
         self.assertEqual([(a, vm, o) for a, vm, o, _ in self.activity()],
-                         [("ssh.enabled", "work", "failed"), ("ssh.disabled", "work", "failed"),
+                         [("ssh.enabled", "work", "failed"),
                           ("ssh.disabled", None, "failed"), ("ssh.key-added", "work", "failed"),
                           ("ssh.key-added", None, "failed"), ("ssh.enabled", "work", "failed"),
                           ("ssh.key-added", "work", "failed")])
@@ -1695,7 +1699,7 @@ class LiveTest(SshTest):
         for args in (("work",), ("work", LAPTOP_FP, "x"), ()):
             with self.subTest(args=args):
                 self.assertEqual(self.refused("remove-ssh-key", *args),
-                                 "agentbox: remove-ssh-key <vm> <fingerprint> [--json]\n")
+                                 "agentbox: usage: agentbox remove-ssh-key <vm> <fingerprint> [--json]\n")
         self.assertEqual(self.refused("remove-ssh-key", "nope", LAPTOP_FP), "agentbox: No such VM: nope\n")
 
     def test_removing_a_key_without_ssh_access(self):
@@ -2170,19 +2174,22 @@ class CopyTest(SshTest):
         self.add("priv")
         self.journald.entries()
         self.journald.datagrams.clear()
-        usage = "agentbox: add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]\n"
-        for args in (("work", "--from", "priv", "key.pub"), ("work", "--from", "priv", "--mine"),
-                     ("work", "--from", "priv", "--name", "x"), ("work", "--from", "priv", "--yes"),
-                     ("work", "--yes"), ("--from", "priv")):
+        usage = "agentbox: usage: agentbox add-ssh-key <vm> [--name N] [FILE] | --from <vm> | --mine [--yes] [--json]\n"
+        for args, message in ((("work", "--from", "priv", "key.pub"), usage),
+                              (("work", "--from", "priv", "--mine"), usage),
+                              (("--from", "priv"), usage),
+                              (("work", "--from", "priv", "--name", "x"),
+                               "agentbox: --name only with a key from FILE or stdin\n"),
+                              (("work", "--from", "priv", "--yes"), "agentbox: --yes only with --mine\n"),
+                              (("work", "--yes"), "agentbox: --yes only with --mine\n")):
             with self.subTest(args=args):
-                self.assertEqual(self.refused("add-ssh-key", *args), usage)
+                self.assertEqual(self.refused("add-ssh-key", *args), message)
         self.assertEqual(self.refused("add-ssh-key", "work", "--from", "nope"), "agentbox: No such VM: nope\n")
         self.assertEqual(self.refused("add-ssh-key", "work", "--from", "work"),
                          "agentbox: work: SSH keys are copied from another VM\n")
         self.assertEqual(self.keys(), [])
         self.assertEqual([(a, vm, o) for a, vm, o, _ in self.activity()],
-                         [("ssh.key-added", "work", "failed")] * 5 + [("ssh.key-added", None, "failed")]
-                         + [("ssh.key-added", "work", "failed")] * 2)
+                         [("ssh.key-added", "work", "failed")] * 5)
 
 
 class CopyLiveTest(LiveTest):

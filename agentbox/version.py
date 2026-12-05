@@ -55,14 +55,12 @@ def release(path=None):
 
 def version(args):
     """agentbox version [--json]  (also: agentbox --version)"""
-    unknown = [a for a in args if a != "--json"]
-    if unknown:
-        die(f"unknown option: {unknown[0]}", 2, error="invalid_argument", option=unknown[0])
     found = release()
     return Result({"release": found}, f"agentbox {found}")
 
 
 DECLARATIONS = {
     "version": declare(version, "agentbox version [--json]", options={"json": False}, needs_root=False,
-                        read_only=True),
+                        read_only=True,
+                       help="the version of this Release (also: agentbox --version)"),
 }

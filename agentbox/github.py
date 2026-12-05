@@ -187,12 +187,10 @@ def _write_conf(ids, others, gid):
     state_files.write_atomic(CONF_FILE, b"".join(l + b"\n" for l in lines), 0o640, gid)
 
 
-def _app_id_argument(args, usage):
-    """The one App ID among the arguments, or die without echoing any of them: one
-    might be a key pasted by mistake."""
-    given = [a for a in args if a not in ("--no-prompt", "--json")]
-    if len(given) != 1:
-        die(usage, 2, error="invalid_argument")
+def _app_id_argument(args):
+    """The App ID, the one argument, or die without echoing it: it might be a key pasted by
+    mistake."""
+    given = args.positional
     if not APP_ID.fullmatch(given[0]):
         die("invalid App ID: a number, as GitHub shows it under App ID in the App's settings", 2,
             error="invalid_app_id")
@@ -204,8 +202,7 @@ def _app_id_argument(args, usage):
 def set_github_app(args):
     """agentbox set-github-app <app-id> [--no-prompt] [--json]  (private key on stdin): adds
     the App, or replaces the key of the App with this ID."""
-    app_id = _app_id_argument(args, "usage: agentbox set-github-app <app-id> [--no-prompt] [--json], "
-                                    "the key on stdin")
+    app_id = _app_id_argument(args)
     as_json = "--json" in args
     uid, gid = _service_user()
     if "--no-prompt" not in args:
@@ -247,7 +244,7 @@ def set_github_app(args):
 def remove_github_app(args):
     """agentbox remove-github-app <app-id> [--json]: the token service no longer uses
     the App, and its key is deleted from the Host. The other Apps stay."""
-    app_id = _app_id_argument(args, "usage: agentbox remove-github-app <app-id> [--json]")
+    app_id = _app_id_argument(args)
     _, gid = _service_user()
     path = key_file(app_id)
     with state_files.locked(CONF_FILE):
@@ -354,8 +351,6 @@ def overview():
 
 def github_app(args):
     """agentbox github-app [--json]: every App, where it is installed, which VMs rely on that."""
-    if any(a != "--json" for a in args):
-        die("usage: agentbox github-app [--json]", 2, error="invalid_argument")
     result = overview()
     if "--json" in args:
         print(json_line(result))
@@ -448,21 +443,34 @@ DECLARATIONS = {
     "set-github-app": declare(set_github_app, "agentbox set-github-app <app-id> [--no-prompt] [--json]",
                                options={"no-prompt": False, "json": False}, control_room=True,
                                kind="credentials",
-                               allow_unknown=True,
+                               # a private key pasted as an argument by mistake is never repeated
+                               hide_arguments=True,
                                describe=lambda a: (f"Add or replace the GitHub App (App ID {a.positional[0]})",
                                                    {"app_id": a.positional[0]})
                                if a.positional and APP_ID.fullmatch(a.positional[0])
-                               else ("Add or replace the GitHub App", {})),
+                               else ("Add or replace the GitHub App", {}),
+                              help=("add a GitHub App or replace its private key\n"
+                                    "(stdin), checked with GitHub first"),
+                              arguments=("<app-id>",)),
     "remove-github-app": declare(remove_github_app, "agentbox remove-github-app <app-id> [--json]",
-                                  options={"json": False}, control_room=True, kind="credentials", allow_unknown=True,
+                                  options={"json": False}, control_room=True, kind="credentials",
+                                  hide_arguments=True,       # as set-github-app
                                   describe=lambda a: (f"Remove the GitHub App (App ID {a.positional[0]})",
                                                       {"app_id": a.positional[0]})
                                   if a.positional and APP_ID.fullmatch(a.positional[0])
-                                  else ("Remove a GitHub App", {})),
+                                  else ("Remove a GitHub App", {}),
+                                 help="the token service no longer uses this App",
+                                 arguments=("<app-id>",)),
     "github-app": declare(github_app, "agentbox github-app [--json]", options={"json": False},
-                           read_only=True, control_room=True, allow_unknown=True),
+                           read_only=True, control_room=True,
+                          help=("where each App is installed, which VMs need that,\n"
+                                "GitHub owners without an Installation, install links")),
     "github-tokens": declare(github_tokens, "agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]",
                               options={**{k: activity.CHECKS[k] for k in ("since", "until", "lines")},
                                        "json": False}, read_only=True, control_room=True, positional=False,
-                              option_offset=1, prefix=_vm_prefix),
+                              option_offset=1, prefix=_vm_prefix,
+                             help=("\n"
+                                   "repositories the VM got tokens for, and refusals"),
+                             help_column=53,
+                             arguments=("<vm>",)),
 }

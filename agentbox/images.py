@@ -115,6 +115,7 @@ UPDATE = "update"           # the target of an update of everything: build-run u
 TARGETS = ("all", UPDATE)   # targets of agentbox-build@ that are no Image
 # a Build's unit as journald names it
 UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "[a-z0-9-]{1,32}"))
+_BUILD = host_units.stem(host_units.BUILD)        # the Builds' template without its suffix, as `agentbox help` names it
 # the version check as systemctl and journalctl take it
 VERSION_CHECK = build_ways.VERSION_CHECK          # the version check, as a message names it
 COMMIT = re.compile(r"[0-9a-f]{7,40}")      # of main, named by Builds from before ADR 0010
@@ -737,8 +738,6 @@ def _terminate(signum, frame):
 
 def build_run(args):
     """agentbox build-run <image>|all|update: what agentbox-build@<target>.service runs."""
-    if len(args) != 1:
-        die("build-run <image>|all|update", error="invalid_argument")
     target = args[0] if args[0] in TARGETS else _image_name(args[0])
     say = lambda line: print(line, flush=True)      # noqa: E731  (the unit's journal)
     signal.signal(signal.SIGTERM, _terminate)        # systemctl stop: clean up like Ctrl+C
@@ -1126,8 +1125,6 @@ def build_cmd(args):
     unit; with --reset an Update: when the Build becomes the current one, these VMs are
     reset onto it."""
     positional, opts = options.parse(args)
-    if bool(positional) == bool(opts.get("all")) or len(positional) > 1:
-        die("build <image>|--all [--reset <vm>]... [--json]", error="invalid_argument")
     target = "all" if opts.get("all") else _image_name(positional[0])
     resets = [vm for vm, _ in _update_vms(target, opts.get("reset", []))]
     name = start(target, resets)
@@ -1146,9 +1143,7 @@ def update_now_cmd(args):
     agentbox-build@update: the version check at once, a Build of every Image a new Build would
     update (with the Base image every Image), then, when every Build succeeded, a Reset of these
     VMs onto their Image's current Build (sessions in them end, their Data disks stay)."""
-    positional, opts = options.parse(args)
-    if positional:
-        die("update-now [--reset <vm>]... [--json]", error="invalid_argument")
+    _, opts = options.parse(args)
     picks = _update_vms(None, opts.get("reset", []))
     resets = [vm for vm, _ in picks]
     name = start(UPDATE, resets, images=dict(picks), check=True)
@@ -1273,8 +1268,6 @@ def step_text(step, at):
 
 def images_cmd(args):
     """agentbox images [--json]: Images and their Builds, which VMs use and pin which."""
-    if any(a != "--json" for a in args):
-        die("images [--json]", error="invalid_argument")
     result = overview()
     # an update of everything (Update now, or the automatic one) runs: it may be checking the
     # versions, before any Build of it shows
@@ -1387,8 +1380,6 @@ def containerfile_cmd(args):
     without control characters, and anything that looks like a token or key hidden. `url`: the
     file in the repository at the installed Release's tag (None for a checkout's 0.0.0)."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("containerfile <image> [--json]", error="invalid_argument")
     image = _image_name(positional[0])
     data, size = _read_definition(image)
     text = SECRET.sub("[hidden]", clean(data.decode("utf-8", "replace")))
@@ -1439,8 +1430,6 @@ def build_log(args):
     """agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]: the
     journal of a Build (default: the running one, else the newest)."""
     positional, opts = options.parse(args)
-    if not 1 <= len(positional) <= 2:
-        die("build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]", error="invalid_argument")
     image = _image_name(positional[0])
     found = builds().get(image, {})
     if len(positional) == 2:
@@ -1476,8 +1465,6 @@ def set_image(args):
     """agentbox set-image <vm> <image> [--build B] [--json]: the Image of a VM, at its newest
     Build or pinned to one (going back to an earlier Build); applies at the next Reset."""
     positional, opts = options.parse(args)
-    if len(positional) != 2:
-        die("set-image <vm> <image> [--build B] [--json]", error="invalid_argument")
     vm = registry.check(positional[0])
     image = _image_name(positional[1])
     build = _build_id(opts["build"]) if "build" in opts else None
@@ -1505,7 +1492,10 @@ def set_image(args):
 
 DECLARATIONS = {
     "images": declare(images_cmd, "agentbox images [--json]", options={"json": False}, read_only=True,
-                       control_room=True, allow_unknown=True),
+                       control_room=True,
+                      help=("Images and their Builds, which VM uses which, the versions\n"
+                            "of Orca, Claude Code, codex, opencode, Playwright and\n"
+                            "Fedora in them and what a new Build would bring")),
     "build": declare(build_cmd, "agentbox build <image>|--all [--reset <vm>]... [--json]",
                       options={"all": False, "reset": options.MANY, "json": False}, control_room=True,
                       kind="build",
@@ -1513,17 +1503,37 @@ DECLARATIONS = {
                           a, "Start a Build of all Images", all=True) if "all" in a.values else
                           activity.describe_then_reset(
                               a, f"Start a Build of {a.positional[0] if a.positional else ''}",
-                              image=activity.name(a.positional[0] if a.positional else "", settings.IMAGE))),
-    "build-run": declare(build_run, "agentbox build-run <image>|all", options={}, own_entries=True),
+                              image=activity.name(a.positional[0] if a.positional else "", settings.IMAGE)),
+                     help=("\n"
+                           f"Build from the installed Release (unit {_BUILD}<image>)\n"
+                           "Update: a Build and, if it succeeds, a Reset of these VMs onto it (sessions in them\n"
+                           "end, the Data disk stays; a failed Build resets nothing)"),
+                     arguments={"--all": (), None: ("<image>",)}),
+    "build-run": declare(build_run, "agentbox build-run <image>|all", options={}, own_entries=True,
+                         help=f"(unit {_BUILD}) run a Build",
+                         arguments=("<image>|all",)),
     "build-log": declare(build_log, "agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]",
-                         options={**LOG_CHECKS, "json": False}, read_only=True, control_room=True),
+                         options={**LOG_CHECKS, "json": False}, read_only=True, control_room=True,
+                         help=("\n"
+                               "log of a Build (the running or newest one)"),
+                         help_column=53,
+                         arguments=("<image>", "[<build>]")),
     "set-image": declare(set_image, "agentbox set-image <vm> <image> [--build B] [--json]",
                          options={"build": True, "json": False}, control_room=True, kind="build",
-                         describe=activity.describe_set_image),
+                         describe=activity.describe_set_image,
+                         help=("\n"
+                               "a VM's Image, pinned to an earlier Build or not; applies from the next Reset"),
+                         arguments=("<vm>", "<image>")),
     "update-now": declare(update_now_cmd, "agentbox update-now [--reset <vm>]... [--json]",
                            options={"reset": options.MANY, "json": False}, control_room=True, kind="build",
                            describe=lambda a: activity.describe_then_reset(
-                               a, "Update now: check the versions, build every Image with an update")),
+                               a, "Update now: check the versions, build every Image with an update"),
+                          help=(f"Update now (unit {_BUILD}update): check versions,\n"
+                                " build every Image with an update, then Reset these VMs"),
+                          help_column=52),
     "containerfile": declare(containerfile_cmd, "agentbox containerfile <image> [--json]",
-                              options={"json": False}, read_only=True, control_room=True),
+                              options={"json": False}, read_only=True, control_room=True,
+                             help=("the Image's Containerfile in the installed Release (what\n"
+                                   "its next Build takes), as text"),
+                             arguments=("<image>",)),
 }

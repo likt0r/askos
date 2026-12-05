@@ -1003,5 +1003,8 @@ def activity(args):
 DECLARATIONS = {
     "activity": declare(activity, "agentbox activity [--kind K[,K]] [--vm VM] [--since T] [--until T] [--search TEXT] [--lines N] [--json]",
                          options={**CHECKS, "json": False}, read_only=True, control_room=True,
-                         positional=False),
+                         positional=False,
+                        help=("\n"
+                              "Activity: sign-ins, actions, Allowlist changes, Alerts,\n"
+                              "                                     GitHub tokens, pairing, Builds, automatic Resets, Settings")),
 }

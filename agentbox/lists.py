@@ -212,9 +212,7 @@ def watchlist(args):
     cannot be read, why (unreadable) in place of its entries; the Feeds still show. A Regex
     entry the rules refuse is listed (refused) and makes it unreadable, as for the proxy,
     until it is removed."""
-    positional, opts = options.parse(args)
-    if positional:
-        die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
+    _, opts = options.parse(args)
     try:
         stored = read(WATCHLIST)
         entries, unreadable = [_shown(e) for e in _sorted(stored)], refused_watchlist(stored)
@@ -322,9 +320,7 @@ def watch_set_note(args):
 
 def legitimate(args):
     """agentbox legitimate [--json]: the Legitimate domains, the Host's and the built-in ones"""
-    positional, opts = options.parse(args)
-    if positional:
-        die("too many arguments: " + clean(positional[0], False)[:60], error="invalid_argument")
+    _, opts = options.parse(args)
     own = read(LEGITIMATE)
     builtin = genuine()
     rows = [{**patterns.both(e), "builtin": False, "refused": _refused(LEGITIMATE, e)} for e in own
@@ -437,27 +433,46 @@ def legitimate_set_note(args):
 
 DECLARATIONS = {
     "watchlist": declare(watchlist, "agentbox watchlist [--json]", options={"json": False}, read_only=True,
-                          control_room=True, option_exit=1),
+                          control_room=True, option_exit=1,
+                         help="the Watchlist kept by hand, state of the HaGeZi lists"),
     "watch-add": declare(watch_add, "agentbox watch-add <domain>|--regex PATTERN --category C [--source S] [--note TEXT] [--force] [--json]",
                          options={"regex": True, "category": True, "source": True, "note": True,
                                   "force": False, "json": False}, option_exit=1, control_room=True,
-                         describe=activity.describe_watch_add),
+                         describe=activity.describe_watch_add,
+                         help=("\n"
+                               "Watchlist entry (with subdomains), category exfil, c2, tunnel, paste, phishing,\n"
+                               "blockchain or payload; downgrading a strong one only with --force"),
+                         arguments={"--regex": (), None: ("<domain>",)}),
     "watch-remove": declare(watch_remove, "agentbox watch-remove <domain>|--regex PATTERN [--force] [--json]",
                             options={"regex": True, "force": False, "json": False}, option_exit=1,
-                            control_room=True, describe=activity.describe_domain("Watchlist: remove {}", force=True)),
+                            control_room=True, describe=activity.describe_domain("Watchlist: remove {}", force=True),
+                            help=("\n"
+                                  "remove an entry (strong ones only with --force)"),
+                            arguments={"--regex": (), None: ("<domain>",)}),
     "watch-set-note": declare(watch_set_note, "agentbox watch-set-note <domain>|--regex PATTERN --note TEXT [--json]",
                               options={"regex": True, "note": True, "json": False}, option_exit=1,
-                              control_room=True, describe=activity.describe_domain("Watchlist: note on {}")),
+                              control_room=True, describe=activity.describe_domain("Watchlist: note on {}"),
+                              arguments={"--regex": (), None: ("<domain>",)}),
     "legitimate": declare(legitimate, "agentbox legitimate [--json]", options={"json": False}, read_only=True,
-                          control_room=True, option_exit=1),
+                          control_room=True, option_exit=1,
+                          help="Legitimate domains (added and built-in)"),
     "legitimate-add": declare(legitimate_add, "agentbox legitimate-add <domain>|--regex PATTERN [--note TEXT] [--force] [--json]",
                               options={"regex": True, "note": True, "force": False, "json": False},
                               option_exit=1, control_room=True,
-                              describe=activity.describe_domain("Add the Legitimate domain {}", force=True)),
+                              describe=activity.describe_domain("Add the Legitimate domain {}", force=True),
+                              help=("\n"
+                                    "no more pattern Signals (except blockchain) and HaGeZi hits for it and its\n"
+                                    "subdomains (HaGeZi hits below github.io, githubusercontent.com and\n"
+                                    "claudeusercontent.com still count); lifting strong Signals only with --force"),
+                              arguments={"--regex": (), None: ("<domain>",)}),
     "legitimate-remove": declare(legitimate_remove, "agentbox legitimate-remove <domain>|--regex PATTERN [--json]",
                                  options={"regex": True, "json": False}, option_exit=1, control_room=True,
-                                 describe=activity.describe_domain("Remove the Legitimate domain {}")),
+                                 describe=activity.describe_domain("Remove the Legitimate domain {}"),
+                                 help=("\n"
+                                       "remove an added one (built-in ones stay)"),
+                                 arguments={"--regex": (), None: ("<domain>",)}),
     "legitimate-set-note": declare(legitimate_set_note, "agentbox legitimate-set-note <domain>|--regex PATTERN --note TEXT [--json]",
                                    options={"regex": True, "note": True, "json": False}, option_exit=1,
-                                   control_room=True, describe=activity.describe_domain("Note on the Legitimate domain {}")),
+                                   control_room=True, describe=activity.describe_domain("Note on the Legitimate domain {}"),
+                                   arguments={"--regex": (), None: ("<domain>",)}),
 }

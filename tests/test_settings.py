@@ -268,9 +268,16 @@ class SetTest(SettingsTest):
         self.assertFalse(self.exists(self.SETTINGS))
 
     def test_malformed_calls_are_refused(self):
-        for args in ([], ["--json"], ["maintenance_time"], ["maintenance_time=05:00", "maintenance_time=06:00"]):
-            with self.subTest(args=args):
-                self.assertIn("set-settings KEY=VALUE", self.refused("set-settings", *args))
+        self.assertEqual(self.run_agentbox("set-settings"),
+                         (2, "", "agentbox: usage: agentbox set-settings KEY=VALUE... [--json]\n"))
+        code, out, err = self.run_agentbox("set-settings", "--json")
+        self.assertEqual((code, out, json.loads(err)["message"]),
+                         (2, "", "usage: agentbox set-settings KEY=VALUE... [--json]"))
+        self.assertEqual(self.refused("set-settings", "maintenance_time"),
+                         "agentbox: expected KEY=VALUE for each Setting\n")
+        self.assertEqual(self.refused("set-settings", "maintenance_time=05:00", "maintenance_time=06:00"),
+                         "agentbox: maintenance_time given twice\n")
+        self.assertFalse(os.path.exists(self.path(self.SETTINGS)))
 
     def test_default_goes_back_to_the_built_in_value(self):
         self.ok("set-settings", "reset_age_days=10", "builds_kept=5")

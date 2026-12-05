@@ -272,8 +272,6 @@ def maintenance(args):
     --json only the JSON result goes to stdout: {"steps": [{"step", "outcome", "message"}],
     "already_ran"} (already_ran: started by the timer when its window of the latest turn of
     maintenance_time ran already, so nothing ran and steps is empty; false otherwise)."""
-    if any(a != "--json" for a in args):
-        die("maintenance [--json]", error="invalid_argument")
     as_json = "--json" in args
     say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
     results, begun = [], time.time()
@@ -356,7 +354,15 @@ def reset_check(args):
 
 DECLARATIONS = {
     "maintenance": declare(maintenance, "agentbox maintenance [--json]", options={"json": False},
-                            own_entries=True, allow_unknown=True),
+                            own_entries=True,
+                           help=("(timer, daily at maintenance_time) the Maintenance window:\n"
+                                 "fetch the Feeds, check versions (with auto_update the\n"
+                                 "Builds of each Image with an update), the weekly rebuild\n"
+                                 "on rebuild_day, then the Reset check, each step after the\n"
+                                 "one before and its Builds have finished")),
     "reset-check": declare(reset_check, "agentbox reset-check [--json]", options={"json": False},
-                            own_entries=True),
+                            own_entries=True,
+                           help=("the Reset check of the Maintenance window on its own: Reset\n"
+                                 "old VMs when idle; with auto_update also VMs whose Image\n"
+                                 "has a newer Build")),
 }

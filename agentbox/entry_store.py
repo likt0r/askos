@@ -14,7 +14,6 @@ import json
 
 from . import list_records, patterns, state_files
 from .errors import die
-from .sanitize import clean
 
 
 # --- arguments ---------------------------------------------------------------------
@@ -25,14 +24,8 @@ def target(positional, opts, domain):
     --regex in its place, taken as given (a new one is checked by the caller with
     patterns.checked, so an entry the rules no longer accept can still be removed)."""
     if "regex" in opts:
-        if positional:
-            die("--regex takes the place of the domain; too many arguments: " + clean(positional[0], False)[:60],
-                error="invalid_argument")
         return "regex", opts["regex"]
-    d = domain(positional[0] if positional else "")
-    if len(positional) > 1:
-        die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
-    return "domain", d
+    return "domain", domain(positional[0])
 
 
 def text(value, name, limit):

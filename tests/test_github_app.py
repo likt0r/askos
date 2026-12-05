@@ -261,18 +261,22 @@ class SetGitHubAppTest(GitHubTest):
         self.assert_unchanged()
 
     def test_key_passed_as_argument_by_mistake_is_not_echoed(self):
-        usage = "usage: agentbox set-github-app <app-id> [--no-prompt] [--json], the key on stdin"
+        usage = "usage: agentbox set-github-app <app-id> [--no-prompt] [--json]"
         bad_id = "invalid App ID: a number, as GitHub shows it under App ID in the App's settings"
-        for args, message in (((APP_ID, OTHER.decode()), usage), ((OTHER.decode(),), bad_id), ((), usage)):
+        # a key starts with "--" and is an unknown option: hidden (hide_arguments), as any other value
+        unknown = "unknown option: ?"
+        for args, message in (((APP_ID, OTHER.decode()), unknown), ((OTHER.decode(),), unknown),
+                              (("x" + OTHER.decode(),), bad_id), ((), usage)):
             with self.subTest(args=len(args)):
                 code, out, err = self.run_agentbox("set-github-app", *args, "--no-prompt", stdin=OTHER)
                 self.assertEqual((code, out, err), (2, "", f"agentbox: {message}\n"))
         entries = self.journald.entries()
         self.assertEqual([e["AGENTBOX_DESCRIPTION"] for e in entries],
-                         ["Add or replace the GitHub App (App ID 12345): " + usage,
-                          "Add or replace the GitHub App: " + bad_id, "Add or replace the GitHub App: " + usage])
+                         ["Add or replace the GitHub App (App ID 12345): " + unknown,
+                          "Add or replace the GitHub App: " + unknown, "Add or replace the GitHub App: " + bad_id,
+                          "Add or replace the GitHub App: " + usage])
         # the App ID only when it is one, as a parameter too
-        self.assertEqual([e.get("AGENTBOX_PARAM_APP_ID") for e in entries], ["12345", None, None])
+        self.assertEqual([e.get("AGENTBOX_PARAM_APP_ID") for e in entries], ["12345", None, None, None])
         self.assert_secret_free(key=OTHER)
         self.assertEqual(self.calls(), [])
         self.assert_unchanged()
@@ -364,7 +368,8 @@ class RemoveGitHubAppTest(GitHubTest):
         usage = "agentbox: usage: agentbox remove-github-app <app-id> [--json]\n"
         bad_id = "agentbox: invalid App ID: a number, as GitHub shows it under App ID in the App's settings\n"
         for args, exit, message in (((), 2, usage), (("777", "12345"), 2, usage), (("abc",), 2, bad_id),
-                                    (("../app",), 2, bad_id), ((KEY.decode(),), 2, bad_id)):
+                                    (("../app",), 2, bad_id), (("x" + KEY.decode(),), 2, bad_id),
+                                    ((KEY.decode(),), 2, "agentbox: unknown option: ?\n")):
             with self.subTest(args=args[:1]):
                 self.assertEqual(self.run_agentbox("remove-github-app", *args), (exit, "", message))
         self.assertEqual(sorted(os.listdir(self.github_dir)), ["app-12345.pem", "app-777.pem", "app.conf"])
@@ -541,8 +546,7 @@ class InstallationsTest(GitHubTest):
 
     def test_read_only(self):
         self.assertEqual(self.run_agentbox("--actor=timer", "github-app")[0], 0)
-        self.assertEqual(self.run_agentbox("github-app", "--bogus"),
-                         (2, "", "agentbox: usage: agentbox github-app [--json]\n"))
+        self.assertEqual(self.run_agentbox("github-app", "--bogus"), (2, "", "agentbox: unknown option: --bogus\n"))
         self.assertEqual(self.journald.entries(), [])
 
 
@@ -658,7 +662,9 @@ class TokensTest(GitHubTest):
                 self.assertEqual((code, out), (2, ""))
                 self.assertTrue(err.startswith("agentbox: "), err)
         self.assertEqual(self.run_agentbox("github-tokens", "nope"), (1, "", "agentbox: No such VM: nope\n"))
-        self.assertEqual(self.run_agentbox("github-tokens"), (1, "", "agentbox: no VM given\n"))
+        self.assertEqual(self.run_agentbox("github-tokens"),
+                         (2, "", "agentbox: usage: agentbox github-tokens <vm> [--since T] [--until T] [--lines N] "
+                                 "[--json]\n"))
         self.assertEqual(self.calls(), [])
 
     def test_read_only(self):

@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lifecycle import REPO, START_ERROR, LifecycleTest  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import cli  # noqa: E402
+from agentbox import cli, commands  # noqa: E402
 
 
 class JsonFailureTest(LifecycleTest):
@@ -49,21 +49,20 @@ class JsonFailureTest(LifecycleTest):
         self.scenario(state="shut off")
         self.assertEqual(self.failure("logs", "work", exit_code=3)["error"], "vm_not_running")
 
-    def test_unknown_option_codes_and_legacy_command_validation(self):
-        expected = {
-            "describe": "describe [<vm>] [--json]",
-            "images": "images [--json]",
-            "set-settings": "set-settings KEY=VALUE... [--json] (VALUE default: the default value); each key only once",
-            "maintenance": "maintenance [--json]",
-        }
-        for command, message in expected.items():
+    def test_every_command_refuses_an_unknown_option(self):
+        # also those that once took any argument (allow_unknown) and checked it themselves, or not
+        for command in ("status", "describe", "images", "set-settings", "maintenance", "github-app"):
             with self.subTest(command=command):
-                said = self.failure(command, "--x", exit_code=1)
-                self.assertEqual((said["error"], said["message"]), ("invalid_argument", message))
-        said = self.failure("start", "nope", "--x", exit_code=1)
-        self.assertEqual((said["error"], said["params"]), ("vm_not_found", {"vm": "nope"}))
-        self.assertEqual(self.run_agentbox("focus", "off", "--x")[0], 0)
-        self.assertEqual(self.run_agentbox("status", "--x")[0], 0)
+                said = self.failure(command, "--x", exit_code=2)
+                # set-settings never repeats an argument (hide_arguments, as set-github-app): it could be
+                # a pasted token
+                shown, option = ("?", "--?") if command == "set-settings" else ("--x", "--x")
+                self.assertEqual(said, {"error": "invalid_argument", "message": f"unknown option: {shown}",
+                                        "params": {"option": option}})
+        for args in (["start", "nope", "--x"], ["focus", "off", "--x"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.failure(*args, exit_code=2)["message"], "unknown option: --x")
+        self.assertEqual(self.calls(), [])
 
     def test_logs_checks_and_cleans_the_vm_before_prefixing_option_errors(self):
         code, out, err = self.run_agentbox("logs", "\x1b[31mnope", "--lines=many")
@@ -74,34 +73,39 @@ class JsonFailureTest(LifecycleTest):
         code, out, err = self.run_agentbox("github-tokens", "nope", "--bogus")
         self.assertEqual((code, out, err), (1, "", "agentbox: No such VM: nope\n"))
 
-    def test_usage_lines_and_declarations_have_the_same_options(self):
-        lines = [line.strip() for line in cli.USAGE.splitlines()
-                 if line.strip().startswith("agentbox ") and not line.strip().startswith("agentbox [")]
-        declarations = cli.DECLARATIONS
-        for name, declaration in declarations.items():
+    def test_help_shows_every_command_once_from_its_declaration(self):
+        # cli.USAGE is generated (Declaration.help_lines): what is checked here is that each part
+        # is consistent with the rest of its declaration, not that two texts are equal
+        self.assertEqual(sorted(cli.ORDER), sorted(cli.DECLARATIONS))
+        lines = cli.USAGE.splitlines()
+        self.assertEqual(lines[:3], cli.HEADER.splitlines())
+        self.assertEqual(lines[-3:], ["", *cli.FOOTER.splitlines()])
+        commands = [line.split()[1] for line in lines[3:-3] if line.startswith("  agentbox ")]
+        self.assertEqual(commands, list(cli.ORDER))
+        for name, declaration in cli.DECLARATIONS.items():
             with self.subTest(command=name):
-                matches = [line for line in lines if line == declaration.usage
-                           or line.startswith(declaration.usage + " ")]
-                self.assertEqual(len(matches), 1, declaration.usage)
-                declared = set(re.findall(r"--([a-z][a-z-]*)", declaration.usage))
-                self.assertEqual(declared, set(declaration.options))
-        for line in lines:
-            command = line.split()[1]
-            self.assertIn(command, declarations, line)
-            declaration = declarations[command]
-            syntax = re.split(r"\s{2,}", line, maxsplit=1)[0]
-            shown = set(re.findall(r"--([a-z][a-z-]*)", syntax))
-            self.assertEqual(shown, set(declaration.options), line)
+                self.assertTrue(declaration.usage.startswith(f"agentbox {name}"), declaration.usage)
+                self.assertNotIn("\n", declaration.usage)
+                # the options its usage shows are the ones it takes
+                self.assertEqual(set(re.findall(r"--([a-z][a-z-]*)", declaration.usage)), set(declaration.options))
+                shown = declaration.help_lines()
+                self.assertEqual(shown[0].split("  ")[1], declaration.usage)
+                for line in shown:
+                    self.assertEqual(line, line.rstrip())
+                    self.assertNotIn("\t", line)
+                # help lines start below the usage's indentation and never look like a command
+                self.assertFalse(any(line.startswith("  agentbox ") for line in shown[1:]), shown)
 
     def test_declared_arguments_are_in_the_usage_in_their_order(self):
         for name, declaration in cli.DECLARATIONS.items():
-            if declaration.arguments is None:
-                continue
-            with self.subTest(command=name):
-                rest = declaration.usage.removeprefix(f"agentbox {name}")
-                for argument in declaration.arguments:
-                    self.assertIn(argument, rest, declaration.usage)
-                    rest = rest[rest.index(argument) + len(argument):]
+            for option, arguments in commands.variants(declaration.arguments).items():
+                with self.subTest(command=name, option=option):
+                    rest = declaration.usage.removeprefix(f"agentbox {name}")
+                    if option is not None:
+                        self.assertIn(option, rest)
+                    for argument in arguments:
+                        self.assertIn(argument, rest, declaration.usage)
+                        rest = rest[rest.index(argument) + len(argument):]
 
     def test_the_global_option_fails_the_same_way(self):
         said = self.failure("--actor=", "status", exit_code=2)

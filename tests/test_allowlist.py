@@ -1046,7 +1046,8 @@ class AllowTest(CliTest):
         cases = [
             (["dev", "example.org"], "No such VM: dev"),
             (["status", "example.org"], "No such VM: status"),
-            ([], "no VM given"),
+            ([], "usage: agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]"),
+            (["work"], "usage: agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]"),
             (["work", "--for", "2h", "example.org"], "--for must be 15min, 1h, 8h or 7d"),
             (["work", "example.org", "--for", "permanent"], "--for must be 15min, 1h, 8h or 7d"),
             (["work", "example.org", "--for", "1H"], "--for must be 15min, 1h, 8h or 7d"),
@@ -1057,7 +1058,8 @@ class AllowTest(CliTest):
             (["work", "example.org", "--note", "zwei\nZeilen"], "--note: at most 200 printable characters on one line"),
             (["work", "example.org", "--note", "a‮b"], "--note: at most 200 printable characters on one line"),
             (["work", "example.org", "--scope", "all"], "unknown option: --scope"),
-            (["work", "example.org", "other.org"], "too many arguments: other.org"),
+            (["work", "example.org", "other.org"], "usage: agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]"),
+            (["work", "example.org", "--regex", "^a$"], "usage: agentbox allow <vm|all> <domain>|--regex PATTERN [--confirm-pattern] [--for D|--temporary] [--note TEXT] [--force] [--json]"),
         ]
         for d in ("Example.org", "exa mple.org", "localhost", "-example.org", "example-.org", "example.org.", ""):
             cases.append((["work", d], f"invalid domain: {d}"))
@@ -1244,7 +1246,7 @@ class ListTest(CliTest):
         self.assertEqual(sorted(self.rows("priv")), [("docs.rs", "priv"), ("github.com", "all")])
         self.assertEqual(sorted(self.rows("all")), [("github.com", "all")])
         self.assertEqual(self.refused("allowlist", "dev"), "No such VM: dev")
-        self.assertEqual(self.refused("allowlist", "work", "priv"), "too many arguments: priv")
+        self.assertEqual(self.refused("allowlist", "work", "priv"), "usage: agentbox allowlist [<vm>|all] [--json]")
 
     def test_text(self):
         lines = self.ok("allowlist", "work").splitlines()

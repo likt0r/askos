@@ -59,8 +59,6 @@ def set_owners(args):
     """agentbox set-owners <vm> <owner>... [--json]"""
     ctx = check(args[0] if args else "")
     names = [a for a in args[1:] if a != "--json"]
-    if not names:
-        die("at least one GitHub owner", error="github_owner_required", vm=ctx)
     for o in names:
         if not OWNER.fullmatch(o):
             die(f"invalid GitHub name: {o}", error="invalid_github_owner", owner=o)
@@ -187,14 +185,24 @@ def remove_claude_token(args):
 
 
 DECLARATIONS = {
-    "owners": declare(owners, "agentbox owners <vm> [--json]", options={"json": False}, read_only=True),
+    "owners": declare(owners, "agentbox owners <vm> [--json]", options={"json": False}, read_only=True,
+                      help="GitHub owners for App tokens",
+                      arguments=("<vm>",)),
     "set-owners": declare(set_owners, "agentbox set-owners <vm> <owner>... [--json]",
                           options={"json": False}, control_room=True, kind="credentials",
-                          describe=activity.describe_owners),
+                          describe=activity.describe_owners,
+                          arguments=("<vm>", "<owner>...")),
     "set-claude-token": declare(set_claude_token, "agentbox set-claude-token <vm> [--no-prompt] [--json]",
                                  options={"no-prompt": False, "json": False}, control_room=True,
-                                  kind="credentials", describe=lambda a: activity.said("Set the Claude token")),
+                                  kind="credentials", describe=lambda a: activity.said("Set the Claude token"),
+                                help=("token from `claude setup-token` (stdin); used from\n"
+                                      "the next request on, it never enters the VM"),
+                                help_column=57,
+                                arguments=("<vm>",)),
     "remove-claude-token": declare(remove_claude_token, "agentbox remove-claude-token <vm> [--json]",
                                    options={"json": False}, control_room=True, kind="credentials",
-                                   describe=lambda a: activity.said("Remove the Claude token")),
+                                   describe=lambda a: activity.said("Remove the Claude token"),
+                                   help="the next request of the VM is refused",
+                                   help_column=58,
+                                   arguments=("<vm>",)),
 }
