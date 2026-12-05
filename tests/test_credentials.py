@@ -217,6 +217,12 @@ class SetClaudeTokenTest(CredentialsTest):
                 code, out, err = self.run_agentbox("set-claude-token", *args, stdin=PASTED)
                 self.assertEqual((code, err), (0, PROMPT))
                 self.assertEqual(json.loads(out), {"vm": "priv", "stored": True, "length": 30})
+        # --no-prompt first: no prompt, the VM still the first positional argument
+        for args in (("--no-prompt", "priv"), ("--no-prompt", "--json", "priv")):
+            with self.subTest(args=args):
+                code, out, err = self.run_agentbox("set-claude-token", *args, stdin=PASTED)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("priv", out)
 
     def test_rejects_text_without_prefix(self):
         for pasted in ("abc-sk-ant-123", "", "  \n", "sk-ant"):
