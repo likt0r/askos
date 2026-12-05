@@ -42,6 +42,12 @@ class Result:
     text: object = None
 
 
+def outcome(message, **fields):
+    """The Result of a command that says what it did (or found already done) in one message:
+    with --json an object of these fields with the message last, else the message."""
+    return Result({**fields, "message": message}, message)
+
+
 def arity(arguments):
     """(least, most) positional arguments of a declaration's `arguments`, written as in its
     usage: "<vm>" one, "[<target>]" one or none, "<owner>..." one or more, "[<vm>...]" (or

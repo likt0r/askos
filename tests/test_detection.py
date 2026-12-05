@@ -767,6 +767,14 @@ class SeenTest(CliTest):
         # the marks belong to this VM only
         self.assertEqual(self.seen_files(), ["alerts-seen-work.json"])
 
+    def test_json_before_the_vm(self):
+        # the VM is the first argument as parsed, not the first word (that was "No such VM: --json")
+        self.journal((-600, "a.example", "young"), (-300, "b.example", "lookalike"))
+        code, out, err = self.run_agentbox("mark-seen", "--json", "work", "a.example")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["message"], "work: Alerts for a.example marked as seen")
+        self.assertEqual(self.alerts(), {"a.example": True, "b.example": False})
+
     def test_an_address_in_a_form_only_a_resolver_reads_can_be_marked(self):
         # the classifier raises raw-ip for them (is_address); garbage of the same characters stays refused
         self.journal((-600, "16909060", "raw-ip"), (-500, "0x01020304", "raw-ip"), (-400, "b.example", "young"))

@@ -47,9 +47,9 @@ import time
 from collections import Counter
 
 from . import activity, classifier, durations, entry_store, list_records, options, paths, patterns, proxy_log, registry, settings, times
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .errors import Fail, die
-from .network import DOMAIN, done, valid_domain
+from .network import DOMAIN, valid_domain
 from .sanitize import clean
 
 ALL = list_records.ALL
@@ -323,7 +323,7 @@ def show(args):
     VM (its own and those for all VMs), or those for all VMs; with remaining time
     and uses in the last 24 hours. Each row has domain and regex, one of them null, and
     refused: why the rules refuse a stored pattern (it allows nothing until removed), else null."""
-    positional, opts = options.parse(args)
+    positional = args.positional
     scope = scope_arg(positional[0]) if positional else None
     entries = read()
     if scope == ALL:
@@ -339,15 +339,16 @@ def show(args):
                      "remaining": None if e["expires"] is None else max(0, e["expires"] - now),
                      "uses_24h": None if counts is None else counts[(patterns.key(e), e["scope"])],
                      "refused": patterns.refused(e)})
-    if "json" in opts:
-        print(json_line(rows))
-        return
+    return Result(rows, _rows_text)
+
+
+def _rows_text(rows):
     for r in rows:
         left = "permanent" if r["expires"] is None else "expired" if r["expired"] else "until " + until_text(r["expires"])
         used = "?" if r["uses_24h"] is None else f"{r['uses_24h']}x"
         what = r["domain"] or f"regex {clean(r['regex'], False)}"
         note = f"[{r['refused']}; it allows nothing] {r['note']}" if r["refused"] else r["note"]
-        print(f"{what:<40} {scope_text(r['scope']):<16} {left:<18} {used:>6}  {note}".rstrip())
+        yield f"{what:<40} {scope_text(r['scope']):<16} {left:<18} {used:>6}  {note}".rstrip()
 
 
 def allow(args):
@@ -388,8 +389,8 @@ def allow(args):
                 e["note"] = note
     said, fields = forbids.after_allow(e)
     until = f" until {until_text(e['expires'])}" if e["expires"] is not None else ""
-    done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} allowed{until}{said}",
-         **patterns.both(e), **fields)
+    return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} allowed{until}{said}",
+                   **patterns.both(e), **fields)
 
 
 def disallow(args):
@@ -408,10 +409,9 @@ def disallow(args):
         if scope != ALL and find(read(), ref, ALL):
             again = f"--regex {ref[1]}" if ref[0] == "regex" else ref[1]
             hint = f" (applies to all VMs: agentbox disallow all {again})"
-        done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} is not on the Allowlist{hint}",
-             scope=scope, **given, removed=False)
-        return
-    done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} removed", scope=scope, **given, removed=True)
+        return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} is not on the Allowlist{hint}",
+                       scope=scope, **given, removed=False)
+    return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} removed", scope=scope, **given, removed=True)
 
 
 def extend(args):
@@ -437,8 +437,8 @@ def extend(args):
                 scope=scope, **entry_store.param(ref))
         e["expires"] = max(e["expires"], int(time.time())) + seconds
     said, fields = forbids.after_allow(e)
-    done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} allowed until {until_text(e['expires'])}"
-         f"{said}", **patterns.both(e), **fields)
+    return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} allowed until {until_text(e['expires'])}"
+                   f"{said}", **patterns.both(e), **fields)
 
 
 def make_permanent(args):
@@ -457,8 +457,8 @@ def make_permanent(args):
     said, fields = forbids.after_allow(e)
     if was is None and not fields["forbids_lifted"]:
         activity.unchanged()
-    done("json" in opts, f"{scope_text(scope)}: {entry_store.label(ref)} allowed permanently{said}",
-         **patterns.both(e), **fields)
+    return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} allowed permanently{said}",
+                   **patterns.both(e), **fields)
 
 
 def set_note(args):
@@ -472,14 +472,13 @@ def set_note(args):
     with changing() as entries:
         e = _existing(entries, ref, scope)
         e["note"] = note
-    done("json" in opts, f"{scope_text(scope)}: note on {entry_store.label(ref)} saved", **patterns.both(e))
+    return outcome(f"{scope_text(scope)}: note on {entry_store.label(ref)} saved", **patterns.both(e))
 
 
 def expire(args):
     """agentbox expire-allowlist [--json] (timer, every minute): removes expired
     entries and expired Forbids and records each expiry in Activity"""
     from . import forbids
-    _, opts = options.parse(args)
     now = int(time.time())
     with changing() as entries:
         gone = [e for e in entries if e["expires"] is not None and e["expires"] <= now]
@@ -492,13 +491,9 @@ def expire(args):
                         f"expired ({times.local(e['expires'])})", None if everywhere else e["scope"],
                         params={kind: value, "scope": e["scope"]}, expired=e["expires"])
     forbids_gone = forbids.expire(now)
-    if "json" in opts:
-        print(json_line({"expired": [patterns.both(e) for e in _order(gone)], "forbids_expired": forbids_gone}))
-        return
-    for e in _order(gone):
-        print(f"{scope_text(e['scope'])}: {patterns.shown(e)} expired")
-    for e in forbids_gone:
-        print(f"{e['scope']}: Forbid {e['domain']} expired")
+    text = [f"{scope_text(e['scope'])}: {patterns.shown(e)} expired" for e in _order(gone)]
+    text += [f"{e['scope']}: Forbid {e['domain']} expired" for e in forbids_gone]
+    return Result({"expired": [patterns.both(e) for e in _order(gone)], "forbids_expired": forbids_gone}, text)
 
 
 def check_regex(args):
@@ -525,14 +520,15 @@ def check_regex(args):
     result = {"list": which, "regex": pattern, "scope": scope if which == "allowlist" else None,
               "matches": {h: list_records.pattern_matches(compiled, h) for h in hosts},
               "preview": preview(scope, pattern) if which == "allowlist" else None}
-    if "json" in opts:
-        print(json_line(result))
-        return
-    print(f"pattern {pattern}: can be an entry of the {which}")
+    return Result(result, _check_regex_text)
+
+
+def _check_regex_text(result):
+    yield f"pattern {result['regex']}: can be an entry of the {result['list']}"
     for h, yes in result["matches"].items():
-        print(f"  {h}: {'matches' if yes else 'does not match'}")
+        yield f"  {h}: {'matches' if yes else 'does not match'}"
     if result["preview"] is not None:
-        print(preview_text(scope, pattern, result["preview"]))
+        yield preview_text(result["scope"], result["regex"], result["preview"])
 
 
 DECLARATIONS = {
