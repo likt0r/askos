@@ -18,6 +18,7 @@ again changes nothing unless a record or the retention changed. What was written
 when a run failed (firewall rules, units) is applied by the next run.
 """
 import base64
+import collections
 import json
 import os
 import re
@@ -880,78 +881,80 @@ Persistent=true
 WantedBy=timers.target
 """
 
-def _feeds(values):
-    """The units of the Feeds, from the Settings. A changed unit is loaded and its timer
-    restarted, so the new interval applies at once (a restarted timer fetches the lists at
-    once). Returns whether something changed."""
-    units = {host_units.FEEDS: FEEDS_SERVICE_TEXT.format(program=paths.FEEDS_PROGRAM,
-                                                    young_days=values["young_domain_days"]),
-             host_units.FEEDS_TIMER: FEEDS_TIMER_TEXT.format(hours=values["feed_interval_hours"])}
-    for name, text in units.items():
-        _write_if_changed(os.path.join(paths.SYSTEMD, name), text.encode(), 0o644, "timers")
-    changed = os.path.exists(_pending("timers"))
-    if changed:
+def _stamp_maintenance_timer():
+    """The Maintenance timer's last run set to now (see _host_units)."""
+    os.makedirs(os.path.dirname(MAINTENANCE_STAMP), exist_ok=True)
+    with open(MAINTENANCE_STAMP, "a"):
+        pass
+    os.utime(MAINTENANCE_STAMP)
+
+
+# A Host unit regenerate writes: its text; the pending marker a change of it leaves until the
+# change is applied (the names on installed Hosts: a marker an interrupted run left is acted on
+# by the next one); what follows a change of the units of that marker, before the one
+# daemon-reload and after it (systemctl's arguments, or a function to call); and whether every
+# run enables and starts it.
+HostUnit = collections.namedtuple("HostUnit", "text pending before after enabled", defaults=((), (), False))
+
+
+def _host_units(values):
+    """The Host units regenerate writes (host_units.GENERATED), from the Settings, in the order
+    in which what follows their change runs."""
+    return {
+        # The Maintenance window (#49) at maintenance_time. Its timer is Persistent: reloaded or
+        # restarted while its last run lies before today's new time, systemd would catch that run
+        # up at once (tried on titan with the Reset timer before it). A changed timer is stopped
+        # before the reload and started with its stamp set to now, so it waits for its new time;
+        # first after the reload, so that nothing failing after it leaves the timer stopped.
+        host_units.MAINTENANCE: HostUnit(MAINTENANCE_SERVICE_TEXT, "maintenance"),
+        host_units.MAINTENANCE_TIMER: HostUnit(
+            MAINTENANCE_TIMER_TEXT.format(time=values["maintenance_time"]), "maintenance-timer",
+            before=(("stop", host_units.MAINTENANCE_TIMER),),
+            after=(_stamp_maintenance_timer, ("start", host_units.MAINTENANCE_TIMER)), enabled=True),
+        # The Feeds: a changed unit restarts their timer, so a new interval applies at once (a
+        # restarted timer fetches the lists at once)
+        host_units.FEEDS: HostUnit(FEEDS_SERVICE_TEXT.format(program=paths.FEEDS_PROGRAM,
+                                                             young_days=values["young_domain_days"]), "timers"),
+        host_units.FEEDS_TIMER: HostUnit(FEEDS_TIMER_TEXT.format(hours=values["feed_interval_hours"]), "timers",
+                                         after=(("restart", host_units.FEEDS_TIMER),), enabled=True),
+        host_units.BUILD: HostUnit(BUILD_SERVICE_TEXT, "builds"),
+        # The version check, which the Maintenance window starts: the fetch as agentbox-feeds (with
+        # package_min_age_days, orca_version and playwright_version of the Settings), then the
+        # root part. A changed service checks at once (with auto_update, an update may start a
+        # Build then).
+        host_units.VERSIONS_FETCH: HostUnit(VERSIONS_FETCH_SERVICE_TEXT.format(
+            program=paths.CLI, days=values["package_min_age_days"], orca=values["orca_version"],
+            playwright=values["playwright_version"], timeout=versions.FETCH_SECONDS), "versions"),
+        host_units.VERSIONS: HostUnit(VERSIONS_SERVICE_TEXT, "versions",
+                                      after=(("start", "--no-block", host_units.VERSIONS),)),
+    }
+
+
+def _apply_host_units(values):
+    """Writes the Host units that changed, then for every pending marker, written now or left by
+    an interrupted run: what has to happen before the reload, one daemon-reload, what follows
+    the change, in the order of _host_units, and the markers go. The timers are enabled and
+    started every time. Returns whether something changed."""
+    units = _host_units(values)
+    for name, unit in units.items():
+        _write_if_changed(os.path.join(paths.SYSTEMD, name), unit.text.encode(), 0o644, unit.pending)
+    pending = [marker for marker in dict.fromkeys(unit.pending for unit in units.values()) if is_pending(marker)]
+    changed = [unit for unit in units.values() if unit.pending in pending]
+    for step in [step for unit in changed for step in unit.before]:
+        programs.systemctl(*step)
+    if pending:
         programs.systemctl("daemon-reload")
-        programs.systemctl("restart", host_units.FEEDS_TIMER)
-        os.remove(_pending("timers"))
-    programs.systemctl("enable", "--now", host_units.FEEDS_TIMER)
-    return changed
-
-
-def _builds():
-    """The unit of the Builds. Returns whether it changed."""
-    _write_if_changed(os.path.join(paths.SYSTEMD, host_units.BUILD), BUILD_SERVICE_TEXT.encode(), 0o644, "builds")
-    return apply_pending("builds", "daemon-reload")
-
-
-def _versions(values):
-    """The version check, which the Maintenance window starts: the fetch as agentbox-feeds (with
-    package_min_age_days, orca_version and playwright_version of the Settings), then the root
-    part. A changed service is loaded and checks at once (with auto_update, an update may start
-    a Build then). Returns whether something changed."""
-    services = {host_units.VERSIONS_FETCH: VERSIONS_FETCH_SERVICE_TEXT.format(program=paths.CLI,
-                                                                         days=values["package_min_age_days"],
-                                                                         orca=values["orca_version"],
-                                                                         playwright=values["playwright_version"],
-                                                                         timeout=versions.FETCH_SECONDS),
-                host_units.VERSIONS: VERSIONS_SERVICE_TEXT}
-    for name, text in services.items():
-        _write_if_changed(os.path.join(paths.SYSTEMD, name), text.encode(), 0o644, "versions")
-    changed = os.path.exists(_pending("versions"))
-    if changed:
-        programs.systemctl("daemon-reload")
-        programs.systemctl("start", "--no-block", host_units.VERSIONS)
-        os.remove(_pending("versions"))
-    return changed
-
-
-def _maintenance(values):
-    """The Maintenance window at maintenance_time (#49).
-    The timer is Persistent: reloaded or restarted while its last run lies before today's new
-    time, systemd would catch that run up at once (tried on titan with the Reset timer before
-    it). A changed timer is stopped first and started with its stamp set to now, so it waits for
-    its new time. Returns whether something changed."""
-    _write_if_changed(os.path.join(paths.SYSTEMD, host_units.MAINTENANCE), MAINTENANCE_SERVICE_TEXT.encode(), 0o644,
-                      "maintenance")
-    _write_if_changed(os.path.join(paths.SYSTEMD, host_units.MAINTENANCE_TIMER),
-                      MAINTENANCE_TIMER_TEXT.format(time=values["maintenance_time"]).encode(), 0o644,
-                      "maintenance-timer")
-    timer, service = os.path.exists(_pending("maintenance-timer")), os.path.exists(_pending("maintenance"))
-    if timer:
-        programs.systemctl("stop", host_units.MAINTENANCE_TIMER)
-        programs.systemctl("daemon-reload")
-        os.makedirs(os.path.dirname(MAINTENANCE_STAMP), exist_ok=True)
-        with open(MAINTENANCE_STAMP, "a"):
-            pass
-        os.utime(MAINTENANCE_STAMP)
-        programs.systemctl("start", host_units.MAINTENANCE_TIMER)
-        os.remove(_pending("maintenance-timer"))
-    elif service:
-        programs.systemctl("daemon-reload")
-    if service:
-        os.remove(_pending("maintenance"))
-    programs.systemctl("enable", "--now", host_units.MAINTENANCE_TIMER)
-    return timer or service
+    for step in [step for unit in changed for step in unit.after]:
+        if callable(step):
+            step()
+        else:
+            programs.systemctl(*step)
+    for marker in pending:
+        os.remove(_pending(marker))
+    for name, unit in units.items():
+        if unit.enabled:
+            programs.systemctl("enable", "--now", name)
+    return bool(pending)
 
 
 # what each VM reaches on the Host's address in its network besides the token service: the
@@ -1059,10 +1062,7 @@ def apply():
         build_network = False
         print(f"agentbox: the network {build_vm_run.NETWORK} of the build VMs was not removed: {f.message}; "
               "the next regenerate tries again", file=sys.stderr)
-    timers = _feeds(values)
-    timers = _builds() or timers
-    timers = _versions(values) or timers
-    timers = _maintenance(values) or timers
+    timers = _apply_host_units(values)
     apply_pending("units", "daemon-reload")
     for rec in records:
         if _rebind(rec):
