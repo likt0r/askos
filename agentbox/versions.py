@@ -518,8 +518,6 @@ def fetch(say):
 def fetch_versions(args):
     """agentbox fetch-versions [--json] (agentbox-versions-fetch.service, as agentbox-feeds):
     what the npm registry, GitHub, quay.io and fedoraproject.org offer, for agentbox check-versions."""
-    if any(a != "--json" for a in args):
-        die("fetch-versions [--json]", error="invalid_argument")
     as_json = "--json" in args
     rec = fetch((lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True)))
     if as_json:
@@ -652,8 +650,6 @@ def check_versions(args):
     Build would bring, the digests it pins (pulled first) and the package updates of each Image's
     current Build; with auto_update
     on, then an update of the Images a new Build would update (images.start_automatic)."""
-    if any(a != "--json" for a in args):
-        die("check-versions [--json]", error="invalid_argument")
     as_json = "--json" in args
     say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
     rec = check(say)

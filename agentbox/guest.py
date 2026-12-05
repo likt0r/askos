@@ -304,9 +304,11 @@ DECLARATIONS = {
                     options={**CHECKS, "json": False}, needs_root=False, read_only=True, control_room=True, prefix=_logs_prefix, positional=False,
                     option_offset=1,
                     help=("\n"
-                          "the VM's journal")),
+                          "the VM's journal"),
+                    arguments=("<vm>",)),
     "pair": declare(pair, "agentbox pair <vm> [--json]", options={"json": False}, needs_root=False,
                     control_room=True, kind="pairing",
                     describe=lambda a: activity.said("Show the Pairing code"),
-                    help="show the current Orca Pairing code (starts the VM if needed)"),
+                    help="show the current Orca Pairing code (starts the VM if needed)",
+                    arguments=("<vm>",)),
 }

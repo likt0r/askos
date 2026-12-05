@@ -55,9 +55,6 @@ def release(path=None):
 
 def version(args):
     """agentbox version [--json]  (also: agentbox --version)"""
-    unknown = [a for a in args if a != "--json"]
-    if unknown:
-        die(f"unknown option: {unknown[0]}", 2, error="invalid_argument", option=unknown[0])
     found = release()
     return Result({"release": found}, f"agentbox {found}")
 

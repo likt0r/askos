@@ -188,9 +188,9 @@ class SetSecretTest(SecretTest):
     def test_the_value_is_never_an_argument(self):
         said = self.refused_secret("set-secret", "work", "API_KEY", "the-value")
         self.assertEqual(said["error"], "invalid_argument")
-        self.assertEqual(said["message"], "set-secret <vm> NAME [--no-prompt] [--json]  (the value on stdin)")
-        cases = {(): "agentbox: set-secret <vm> NAME [--no-prompt] [--json]  (the value on stdin)\n",
-                 ("work",): "agentbox: set-secret <vm> NAME [--no-prompt] [--json]  (the value on stdin)\n",
+        self.assertEqual(said["message"], "usage: agentbox set-secret <vm> NAME [--no-prompt] [--json]")
+        cases = {(): "agentbox: usage: agentbox set-secret <vm> NAME [--no-prompt] [--json]\n",
+                 ("work",): "agentbox: usage: agentbox set-secret <vm> NAME [--no-prompt] [--json]\n",
                  ("work", "A", "--value"): "agentbox: unknown option: ?\n",       # not repeated: it could be a value
                  ("nope", "A"): "agentbox: No such VM: nope\n"}
         for args, message in cases.items():
@@ -294,7 +294,7 @@ class UnsetSecretTest(SecretTest):
         self.assertNotIn("secrets", self.record())
 
     def test_unset_usage(self):
-        self.assertEqual(self.refused("unset-secret", "work"), "agentbox: unset-secret <vm> NAME [--json]\n")
+        self.assertEqual(self.refused("unset-secret", "work"), "agentbox: usage: agentbox unset-secret <vm> NAME [--json]\n")
         self.assertEqual(self.failure("unset-secret", "work", "A-B")["error"], "invalid_secret_name")
 
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):

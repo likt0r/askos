@@ -57,14 +57,8 @@ def _mark_target(args):
     --json was given. A pattern is taken as given; mark-harmless checks a new one."""
     positional, opts = options.parse(args)
     if "regex" in opts:
-        if positional:
-            die("--regex takes the place of the domain; too many arguments: " + clean(positional[0], False)[:60],
-                error="invalid_argument")
         return ("regex", opts["regex"]), "json" in opts
-    domain = domain_arg(positional[0] if positional else "")
-    if len(positional) > 1:
-        die("too many arguments: " + clean(positional[1], False)[:60], error="invalid_argument")
-    return ("domain", domain), "json" in opts
+    return ("domain", domain_arg(positional[0])), "json" in opts
 
 
 def domain_arg(d):
@@ -113,9 +107,7 @@ def feed_line(feeds):
 
 def check_domain(args):
     """agentbox check-domain <domain> [--json]: which Signals a domain has, and why"""
-    domain = domain_arg(args[0] if args else "")
-    if len(args.positional) > 1:
-        die(f"too many arguments: {clean(args.positional[1], False)[:60]}", error="invalid_argument")
+    domain = domain_arg(args.positional[0])
     rep = classifier.report(domain)
     if args.values.get("json"):
         print(json_line(rep))
@@ -132,8 +124,6 @@ def harmless(args):
     """agentbox harmless [--json]: the Harmless marks, domains and (with --json as
     {"domain": null, "regex": p}) Regex entries; refused: why the rules refuse a stored pattern
     (it silences nothing until removed), else null"""
-    if args.positional:
-        die(f"too many arguments: {clean(args.positional[0], False)[:60]}", error="invalid_argument")
     opts = args.values
     marks = harmless_marks()
     if opts.get("json"):
@@ -204,8 +194,6 @@ def mark_seen(args):
     ctx = check(args[0] if args else "")
     positional, opts = options.parse(args)
     names = positional[1:]
-    if len(names) > 1:
-        die(f"too many arguments: {names[1]}", error="invalid_argument")
     domain = alert_host(names[0]) if names else None
     now = int(time.time())
     f = footprint.seen_file(ctx)
@@ -239,7 +227,8 @@ from . import activity
 DECLARATIONS = {
     "check-domain": declare(check_domain, "agentbox check-domain <domain> [--json]", options={"json": False},
                              read_only=True, control_room=True, option_exit=1,
-                            help="a domain's Signals with their reasons"),
+                            help="a domain's Signals with their reasons",
+                            arguments=("<domain>",)),
     "harmless": declare(harmless, "agentbox harmless [--json]", options={"json": False}, read_only=True,
                         control_room=True, option_exit=1,
                         help="domains with a Harmless mark (no Alerts)"),
@@ -247,11 +236,14 @@ DECLARATIONS = {
                              options={"regex": True, "json": False}, control_room=True, option_exit=1,
                              describe=activity.describe_domain("Harmless mark for {}"),
                              help=("\n"
-                                   "no more Alerts (blocks stay)")),
+                                   "no more Alerts (blocks stay)"),
+                             arguments={"--regex": (), None: ("<domain>",)}),
     "unmark-harmless": declare(unmark_harmless, "agentbox unmark-harmless <domain> [--regex PATTERN] [--json]",
                                options={"regex": True, "json": False}, control_room=True, option_exit=1,
-                               describe=activity.describe_domain("Remove the Harmless mark for {}")),
+                               describe=activity.describe_domain("Remove the Harmless mark for {}"),
+                               arguments={"--regex": (), None: ("<domain>",)}),
     "mark-seen": declare(mark_seen, "agentbox mark-seen <vm> [<domain>] [--json]", options={"json": False},
                           control_room=True, option_exit=1, describe=activity.describe_mark_seen,
-                         help="mark Alerts (all, or one domain's) as seen"),
+                         help="mark Alerts (all, or one domain's) as seen",
+                         arguments=("<vm>", "[<domain>]")),
 }

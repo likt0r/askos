@@ -33,7 +33,6 @@ import sys
 from . import activity, footprint, guest, paths, registry, state_files, states, times
 from .commands import declare, json_line
 from .errors import Fail, die
-from .sanitize import clean
 
 WRAPPER = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-container-images"
 LIMIT = 300                   # seconds for the wrapper in one VM (it stops itself a little before)
@@ -161,9 +160,6 @@ def _one(rec, say):
 def cleanup(args):
     """agentbox cleanup-container-images [--json] (hourly timer)"""
     activity.own_entry()              # one entry per VM that removed something or failed, below
-    for a in args:
-        if a != "--json":
-            die("unknown option: " + clean(a, False)[:60], 2, error="invalid_argument", option=clean(a, False)[:60])
     as_json = "--json" in args
     records, problems = registry.scan()
     for name, problem in problems:

@@ -261,7 +261,7 @@ class SetGitHubAppTest(GitHubTest):
         self.assert_unchanged()
 
     def test_key_passed_as_argument_by_mistake_is_not_echoed(self):
-        usage = "usage: agentbox set-github-app <app-id> [--no-prompt] [--json], the key on stdin"
+        usage = "usage: agentbox set-github-app <app-id> [--no-prompt] [--json]"
         bad_id = "invalid App ID: a number, as GitHub shows it under App ID in the App's settings"
         # a key starts with "--" and is an unknown option: hidden (hide_arguments), as any other value
         unknown = "unknown option: ?"
@@ -662,7 +662,9 @@ class TokensTest(GitHubTest):
                 self.assertEqual((code, out), (2, ""))
                 self.assertTrue(err.startswith("agentbox: "), err)
         self.assertEqual(self.run_agentbox("github-tokens", "nope"), (1, "", "agentbox: No such VM: nope\n"))
-        self.assertEqual(self.run_agentbox("github-tokens"), (1, "", "agentbox: no VM given\n"))
+        self.assertEqual(self.run_agentbox("github-tokens"),
+                         (2, "", "agentbox: usage: agentbox github-tokens <vm> [--since T] [--until T] [--lines N] "
+                                 "[--json]\n"))
         self.assertEqual(self.calls(), [])
 
     def test_read_only(self):

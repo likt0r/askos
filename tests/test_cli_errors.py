@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lifecycle import REPO, START_ERROR, LifecycleTest  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import cli  # noqa: E402
+from agentbox import cli, commands  # noqa: E402
 
 
 class JsonFailureTest(LifecycleTest):
@@ -95,13 +95,14 @@ class JsonFailureTest(LifecycleTest):
 
     def test_declared_arguments_are_in_the_usage_in_their_order(self):
         for name, declaration in cli.DECLARATIONS.items():
-            if declaration.arguments is None:
-                continue
-            with self.subTest(command=name):
-                rest = declaration.usage.removeprefix(f"agentbox {name}")
-                for argument in declaration.arguments:
-                    self.assertIn(argument, rest, declaration.usage)
-                    rest = rest[rest.index(argument) + len(argument):]
+            for option, arguments in commands.variants(declaration.arguments).items():
+                with self.subTest(command=name, option=option):
+                    rest = declaration.usage.removeprefix(f"agentbox {name}")
+                    if option is not None:
+                        self.assertIn(option, rest)
+                    for argument in arguments:
+                        self.assertIn(argument, rest, declaration.usage)
+                        rest = rest[rest.index(argument) + len(argument):]
 
     def test_the_global_option_fails_the_same_way(self):
         said = self.failure("--actor=", "status", exit_code=2)

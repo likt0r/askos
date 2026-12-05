@@ -99,8 +99,6 @@ def devices(ctx):
 def pairings(args):
     """agentbox pairings <vm> [--json]"""
     pos, opts = options.parse(args)
-    if len(pos) != 1:
-        die("pairings <vm> [--json]", 2, error="invalid_argument")
     ctx = check(pos[0])
     rows, observer = devices(ctx)
     if "json" in opts:
@@ -118,8 +116,6 @@ def pairings(args):
 def unpair(args):
     """agentbox unpair <vm> <device-id> [--json]: always a refusal, Orca cannot do it."""
     pos, _ = options.parse(args)
-    if len(pos) != 2:
-        die("unpair <vm> <device>", 2, error="invalid_argument")
     ctx = check(pos[0])
     if not re.fullmatch(DEVICE_ID, pos[1]):
         die(f"{ctx}: invalid device ID", 2, error="device_not_found", vm=ctx)
@@ -137,8 +133,6 @@ def unpair(args):
 def revoke_all(args):
     """agentbox revoke-pairings <vm> --confirm <vm> [--json]"""
     pos, opts = options.parse(args)
-    if len(pos) != 1:
-        die("revoke-pairings <vm> --confirm <vm> [--json]", 2, error="invalid_argument")
     ctx = check(pos[0])
     if opts.get("confirm") != ctx:
         die(f"revoking only with --confirm {ctx}", 2, error="confirmation_required", vm=ctx)
@@ -173,14 +167,17 @@ def revoke_all(args):
 DECLARATIONS = {
     "pairings": declare(pairings, "agentbox pairings <vm> [--json]", options={"json": False},
                          read_only=True, control_room=True,
-                        help="Paired devices (the Observer marked, not removable)"),
+                        help="Paired devices (the Observer marked, not removable)",
+                        arguments=("<vm>",)),
     "unpair": declare(unpair, "agentbox unpair <vm> <device> [--json]", options={"json": False},
                        control_room=True, kind="pairing",
                        describe=lambda a: activity.said("Remove a single device"),
-                      help="remove a single device: Orca does not support it"),
+                      help="remove a single device: Orca does not support it",
+                      arguments=("<vm>", "<device>")),
     "revoke-pairings": declare(revoke_all, "agentbox revoke-pairings <vm> --confirm <vm> [--json]",
                                 options={"confirm": True, "json": False}, control_room=True, kind="pairing",
                                 describe=lambda a: activity.said("Revoke all pairings"),
                                help=("\n"
-                                     "revoke all pairings (new Orca identity); the Host pairs again as Observer")),
+                                     "revoke all pairings (new Orca identity); the Host pairs again as Observer"),
+                               arguments=("<vm>",)),
 }

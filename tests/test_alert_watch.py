@@ -515,7 +515,7 @@ class RestartTest(AlertWatchTest):
 
     def test_it_takes_no_arguments(self):
         code, _, err = self.run_agentbox("alert-watch", "work")
-        self.assertEqual((code, err), (1, "agentbox: alert-watch (without arguments)\n"))
+        self.assertEqual((code, err), (2, "agentbox: usage: agentbox alert-watch\n"))
 
 
 if __name__ == "__main__":

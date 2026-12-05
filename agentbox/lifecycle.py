@@ -490,8 +490,6 @@ def focus_cmd(args):
     target = args[0] if args else ""
     as_json = "--json" in args[1:]
     say, lines = reporter(as_json)
-    if not target:
-        die("focus <vm>|off", error="invalid_argument")
     if target != "off":
         check(target)
     others = [] if target == "off" else [vm for vm in registry.names() if vm != target]
@@ -640,25 +638,32 @@ DECLARATIONS = {
     "status": declare(status, "agentbox status [--json]", options={"json": False}, read_only=True),
     "start": declare(start_cmd, "agentbox start <vm> [--json]", options={"json": False},
                       control_room=True,
-                      describe=lambda a: activity.said("Start")),
+                      describe=lambda a: activity.said("Start"),
+                     arguments=("<vm>",)),
     "wake": declare(wake_cmd, "agentbox wake <vm> [--json]", options={"json": False},
-                    describe=lambda a: activity.said("Wake")),
+                    describe=lambda a: activity.said("Wake"),
+                    arguments=("<vm>",)),
     "pause": declare(pause_cmd, "agentbox pause <vm> [--json]", options={"json": False},
-                      control_room=True, describe=lambda a: activity.said("Pause")),
+                      control_room=True, describe=lambda a: activity.said("Pause"),
+                     arguments=("<vm>",)),
     "reset": declare(reset_cmd, "agentbox reset <vm> [--no-start] [--json]",
                      options={"no-start": False, "json": False}, control_room=True,
                       describe=lambda a: activity.said("Reset without start", no_start=True)
                       if "no-start" in a.values else activity.said("Reset"),
-                     help="fresh System disk from the VM's Image"),
+                     help="fresh System disk from the VM's Image",
+                     arguments=("<vm>",)),
     "restart": declare(restart_cmd, "agentbox restart <vm> [--json]", options={"json": False},
-                        control_room=True, describe=lambda a: activity.said("Restart")),
+                        control_room=True, describe=lambda a: activity.said("Restart"),
+                       arguments=("<vm>",)),
     "focus": declare(focus_cmd, "agentbox focus <vm|off> [--json]", options={"json": False},
                       control_room=True,
                       describe=lambda a: activity.said("Focus off", off=True) if a.positional and a.positional[0] == "off"
                       else activity.said(f"Focus on {a.positional[0] if a.positional else ''}",
                                          target=activity.name(a.positional[0] if a.positional else "")),
-                     help="pause every other VM"),
+                     help="pause every other VM",
+                     arguments=("<vm|off>",)),
     "observe": declare(observe, "agentbox observe <vm> [--json]", options={"json": False},
                         kind="pairing", describe=lambda a: activity.said("Pair the Host as Observer"),
-                       help="pair the Host with Orca in the VM (for agent status)"),
+                       help="pair the Host with Orca in the VM (for agent status)",
+                       arguments=("<vm>",)),
 }

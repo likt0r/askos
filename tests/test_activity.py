@@ -263,6 +263,8 @@ class RecordTest(ActivityTest):
             ("delete", {"DELETE_DATA_DISK": "true"}),
             ("open-web", {}),
         ])
+        # an argument that is no KEY=VALUE is never repeated: it could be a token pasted by mistake
+        self.assertNotIn(b"ghp_notakey", self.raw())
 
     def test_error_parameters_have_the_care_of_the_commands(self):
         """A failure's parameters keep a Setting only when it is a known one, as the command's

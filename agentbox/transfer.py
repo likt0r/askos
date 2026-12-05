@@ -92,10 +92,6 @@ def target_for(folder, given):
 def parse(args):
     positional = args.positional
     as_json = args.values.get("json", False)
-    if not positional:
-        check("")
-    if not 2 <= len(positional) <= 3:
-        die("import <vm> <folder> [<target>] [--json]", 2, error="invalid_argument")
     ctx = check(positional[0])
     source = folder_path(positional[1])
     target = target_for(positional[1], positional[2] if len(positional) == 3 else "")
@@ -509,5 +505,6 @@ DECLARATIONS = {
                        options={"json": False}, describe=activity.describe_import,
                       help=("\n"
                             "copy a folder of the Host into the VM, unpacked, to ~/code/<target> (default: the folder's\n"
-                            "name); of a Git repository .git and the files Git does not ignore; starts the VM if needed")),
+                            "name); of a Git repository .git and the files Git does not ignore; starts the VM if needed"),
+                      arguments=("<vm>", "<folder>", "[<target>]")),
 }

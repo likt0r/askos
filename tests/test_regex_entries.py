@@ -398,7 +398,7 @@ class AllowlistCliTest(allowlist_tests.CliTest):
                          "--force does not apply to a regex entry: the Signals of its hosts are not checked when it is added")
         self.assertEqual(self.refused("allow", "work", "mirror1.vendor.example", "--confirm-pattern"),
                          "--confirm-pattern only with --regex")
-        self.assertIn("too many arguments", self.refused("allow", "work", "mirror1.vendor.example", "--regex", MIRRORS))
+        self.assertIn("usage: agentbox allow ", self.refused("allow", "work", "mirror1.vendor.example", "--regex", MIRRORS))
         self.assertFalse(os.path.exists(os.path.join(self.conf, "allowlist.json")))
 
     def test_the_other_commands_take_the_same_pattern(self):
@@ -745,8 +745,7 @@ class HarmlessCliTest(detection_tests.CliTest):
                 self.assertEqual((code, json.loads(err)["error"]), (1, error))
         self.assertFalse(os.path.exists(os.path.join(self.conf, "harmless")))
         code, _, err = self.run_agentbox("mark-harmless", "a.example", "--regex", self.MARK)
-        self.assertEqual(code, 1)
-        self.assertIn("too many arguments", err)
+        self.assertEqual((code, err), (1, "agentbox: usage: agentbox mark-harmless <domain> [--regex PATTERN] [--json]\n"))
 
     def test_alerts_of_destinations_a_pattern_marks_are_left_out(self):
         write(os.path.join(self.conf, "harmless"), f"regex {self.MARK}\n")

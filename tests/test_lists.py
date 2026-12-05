@@ -33,6 +33,8 @@ from real_cli import legit, record, watch  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROXY = os.path.join(ROOT, "proxy", "agentbox-proxy")
 SUSPICIOUS = os.path.join(ROOT, "proxy", "agentbox-suspicious")
+WATCH_ADD = ("usage: agentbox watch-add <domain>|--regex PATTERN --category C [--source S] [--note TEXT] [--force] "
+             "[--json]")
 AGENTBOX = os.path.join(ROOT, "bin", "agentbox")
 FIREFOX = "Firefox/Linux (192.0.2.23)"
 
@@ -192,13 +194,15 @@ class WatchlistTest(CliTest):
              "--category must be one of exfil, c2, tunnel, paste, phishing, blockchain, payload"),
             (["watch-add", "Drop.example", "--category", "exfil"], "invalid domain: Drop.example"),
             (["watch-add", "1.2.3.4", "--category", "exfil"], "invalid domain: 1.2.3.4"),
-            (["watch-add", "a.example", "b.example", "--category", "exfil"], "too many arguments: b.example"),
+            (["watch-add", "a.example", "b.example", "--category", "exfil"], WATCH_ADD),
+            (["watch-add", "a.example", "--regex", "^a$", "--category", "exfil"], WATCH_ADD),
+            (["watch-add", "--category", "exfil"], WATCH_ADD),
             (["watch-add", "a.example", "--category", "exfil", "--source", "x\ty"],
              "--source: at most 200 printable characters on one line"),
             (["watch-add", "a.example", "--category", "exfil", "--note", "x" * 201],
              "--note: at most 200 printable characters on one line"),
             (["watch-remove", "a.example", "--all"], "unknown option: --all"),
-            (["watchlist", "x"], "too many arguments: x"),
+            (["watchlist", "x"], "usage: agentbox watchlist [--json]"),
         )
         for args, message in cases:
             with self.subTest(args=args):

@@ -324,7 +324,9 @@ class ForbidTest(CliTest):
                 (["forbid", "all", "a.example"], "a forbid is for one VM, not all"),
                 (["forbid", "nope", "a.example"], "No such VM: nope"),
                 (["forbid", "work", "not a domain"], "invalid domain: not a domain"),
-                (["forbid", "work", "a.example", "b.example"], "too many arguments: b.example"),
+                (["forbid", "work", "a.example", "b.example"],
+                 "usage: agentbox forbid <vm> <domain> [--for D|--temporary] [--note TEXT] [--json]"),
+                (["forbid", "work"], "usage: agentbox forbid <vm> <domain>"),
                 (["forbid", "work", "a.example", "--for", "2h"], "--for must be 15min, 1h, 8h or 7d"),
                 (["forbid", "work", "--regex", "^a$"], None)):
             with self.subTest(args=args):

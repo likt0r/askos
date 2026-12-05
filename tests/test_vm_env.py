@@ -180,8 +180,8 @@ class SetEnvTest(EnvTest):
         self.assertNotIn(base64.b64encode(b"a,b,entry9.name=x").decode(), " ".join(argv))
 
     def test_usage(self):
-        cases = {(): "agentbox: set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]\n",
-                 ("work",): "agentbox: set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]\n",
+        cases = {(): "agentbox: usage: agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]\n",
+                 ("work",): "agentbox: usage: agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]\n",
                  ("work", "A"): "agentbox: expected NAME=VALUE, not A\n",
                  ("work", "A=1", "A=2"): "agentbox: A given twice\n",
                  ("work", "A=1", "--force"): "agentbox: unknown option: --force\n",
@@ -350,7 +350,8 @@ class UnsetAndShowTest(EnvTest):
         self.assertEqual(self.env_file(), "none\n")
 
     def test_unset_usage(self):
-        self.assertEqual(self.refused("unset-env", "work"), "agentbox: unset-env <vm> NAME [NAME ...] [--json]\n")
+        self.assertEqual(self.refused("unset-env", "work"),
+                         "agentbox: usage: agentbox unset-env <vm> NAME [NAME ...] [--json]\n")
         self.assertEqual(self.failure("unset-env", "work", "A-B")["error"], "invalid_env_name")
 
     def test_env_shows_names_and_values(self):
@@ -359,7 +360,7 @@ class UnsetAndShowTest(EnvTest):
         self.assertEqual(self.ok("env", "work"), "A=x y\nB=\n")
         self.assertEqual(self.json("env", "work"), {"vm": "work", "env": {"A": "x y", "B": ""}, "refused": [],
                                                     "secrets": [], "secrets_refused": []})
-        self.assertEqual(self.refused("env"), "agentbox: env <vm> [--json]\n")
+        self.assertEqual(self.refused("env"), "agentbox: usage: agentbox env <vm> [--json]\n")
 
     def test_each_waits_for_the_registry_the_record_and_the_lifecycle_lock(self):
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,

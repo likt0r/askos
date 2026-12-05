@@ -272,8 +272,6 @@ def maintenance(args):
     --json only the JSON result goes to stdout: {"steps": [{"step", "outcome", "message"}],
     "already_ran"} (already_ran: started by the timer when its window of the latest turn of
     maintenance_time ran already, so nothing ran and steps is empty; false otherwise)."""
-    if any(a != "--json" for a in args):
-        die("maintenance [--json]", error="invalid_argument")
     as_json = "--json" in args
     say = (lambda line: None) if as_json else (lambda line: print(clean(line, False), flush=True))
     results, begun = [], time.time()

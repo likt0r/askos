@@ -597,16 +597,17 @@ class CheckDomainTest(CliTest):
 
     def test_rejects_invalid_domains_and_options(self):
         for args, err in ((["Example.org"], "invalid domain: Example.org"), (["1.2.3.4"], "invalid domain: 1.2.3.4"),
-                          ([], "invalid domain: "),
+                          ([""], "invalid domain: "),
+                          ([], "usage: agentbox check-domain <domain> [--json]"),
                           (["example.org", "--force"], "unknown option: --force"),
-                          (["example.org", "other.org"], "too many arguments: other.org")):
+                          (["example.org", "other.org"], "usage: agentbox check-domain <domain> [--json]")):
             with self.subTest(args=args):
                 self.assertEqual(self.run_agentbox("check-domain", *args), (1, "", f"agentbox: {err}\n"))
         # with --json the code and the domain for the Control Room
-        code, out, err = self.run_agentbox("check-domain", "--json")
+        code, out, err = self.run_agentbox("check-domain", "Bad.example", "--json")
         self.assertEqual((code, out), (1, ""))
-        self.assertEqual(json.loads(err), {"error": "invalid_domain", "message": "invalid domain: --json",
-                                           "params": {"domain": "--json"}})
+        self.assertEqual(json.loads(err), {"error": "invalid_domain", "message": "invalid domain: Bad.example",
+                                           "params": {"domain": "Bad.example"}})
 
 
 HEADER = b"# Domains with a Harmless mark, with their subdomains (agentbox mark-harmless/unmark-harmless)\n"
@@ -784,9 +785,10 @@ class SeenTest(CliTest):
         self.assertEqual(self.alerts(), {"x.githbu.com": False, "b.example": False})
 
     def test_rejects_invalid_arguments(self):
-        for args, err in ((["dev"], "No such VM: dev"), ([], "no VM given"),
+        usage = "usage: agentbox mark-seen <vm> [<domain>] [--json]"
+        for args, err in ((["dev"], "No such VM: dev"), ([], usage),
                           (["work", "Bad.example"], "invalid domain: Bad.example"),
-                          (["work", "a.example", "b.example"], "too many arguments: b.example"),
+                          (["work", "a.example", "b.example"], usage),
                           (["work", "--all"], "unknown option: --all")):
             with self.subTest(args=args):
                 self.assertEqual(self.run_agentbox("mark-seen", *args), (1, "", f"agentbox: {err}\n"))

@@ -381,7 +381,8 @@ class OpenWebTest(NetworkTest):
         for m in ("0", "241", "abc", "-5", "1.5", ""):
             with self.subTest(minutes=m):
                 self.assertEqual(self.run_agentbox("open-web", "work", m), (1, "", BAD_MINUTES))
-        self.assertEqual(self.run_agentbox("open-web", "work"), (1, "", BAD_MINUTES))
+        self.assertEqual(self.run_agentbox("open-web", "work"),
+                         (2, "", "agentbox: usage: agentbox open-web <vm> <minutes> [--json]\n"))
         self.assertEqual(self.conf_files(), [])
 
     def test_opens_for_the_given_minutes(self):
@@ -441,9 +442,8 @@ class UnknownVmTest(NetworkTest):
         code, out, err = self.run_agentbox("alerts", "dev", "--json")
         self.assertEqual((code, out, json.loads(err)), (1, "", {"error": "vm_not_found", "message": "No such VM: dev",
                                                                 "params": {"vm": "dev"}}))
-        for args in (["blocked"], ["close-web", ""]):
-            with self.subTest(args=args):
-                self.assertEqual(self.run_agentbox(*args), (1, "", NO_VM))
+        self.assertEqual(self.run_agentbox("close-web", ""), (1, "", NO_VM))
+        self.assertEqual(self.run_agentbox("blocked"), (2, "", "agentbox: usage: agentbox blocked <vm> [--json]\n"))
         self.assertEqual(self.recorded("journalctl.jsonl"), [])
         self.assertEqual(self.recorded("suspicious.jsonl"), [])
         self.assertEqual(self.conf_files(), ["open-work"])

@@ -102,7 +102,7 @@ class OwnersTest(CredentialsTest):
 
     def test_unknown_vm(self):
         self.assertEqual(self.run_agentbox("owners", "test"), (1, "", "agentbox: No such VM: test\n"))
-        self.assertEqual(self.run_agentbox("owners"), (1, "", "agentbox: no VM given\n"))
+        self.assertEqual(self.run_agentbox("owners"), (2, "", "agentbox: usage: agentbox owners <vm> [--json]\n"))
 
 
 class SetOwnersTest(CredentialsTest):
@@ -146,11 +146,13 @@ class SetOwnersTest(CredentialsTest):
 
     def test_needs_at_least_one_owner(self):
         before = self.read("vms/work.json")
-        self.assertEqual(self.run_agentbox("set-owners", "work"), (1, "", "agentbox: at least one GitHub owner\n"))
+        # the declared <owner>... (the Control Room's backend refuses no owners itself:
+        # github_owner_required)
+        usage = "usage: agentbox set-owners <vm> <owner>... [--json]"
+        self.assertEqual(self.run_agentbox("set-owners", "work"), (2, "", f"agentbox: {usage}\n"))
         code, out, err = self.run_agentbox("set-owners", "work", "--json")
-        self.assertEqual((code, out), (1, ""))
-        self.assertEqual(json.loads(err), {"error": "github_owner_required", "message": "at least one GitHub owner",
-                                           "params": {"vm": "work"}})
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(json.loads(err), {"error": "invalid_argument", "message": usage, "params": {}})
         self.assertEqual(self.read("vms/work.json"), before)
 
     def test_unknown_vm(self):

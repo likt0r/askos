@@ -283,8 +283,6 @@ def _shown(value):
 
 def _show(args):
     """agentbox settings [--json]"""
-    if any(a != "--json" for a in args):
-        die("settings [--json]", error="invalid_argument")
     info = describe()
     if "--json" in args:
         print(json_line({"settings": info}))
@@ -311,17 +309,14 @@ def refuse_off_from_control_room(changes):
 
 def _set(args):
     """agentbox set-settings KEY=VALUE... [--json]  (VALUE `default`: back to the default)"""
-    usage = "set-settings KEY=VALUE... [--json] (VALUE default: the default value); each key only once"
     changes = {}
-    for a in args:
-        if a == "--json":
-            continue
+    for a in args.positional:
         key, eq, value = a.partition("=")
-        if not eq or key in changes:
-            die(usage, error="invalid_argument")
+        if not eq:          # not repeated: it could be a secret pasted by mistake
+            die("expected KEY=VALUE for each Setting", error="invalid_argument")
+        if key in changes:
+            die(f"{clean(key, False)[:60]} given twice", error="invalid_argument")
         changes[key] = value
-    if not changes:
-        die(usage, error="invalid_argument")
     refuse_off_from_control_room(changes)
     from . import generate     # generate imports activity, which imports this module
     with state_files.locked(paths.REGISTRY):
@@ -360,5 +355,6 @@ DECLARATIONS = {
     "set-settings": declare(_set, "agentbox set-settings KEY=VALUE... [--json]", options={"json": False},
                              control_room=True, kind="settings", describe=_describe_settings,
                             help=("change Settings (VALUE default: the default); all or\n"
-                                  "nothing, dependent timers and units are generated")),
+                                  "nothing, dependent timers and units are generated"),
+                            arguments=("KEY=VALUE...",)),
 }

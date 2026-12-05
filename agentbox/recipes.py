@@ -413,8 +413,6 @@ def _version_listing(name, version, data, summary, newer=None, newer_summary=Non
 def recipe_pack_cmd(args):
     """agentbox recipe-pack <directory>: a reproducible Recipe tar on stdout."""
     positional, _ = options.parse(args)
-    if len(positional) != 1:
-        die("recipe-pack <directory>", error="invalid_argument")
     if sys.stdout.isatty():
         die("recipe-pack writes a binary tar; redirect the tar to a file or pipe it into "
             "sudo agentbox recipe-set <name>", error="invalid_argument")
@@ -426,8 +424,6 @@ def recipe_pack_cmd(args):
 def recipe_set_cmd(args):
     """agentbox recipe-set <name> [--json]: create or replace a Recipe from stdin."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("recipe-set <name> [--json]", error="invalid_argument")
     name, digest = positional[0], None
     try:
         _new_name(name)
@@ -456,9 +452,7 @@ def recipe_set_cmd(args):
 
 def recipes_cmd(args):
     """agentbox recipes [--json]: every Recipe, its use and current Build."""
-    positional, opts = options.parse(args)
-    if positional:
-        die("recipes [--json]", error="invalid_argument")
+    _, opts = options.parse(args)
     result = []
     for name in names():
         with state_files.locked(_folder(name)):
@@ -478,8 +472,6 @@ def recipes_cmd(args):
 def recipe_show_cmd(args):
     """agentbox recipe-show <name> [--version V] [--file PATH] [--json]."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("recipe-show <name> [--version V] [--file PATH] [--json]", error="invalid_argument")
     name = _name(positional[0])
     version = _version(opts["version"]) if "version" in opts else None
     with state_files.locked(_folder(name)):
@@ -511,8 +503,6 @@ def recipe_show_cmd(args):
 def recipe_versions_cmd(args):
     """agentbox recipe-versions <name> [--json]: kept versions newest first and their diffs."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("recipe-versions <name> [--json]", error="invalid_argument")
     name = _name(positional[0])
     result = []
     with state_files.locked(_folder(name)):
@@ -538,8 +528,6 @@ def recipe_versions_cmd(args):
 def recipe_restore_cmd(args):
     """agentbox recipe-restore <name> <version> [--json]: save a kept version as current."""
     positional, opts = options.parse(args)
-    if len(positional) != 2:
-        die("recipe-restore <name> <version> [--json]", error="invalid_argument")
     name, version, digest = positional[0], positional[1], None
     try:
         _new_name(name)                 # a restore is a save: a Release Image's name is refused
@@ -562,8 +550,6 @@ def recipe_restore_cmd(args):
 def recipe_remove_cmd(args):
     """agentbox recipe-remove <name> [--json]: remove a Recipe, not its Builds."""
     positional, opts = options.parse(args)
-    if len(positional) != 1:
-        die("recipe-remove <name> [--json]", error="invalid_argument")
     name, digest = positional[0], None
     try:
         _name(name)
@@ -603,11 +589,13 @@ DECLARATIONS = {
     "recipe-pack": declare(recipe_pack_cmd, "agentbox recipe-pack <directory>",
                             options={}, needs_root=False, read_only=True,
                            help="pack a Recipe as a reproducible tar on stdout (binary)",
-                           help_column=55),
+                           help_column=55,
+                           arguments=("<directory>",)),
     "recipe-set": declare(recipe_set_cmd, "agentbox recipe-set <name> [--json]",
                            options={"json": False}, own_entries=True,
                           help="create or replace the Recipe from the tar on stdin",
-                          help_column=55),
+                          help_column=55,
+                          arguments=("<name>",)),
     "recipes": declare(recipes_cmd, "agentbox recipes [--json]", options={"json": False}, read_only=True,
                        help="every Recipe, its versions, use and current Build",
                        help_column=55),
@@ -615,17 +603,21 @@ DECLARATIONS = {
                             options={"version": True, "file": True, "json": False}, read_only=True,
                            help=("\n"
                                  "list a Recipe's members, or show one UTF-8 text file"),
-                           help_column=53),
+                           help_column=53,
+                           arguments=("<name>",)),
     "recipe-versions": declare(recipe_versions_cmd, "agentbox recipe-versions <name> [--json]",
                                 options={"json": False}, read_only=True,
                                help="kept Recipe versions, newest first, with their file diffs",
-                               help_column=55),
+                               help_column=55,
+                               arguments=("<name>",)),
     "recipe-restore": declare(recipe_restore_cmd, "agentbox recipe-restore <name> <version> [--json]",
                                options={"json": False}, own_entries=True,
                               help="save a kept version as the current Recipe",
-                              help_column=55),
+                              help_column=55,
+                              arguments=("<name>", "<version>")),
     "recipe-remove": declare(recipe_remove_cmd, "agentbox recipe-remove <name> [--json]",
                               options={"json": False}, own_entries=True,
                              help="remove a Recipe and its versions; its Builds stay",
-                             help_column=55),
+                             help_column=55,
+                             arguments=("<name>",)),
 }

@@ -46,7 +46,7 @@ import time
 from . import activity, footprint, journal_follow, paths, programs, proxy_log, registry, responding, settings
 from . import state_files, states, times, virsh
 from .commands import declare
-from .errors import Fail, die
+from .errors import Fail
 from .list_records import STRONG
 from .sanitize import clean, field, redact
 
@@ -266,8 +266,6 @@ def _end(signum, frame):
 def alert_watch(args):
     """agentbox alert-watch (agentbox-alert-watch.service): pause a VM whose proxy raised an
     Alert with a strong Signal, until SIGTERM."""
-    if args:
-        die("alert-watch (without arguments)", error="invalid_argument")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, _end)
     follow(Pauses())

@@ -52,7 +52,7 @@ import time
 from . import activity, build_record, describe, footprint, host_units, hostfacts, images, journal_follow, lifecycle
 from . import maintenance, paths, registry, responding, times
 from .commands import declare, json_line
-from .errors import Fail, die
+from .errors import Fail
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
 
 POLL = paths.tunable("AGENTBOX_WATCH_POLL_MS", 3000) / 1000
@@ -416,8 +416,6 @@ def _thread(target, name, *args):
 
 def watch(args):
     """agentbox watch: events as JSON lines on stdout until stdin closes or SIGTERM."""
-    if args:
-        die("watch (without arguments)", error="invalid_argument")
     _on_signals()
     _stdin_closes()
     poller = Poller()

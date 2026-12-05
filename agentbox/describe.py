@@ -23,7 +23,7 @@ import time
 from . import alert_watch, footprint, images, lifecycle, paths, programs, registry, responding, settings, state_files, states, times
 from . import ssh_access, virsh, vmenv
 from .commands import declare, json_line
-from .errors import Fail, die
+from .errors import Fail
 
 # A connection to a VM's Orca port is an instance of agentbox-gui-<vm>@.service, one to its SSH
 # port of agentbox-ssh-<vm>@.service, named by systemd after the socket:
@@ -260,9 +260,7 @@ def look(name):
 def describe(args):
     """agentbox describe [<vm>] [--json]: every VM (or one) as the Control Room shows it."""
     as_json = "--json" in args
-    rest = [a for a in args if a != "--json"]
-    if len(rest) > 1 or any(a.startswith("-") for a in rest):
-        die("describe [<vm>] [--json]", error="invalid_argument")
+    rest = list(args.positional)
     if rest:
         records, problems = [registry.load(registry.check(rest[0]))], []
     else:
@@ -317,5 +315,6 @@ DECLARATIONS = {
     "describe": declare(describe, "agentbox describe [<vm>] [--json]", options={"json": False},
                         read_only=True, control_room=True,
                         help=("VMs for the Control Room: state, agents, System disk,\n"
-                              "Image and Build, connected devices")),
+                              "Image and Build, connected devices"),
+                        arguments=("[<vm>]",)),
 }

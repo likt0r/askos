@@ -102,5 +102,6 @@ DECLARATIONS = {
                           control_room=True, option_exit=1,
                           help=("\n"
                                 "a ~/.ssh/config block per VM with SSH access (ssh <vm>.agentbox), host keys under the\n"
-                                "HostKeyAlias <vm>.agentbox; --known-hosts: their known_hosts lines; for root and libvirt")),
+                                "HostKeyAlias <vm>.agentbox; --known-hosts: their known_hosts lines; for root and libvirt"),
+                          arguments=("[<vm>...]",)),
 }

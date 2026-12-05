@@ -40,13 +40,10 @@ class ArgumentsTest(unittest.TestCase):
         # a stored pattern the rules refuse can still be named
         self.assertEqual(entry_store.target([], {"regex": "(a+)+"}, valid_domain), ("regex", "(a+)+"))
 
-    def test_target_refuses_too_many_arguments_and_an_invalid_domain(self):
-        f = self.fails(entry_store.target, ["example.org"], {"regex": "^a$"}, valid_domain)
-        self.assertEqual((f.error, f.message),
-                         ("invalid_argument", "--regex takes the place of the domain; too many arguments: example.org"))
-        f = self.fails(entry_store.target, ["example.org", "x"], {}, valid_domain)
-        self.assertEqual((f.error, f.message), ("invalid_argument", "too many arguments: x"))
-        f = self.fails(entry_store.target, [], {}, valid_domain)
+    def test_target_refuses_an_invalid_domain(self):
+        # how many arguments, the domain or --regex in its place, the dispatcher checks (the
+        # declarations' variants)
+        f = self.fails(entry_store.target, ["exa mple.org"], {}, valid_domain)
         self.assertEqual(f.error, "invalid_domain")
 
     def test_target_checks_the_domain_with_the_function_given(self):

@@ -79,7 +79,7 @@ def check_control_room(cmd, args):
     if allowed is None and most is None:
         return
     # the arguments as the command reads them; arguments it refuses fail here as they would there
-    positional, values = options.parse(args[declaration.option_offset:], {**declaration.options, "json": False},
+    positional, values = options.parse(args[declaration.option_offset:], declaration.options,
                                        exit=declaration.option_exit, positional=declaration.positional,
                                        hide=declaration.hide_arguments)
     for name in values:
@@ -153,14 +153,13 @@ def show(result, as_json, say=None):
         print(line)
 
 
-def check_arity(declaration, args, positional):
+def check_arity(declaration, args, positional, values):
     """The number of positional arguments, those before option_offset included, against the
-    declared arguments: another number is "usage: <usage>" with the command's option exit."""
-    if declaration.arguments is None:
-        return
-    least, most = declaration.arity
+    declared arguments (of the variant the options given choose): another number, or options
+    that choose more than one variant, is "usage: <usage>" with the command's option exit."""
+    found = declaration.arity(values)
     given = len(args[:declaration.option_offset]) + len(positional)
-    if given < least or (most is not None and given > most):
+    if found is None or given < found[0] or (found[1] is not None and given > found[1]):
         raise Fail(f"usage: {declaration.usage}", declaration.option_exit, error="invalid_argument")
 
 
@@ -203,12 +202,12 @@ def main(argv=None):
         def parse_command():
             prefix = declaration.prefix(args) if callable(declaration.prefix) else declaration.prefix
             positional, values = options.parse(args[declaration.option_offset:],
-                                               {**declaration.options, "json": False},
+                                               declaration.options,
                                                exit=declaration.option_exit, prefix=prefix,
                                                positional=declaration.positional,
                                                hide=declaration.hide_arguments)
             try:
-                check_arity(declaration, args, positional)
+                check_arity(declaration, args, positional, values)
             except Fail as failure:
                 failure.parsed = options.Parsed(args, positional, values)
                 raise
