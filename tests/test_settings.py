@@ -396,6 +396,63 @@ class TimerTest(SettingsTest):
         self.assertGreater(os.path.getmtime(self.path(STAMP)), time.time() - 60)
         # the Feeds keep their own timer
         self.assertNotIn(RESTART, calls)
+        self.assertEqual(self.changes(), [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
+                                          ["start", "agentbox-maintenance.timer"]])
+
+    def changes(self):
+        """What systemctl was asked for besides enabling."""
+        return [c for c in self.systemctl() if c[0] != "enable"]
+
+    def test_one_reload_for_every_changed_unit(self):
+        self.ok("regenerate")
+        self.forget_calls()
+        self.ok("set-settings", "maintenance_time=05:30", "feed_interval_hours=6", "package_min_age_days=5")
+        # the Maintenance timer stopped before the reload and started first after it, so that
+        # nothing failing later leaves it stopped
+        self.assertEqual(self.changes(), [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
+                                          ["start", "agentbox-maintenance.timer"], RESTART,
+                                          ["start", "--no-block", "agentbox-versions.service"]])
+        calls = self.systemctl()
+        self.assertLess(calls.index(["start", "--no-block", "agentbox-versions.service"]),
+                        calls.index(["enable", "--now", "agentbox-maintenance.timer"]))
+
+    def test_what_an_interrupted_run_left_is_done_by_the_next(self):
+        # the markers' names are those installed Hosts may have left (generate._host_units)
+        follows = {"timers": [["daemon-reload"], RESTART], "builds": [["daemon-reload"]],
+                   "versions": [["daemon-reload"], ["start", "--no-block", "agentbox-versions.service"]],
+                   "maintenance": [["daemon-reload"]],
+                   "maintenance-timer": [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
+                                         ["start", "agentbox-maintenance.timer"]]}
+        self.ok("regenerate")
+        for marker, calls in follows.items():
+            with self.subTest(marker):
+                self.write("var/lib/agentbox/pending/" + marker, "")
+                os.utime(self.path(STAMP), (0, 0))
+                self.forget_calls()
+                self.assertTrue(self.json("regenerate")["timers"])
+                self.assertEqual(self.changes(), calls)
+                self.assertFalse(self.exists("var/lib/agentbox/pending/" + marker))
+                self.assertEqual(os.path.getmtime(self.path(STAMP)) > 0, marker == "maintenance-timer")
+                self.forget_calls()
+                self.assertFalse(self.json("regenerate")["timers"])
+                self.assertEqual(self.changes(), [])
+
+    def test_a_run_that_fails_after_the_reload_leaves_its_changes_to_the_next(self):
+        self.ok("regenerate")
+        self.scenario(systemctl_fails=["restart"])
+        self.forget_calls()
+        self.assertEqual(self.run_agentbox("set-settings", "maintenance_time=05:30", "feed_interval_hours=6")[0], 1)
+        # the Maintenance timer runs again before the Feeds' restart failed
+        self.assertEqual(self.changes(), [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
+                                          ["start", "agentbox-maintenance.timer"], RESTART])
+        self.scenario()
+        self.forget_calls()
+        self.ok("regenerate")
+        self.assertEqual(self.changes(), [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
+                                          ["start", "agentbox-maintenance.timer"], RESTART])
+        self.forget_calls()
+        self.ok("regenerate")
+        self.assertEqual(self.changes(), [])
 
     def test_settings_without_timers_leave_them_alone(self):
         self.ok("regenerate")

@@ -563,11 +563,12 @@ class RegenerateTest(RegistryTest):
             ["restart", "agentbox-vmnet.service"],
             ["try-restart", "systemd-journald@agentbox.service"],
             ["enable", "--now", "systemd-journald@agentbox.socket"],
-            ["daemon-reload"], ["restart", "agentbox-feeds.timer"], ["enable", "--now", "agentbox-feeds.timer"],
-            ["daemon-reload"],
-            ["daemon-reload"], ["start", "--no-block", "agentbox-versions.service"],
+            # the Host's own units: one reload for all of them; the Maintenance timer stopped
+            # before it and started first after it (test_settings.TimerTest)
             ["stop", "agentbox-maintenance.timer"], ["daemon-reload"], ["start", "agentbox-maintenance.timer"],
-            ["enable", "--now", "agentbox-maintenance.timer"],
+            ["restart", "agentbox-feeds.timer"], ["start", "--no-block", "agentbox-versions.service"],
+            ["enable", "--now", "agentbox-maintenance.timer"], ["enable", "--now", "agentbox-feeds.timer"],
+            # the VMs' units
             ["daemon-reload"],
             ["enable", "--now", "agentbox-proxy-work.socket", "agentbox-ghvm-work.socket",
              "agentbox-claude-work.socket", "agentbox-gui-work.socket", "agentbox-proxy-priv.socket",
