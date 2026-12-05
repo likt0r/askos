@@ -16,8 +16,8 @@ records, the Host setup and the public halves of the host keys, which everyone m
 import base64
 import sys
 
-from . import callers, footprint, hostsetup, options, registry, sshkeys
-from .commands import declare, json_line
+from . import callers, footprint, hostsetup, registry, sshkeys
+from .commands import Result, declare
 from .errors import Fail, die
 
 USER = "agent"
@@ -67,12 +67,21 @@ def _records(names):
     return records
 
 
-def ssh_config(args):
+def _text(found, known_hosts):
+    """ssh-config for people, as lines: the blocks, an empty line between two, or with
+    --known-hosts the known_hosts lines."""
+    if known_hosts:
+        return [h["known_hosts"] for h in found["hosts"] if h["known_hosts"]]
+    text = "\n".join(h["config"] for h in found["hosts"])        # each block ends in a newline
+    return text[:-1].split("\n") if text else []
+
+
+def ssh_config(parsed):
     """agentbox ssh-config [<vm>...] [--known-hosts] [--json]: the ~/.ssh/config block of each
     VM with SSH access (of those named, else of all); with --known-hosts their known_hosts
     lines instead."""
     callers.check("ssh-config")
-    positional, opts = options.parse(args)
+    positional = parsed.positional
     setup = hostsetup.load()
     hosts = []
     for rec in _records(positional):
@@ -88,12 +97,8 @@ def ssh_config(args):
                       "known_hosts": known, "command": f"ssh {alias}"})
     if not hosts and not positional:
         print("agentbox: no VM has SSH access (sudo agentbox set-ssh <vm> on)", file=sys.stderr)
-    if "json" in opts:
-        print(json_line({"mode": setup["mode"], "hosts": hosts}))
-    elif "known-hosts" in opts:
-        print("".join(f"{h['known_hosts']}\n" for h in hosts if h["known_hosts"]), end="")
-    else:
-        print("\n".join(h["config"] for h in hosts), end="")
+    known_hosts = "known-hosts" in parsed.values
+    return Result({"mode": setup["mode"], "hosts": hosts}, lambda found: _text(found, known_hosts))
 
 
 DECLARATIONS = {

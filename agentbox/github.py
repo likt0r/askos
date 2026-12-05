@@ -34,8 +34,8 @@ import subprocess
 import sys
 import time
 
-from . import activity, ids, options, paths, registry, state_files
-from .commands import declare, json_line
+from . import activity, ids, paths, registry, state_files
+from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean, redact
 
@@ -199,16 +199,14 @@ def _app_id_argument(args):
     return given[0]
 
 
-def set_github_app(args):
+def set_github_app(parsed, say):
     """agentbox set-github-app <app-id> [--no-prompt] [--json]  (private key on stdin): adds
     the App, or replaces the key of the App with this ID."""
-    app_id = _app_id_argument(args)
-    as_json = "--json" in args
+    app_id = _app_id_argument(parsed)
     uid, gid = _service_user()
-    if "--no-prompt" not in args:
-        # with --json stdout carries only the result
-        print("Paste the GitHub App's private key (.pem), then press Enter and Ctrl+D:",
-              file=sys.stderr if as_json else sys.stdout, flush=True)
+    if "no-prompt" not in parsed.values:
+        # with --json stdout carries only the result, and the prompt shows before a failure
+        say("Paste the GitHub App's private key (.pem), then press Enter and Ctrl+D:")
     raw = sys.stdin.buffer.read(MAX_KEY + 1)
     if len(raw) > MAX_KEY:
         die("too long for a private key", error="invalid_private_key")
@@ -232,19 +230,17 @@ def set_github_app(args):
         if app_id not in ids:
             _write_conf([*ids, app_id], others, gid)
     added = app_id not in ids
-    if as_json:
-        print(json_line({**app, "stored": True, "added": added}))
-    else:
-        print(f"GitHub App {app_id} ({app['slug'] or '?'}) checked and {'added' if added else 'saved'}. "
-              f"The token service uses it from the next request on.")
+    return Result({**app, "stored": True, "added": added},
+                  f"GitHub App {app_id} ({app['slug'] or '?'}) checked and {'added' if added else 'saved'}. "
+                  f"The token service uses it from the next request on.")
 
 
 # --- remove-github-app -------------------------------------------------------
 
-def remove_github_app(args):
+def remove_github_app(parsed):
     """agentbox remove-github-app <app-id> [--json]: the token service no longer uses
     the App, and its key is deleted from the Host. The other Apps stay."""
-    app_id = _app_id_argument(args)
+    app_id = _app_id_argument(parsed)
     _, gid = _service_user()
     path = key_file(app_id)
     with state_files.locked(CONF_FILE):
@@ -255,11 +251,9 @@ def remove_github_app(args):
         if app_id in ids:
             _write_conf([i for i in ids if i != app_id], others, gid)
         state_files.remove(path, path=path)
-    if "--json" in args:
-        print(json_line({"id": int(app_id), "removed": True}))
-    else:
-        print(f"GitHub App {app_id} removed; the token service no longer uses it. "
-              f"Delete its key on GitHub as well.")
+    return Result({"id": int(app_id), "removed": True},
+                  f"GitHub App {app_id} removed; the token service no longer uses it. "
+                  f"Delete its key on GitHub as well.")
 
 
 # --- github-app --------------------------------------------------------------
@@ -349,28 +343,29 @@ def overview():
     return {"apps": apps, "missing": sorted(missing.values(), key=lambda m: m["owner"].lower())}
 
 
-def github_app(args):
-    """agentbox github-app [--json]: every App, where it is installed, which VMs rely on that."""
-    result = overview()
-    if "--json" in args:
-        print(json_line(result))
-        return
+def _overview_text(result):
+    """github-app for people."""
     selection = {"all": "all repos", "selected": "selected repos"}
     for app in result["apps"]:
         if app["error"]:
-            print(f"GitHub App {app['id']}: {app['error']['message']}")
+            yield f"GitHub App {app['id']}: {app['error']['message']}"
             continue
-        print(f"GitHub App {app['id']} {app['slug'] or '?'} ({app['name'] or '?'}), owned by {app['owner'] or '?'}")
-        print(f"Install link: {app['install_url'] or '-'}")
-        print("Installed on:" if app["installations"] else "Not installed anywhere.")
+        yield f"GitHub App {app['id']} {app['slug'] or '?'} ({app['name'] or '?'}), owned by {app['owner'] or '?'}"
+        yield f"Install link: {app['install_url'] or '-'}"
+        yield "Installed on:" if app["installations"] else "Not installed anywhere."
         for i in app["installations"]:
-            print(f"  {i['account'] or '?':<20} {i['type'] or '?':<13} "
-                  f"{selection.get(i['repository_selection'], i['repository_selection'] or '?'):<15} "
-                  f"VMs: {', '.join(i['vms']) or '-'}" + ("  [suspended]" if i["suspended"] else ""))
+            yield (f"  {i['account'] or '?':<20} {i['type'] or '?':<13} "
+                   f"{selection.get(i['repository_selection'], i['repository_selection'] or '?'):<15} "
+                   f"VMs: {', '.join(i['vms']) or '-'}" + ("  [suspended]" if i["suspended"] else ""))
     if result["missing"]:
-        print("Missing Installations (these VMs get no tokens for these GitHub owners):")
+        yield "Missing Installations (these VMs get no tokens for these GitHub owners):"
         for m in result["missing"]:
-            print(f"  {m['owner']:<20} VMs: {', '.join(m['vms'])}")
+            yield f"  {m['owner']:<20} VMs: {', '.join(m['vms'])}"
+
+
+def github_app(parsed):
+    """agentbox github-app [--json]: every App, where it is installed, which VMs rely on that."""
+    return Result(overview(), _overview_text)
 
 
 # --- github-tokens -------------------------------------------------------------
@@ -416,33 +411,34 @@ def _vm_prefix(raw):
     return f"{registry.check(raw[0])}: " if raw else ""
 
 
-def github_tokens(args):
-    """agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]"""
-    vm = registry.check(args[0] if args else "")
-    _, opts = options.parse(args)
-    as_json = opts.pop("json", False)
-    result = tokens(vm, opts)
-    if as_json:
-        print(json_line(result))
-        return
+def _tokens_text(result):
+    """github-tokens for people; a warning on stderr after it (text mode only)."""
+    vm = result["vm"]
     issued = [s for s in result["repositories"] if s["tokens"]]
-    print(f"{vm}: tokens for:" if issued else f"{vm}: no tokens issued")
+    yield f"{vm}: tokens for:" if issued else f"{vm}: no tokens issued"
     for s in issued:
-        print(f"  {s['repository']:<40} {s['tokens']}x, last {_local(s['last_token'])}")
+        yield f"  {s['repository']:<40} {s['tokens']}x, last {_local(s['last_token'])}"
     refused = [r for r in result["requests"] if r["outcome"] != "issued"]
     if refused:
-        print("Refused:")
+        yield "Refused:"
     for r in refused:
         what = r["request"] if r["request"] is not None else "?"
-        print(f"  {_local(r['time'])}  {what}: {r['reason'] or ''}")
+        yield f"  {_local(r['time'])}  {what}: {r['reason'] or ''}"
     if result["truncated"]:
         print("agentbox: there are more entries (raise --lines or narrow --since)", file=sys.stderr)
+
+
+def github_tokens(parsed):
+    """agentbox github-tokens <vm> [--since T] [--until T] [--lines N] [--json]"""
+    vm = registry.check(parsed.positional[0])
+    opts = {k: v for k, v in parsed.values.items() if k != "json"}
+    return Result(tokens(vm, opts), _tokens_text)
 
 
 DECLARATIONS = {
     "set-github-app": declare(set_github_app, "agentbox set-github-app <app-id> [--no-prompt] [--json]",
                                options={"no-prompt": False, "json": False}, control_room=True,
-                               kind="credentials",
+                               kind="credentials", says=True, said_in_json=False,
                                # a private key pasted as an argument by mistake is never repeated
                                hide_arguments=True,
                                describe=lambda a: (f"Add or replace the GitHub App (App ID {a.positional[0]})",

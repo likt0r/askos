@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 from . import activity, registry, state_files, vm_change
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import die
 from .registry import check
 from .sanitize import clean
@@ -46,28 +46,22 @@ TOKEN_REFUSED = {"authentication_error", "permission_error", "billing_error"}
 TOKEN_ACCEPTED = {"invalid_request_error", "not_found_error", "rate_limit_error", "request_too_large"}
 
 
-def owners(args):
+def owners(parsed):
     """agentbox owners <vm> [--json]"""
-    names = registry.load(args[0] if args else "")["github_owners"]
-    if "--json" in args[1:]:
-        print(json_line(names))
-    else:
-        print("".join(o + "\n" for o in names), end="")
+    names = registry.load(parsed.positional[0])["github_owners"]
+    return Result(names, names)
 
 
-def set_owners(args):
+def set_owners(parsed):
     """agentbox set-owners <vm> <owner>... [--json]"""
-    ctx = check(args[0] if args else "")
-    names = [a for a in args[1:] if a != "--json"]
+    ctx = check(parsed.positional[0])
+    names = list(parsed.positional[1:])
     for o in names:
         if not OWNER.fullmatch(o):
             die(f"invalid GitHub name: {o}", error="invalid_github_owner", owner=o)
     with vm_change.changing(ctx) as change:
         change.save({**change.before, "github_owners": names})
-    if "--json" in args[1:]:
-        print(json_line({"vm": ctx, "owners": names}))
-    else:
-        print(f"{ctx}: GitHub owners set: {' '.join(names)}")
+    return Result({"vm": ctx, "owners": names}, f"{ctx}: GitHub owners set: {' '.join(names)}")
 
 
 def anthropic_answer(token):
@@ -130,15 +124,13 @@ def _store(f, data):
         state_files.write_atomic(f, data, 0o400, gid, uid)
 
 
-def set_claude_token(args):
+def set_claude_token(parsed, say):
     """agentbox set-claude-token <vm> [--no-prompt] [--json]  (token on stdin)"""
-    ctx = check(args[0] if args else "")
-    as_json = "--json" in args[1:]
+    ctx = check(parsed.positional[0])
     f = _token_file(ctx)
-    if "--no-prompt" not in args[1:]:
-        # with --json stdout carries only the result
-        print(f"Paste the token from 'claude setup-token' for {ctx}, then Enter and Ctrl+D:",
-              file=sys.stderr if as_json else sys.stdout, flush=True)
+    if "no-prompt" not in parsed.values:
+        # with --json stdout carries only the result, and the prompt shows before a failure
+        say(f"Paste the token from 'claude setup-token' for {ctx}, then Enter and Ctrl+D:")
     # read every line: long tokens often arrive wrapped after copying
     token = sys.stdin.buffer.read().translate(None, WHITESPACE)
     if not token.startswith(b"sk-ant-"):
@@ -160,28 +152,22 @@ def set_claude_token(args):
             error="anthropic_unavailable", vm=ctx)
     _store(f, token + b"\n")
     length = len(token.decode("utf-8", "surrogateescape"))
-    if as_json:
-        print(json_line({"vm": ctx, "stored": True, "length": length}))
-    else:
-        print(f"Token valid and stored ({length} characters). {ctx} uses it from its next request on.")
+    return Result({"vm": ctx, "stored": True, "length": length},
+                  f"Token valid and stored ({length} characters). {ctx} uses it from its next request on.")
 
 
-def remove_claude_token(args):
+def remove_claude_token(parsed):
     """agentbox remove-claude-token <vm> [--json]: the VM's Claude token replaced with `none`, so
     the route refuses its next request; a request already running finishes. Anthropic is not
     asked: the token stays valid there until it expires or is revoked."""
-    ctx = check(args[0] if args else "")
+    ctx = check(parsed.positional[0])
     f = _token_file(ctx)
     had = state_files.claude_token_since(ctx) != 0
     if had:
         _store(f, b"none\n")
-    if "--json" in args[1:]:
-        print(json_line({"vm": ctx, "removed": had}))
-    elif had:
-        print(f"{ctx}: Claude token removed; the VM's next request is refused. Revoke it with Anthropic "
-              "if it should stop working everywhere.")
-    else:
-        print(f"{ctx}: no Claude token stored")
+    return Result({"vm": ctx, "removed": had},
+                  f"{ctx}: Claude token removed; the VM's next request is refused. Revoke it with Anthropic "
+                  "if it should stop working everywhere." if had else f"{ctx}: no Claude token stored")
 
 
 DECLARATIONS = {
@@ -194,7 +180,8 @@ DECLARATIONS = {
                           arguments=("<vm>", "<owner>...")),
     "set-claude-token": declare(set_claude_token, "agentbox set-claude-token <vm> [--no-prompt] [--json]",
                                  options={"no-prompt": False, "json": False}, control_room=True,
-                                  kind="credentials", describe=lambda a: activity.said("Set the Claude token"),
+                                kind="credentials", says=True, said_in_json=False,
+                                describe=lambda a: activity.said("Set the Claude token"),
                                 help=("token from `claude setup-token` (stdin); used from\n"
                                       "the next request on, it never enters the VM"),
                                 help_column=57,

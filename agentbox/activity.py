@@ -50,9 +50,9 @@ import sys
 import threading
 import time
 
-from . import durations, footprint, guest, host_units, ids, journal, options, paths, proxy_log, registry, settings
+from . import durations, footprint, guest, host_units, ids, journal, paths, proxy_log, registry, settings
 from . import stale, times, vmenv
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean, field, message_text, redact
 
@@ -988,22 +988,22 @@ def timeline(opts, now=None):
     return entries[:limit], len(entries) > limit, days
 
 
-def activity(args):
-    """agentbox activity [--kind K[,K]] [--vm VM] [--since T] [--until T] [--search TEXT]
-    [--lines N] [--json]: the Activity timeline, newest first."""
-    _, opts = options.parse(args)
-    as_json = opts.pop("json", False)
-    entries, truncated, days = timeline(opts)
-    if as_json:
-        print(json_line({"entries": [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries],
-                         "truncated": truncated, "retention_days": days}))
-        return
+def _timeline_text(entries, truncated):
+    """activity for people; a warning on stderr after it (text mode only)."""
     for e in entries:
         when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["_usec"] / 1e6))
         failed = "  [failed]" if e["outcome"] == "failed" else ""
-        print(f"{when}  {e['vm'] or '-':<16} {e['kind']:<9}  {e['description']}  by {e['actor'] or '?'}{failed}")
+        yield f"{when}  {e['vm'] or '-':<16} {e['kind']:<9}  {e['description']}  by {e['actor'] or '?'}{failed}"
     if truncated:
         print("agentbox: there are more entries (raise --lines or narrow the filters)", file=sys.stderr)
+
+
+def activity(parsed):
+    """agentbox activity [--kind K[,K]] [--vm VM] [--since T] [--until T] [--search TEXT]
+    [--lines N] [--json]: the Activity timeline, newest first."""
+    entries, truncated, days = timeline({k: v for k, v in parsed.values.items() if k != "json"})
+    return Result({"entries": [{k: v for k, v in e.items() if not k.startswith("_")} for e in entries],
+                   "truncated": truncated, "retention_days": days}, lambda _: _timeline_text(entries, truncated))
 
 
 DECLARATIONS = {

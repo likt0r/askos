@@ -22,7 +22,7 @@ import time
 
 from . import alert_watch, footprint, images, lifecycle, paths, programs, registry, responding, settings, state_files, states, times
 from . import ssh_access, virsh, vmenv
-from .commands import declare, json_line
+from .commands import Result, declare
 from .errors import Fail
 
 # A connection to a VM's Orca port is an instance of agentbox-gui-<vm>@.service, one to its SSH
@@ -257,19 +257,8 @@ def look(name):
     return (lifecycle.agent_states(name) if seen["orca"] else None), seen
 
 
-def describe(args):
-    """agentbox describe [<vm>] [--json]: every VM (or one) as the Control Room shows it."""
-    as_json = "--json" in args
-    rest = list(args.positional)
-    if rest:
-        records, problems = [registry.load(registry.check(rest[0]))], []
-    else:
-        records, problems = registry.scan()
-    units = list_units(CONNECTION_UNITS)
-    result = snapshot(records, problems, units, look, Backing())
-    if as_json:
-        print(json_line(result if not rest else result["vms"][0]))
-        return
+def _text(result):
+    """describe for people; the broken records on stderr after it (text mode only)."""
     for v in result["vms"]:
         disk = v["system_disk"]
         agents = "?" if v["agents"] is None else " ".join(f"{k}={n}" for k, n in sorted(v["agents"].items()))
@@ -278,37 +267,49 @@ def describe(args):
         ssh = v["ssh"]
         answers, wakes = v["responding"], v["failed_wakes"]
         alert = v["paused_by_alert"]
-        print(f"{v['name']}: {v['state']}" + (f" by an Alert: {alert['domain']} [{','.join(alert['signals'])}] "
-                                              f"at {alert['time']}" if alert else ""))
+        yield (f"{v['name']}: {v['state']}" + (f" by an Alert: {alert['domain']} [{','.join(alert['signals'])}] "
+                                               f"at {alert['time']}" if alert else ""))
         if answers and v["state"] != "running":
             guest_agent = {True: "answers", False: "does not answer"}.get(answers["guest_agent"], "?")
-            print("  Answers:      Orca does not answer" + (f" (since {answers['since']})" if answers["since"] else "")
-                  + f", guest agent {guest_agent}")
+            yield ("  Answers:      Orca does not answer" + (f" (since {answers['since']})" if answers["since"] else "")
+                   + f", guest agent {guest_agent}")
         if wakes["count"]:
-            print(f"  Wakes:        {wakes['count']} failed, last {wakes['last'] or '?'}"
-                  + (f" ({wakes['address']})" if wakes["address"] else ""))
-        print(f"  Image:        {v['image']}" + (f", pinned to {v['build_pin']}" if v["build_pin"] else "")
-              + f" (current Build: {v['image_build'] or '-'})")
-        print(f"  System disk:  {disk['file'] or '-'}"
-              + (f", {disk['age_days']} days old" if disk["age_days"] is not None else "")
-              + (", the next Reset brings " + v["next_build"] if v["reset_changes_build"] else ""))
-        print(f"  Memory:       {v['memory_mib']} MiB, Data disk {v['data_disk_gib']} GiB")
+            yield (f"  Wakes:        {wakes['count']} failed, last {wakes['last'] or '?'}"
+                   + (f" ({wakes['address']})" if wakes["address"] else ""))
+        yield (f"  Image:        {v['image']}" + (f", pinned to {v['build_pin']}" if v["build_pin"] else "")
+               + f" (current Build: {v['image_build'] or '-'})")
+        yield (f"  System disk:  {disk['file'] or '-'}"
+               + (f", {disk['age_days']} days old" if disk["age_days"] is not None else "")
+               + (", the next Reset brings " + v["next_build"] if v["reset_changes_build"] else ""))
+        yield f"  Memory:       {v['memory_mib']} MiB, Data disk {v['data_disk_gib']} GiB"
         cleanup = (f"after {v['container_image_cleanup_days']} days" if v["container_image_cleanup"]
                    else f"off ({v['container_image_cleanup_days']} days)")
-        print(f"  Container image cleanup: {cleanup}")
+        yield f"  Container image cleanup: {cleanup}"
         if v["env"]:
-            print(f"  VM variables: {', '.join(v['env'])} (agentbox env {v['name']})"
-                  + (f"; {', '.join(v['env_refused'])} not passed on" if v["env_refused"] else ""))
+            yield (f"  VM variables: {', '.join(v['env'])} (agentbox env {v['name']})"
+                   + (f"; {', '.join(v['env_refused'])} not passed on" if v["env_refused"] else ""))
         if v["secrets"]:
-            print(f"  Secrets:      {', '.join(v['secrets'])} (values not shown)"
-                  + (f"; {', '.join(v['secrets_refused'])} not passed on" if v["secrets_refused"] else ""))
+            yield (f"  Secrets:      {', '.join(v['secrets'])} (values not shown)"
+                   + (f"; {', '.join(v['secrets_refused'])} not passed on" if v["secrets_refused"] else ""))
         if ssh["enabled"] or ssh["keys"]:
-            print(f"  SSH access:   {'on' if ssh['enabled'] else 'off'}, port {ssh['port']}, "
-                  f"{len(ssh['keys'])} SSH key(s)" + (", a change pending" if ssh["pending"] else ""))
-        print(f"  Agents:       {agents or 'none'}")
-        print(f"  Devices:      {devs or 'none'}")
+            yield (f"  SSH access:   {'on' if ssh['enabled'] else 'off'}, port {ssh['port']}, "
+                   f"{len(ssh['keys'])} SSH key(s)" + (", a change pending" if ssh["pending"] else ""))
+        yield f"  Agents:       {agents or 'none'}"
+        yield f"  Devices:      {devs or 'none'}"
     for p in result["problems"]:
         print(f"agentbox: {p['problem']}", file=sys.stderr)
+
+
+def describe(parsed):
+    """agentbox describe [<vm>] [--json]: every VM (or one) as the Control Room shows it."""
+    rest = parsed.positional
+    if rest:
+        records, problems = [registry.load(registry.check(rest[0]))], []
+    else:
+        records, problems = registry.scan()
+    units = list_units(CONNECTION_UNITS)
+    result = snapshot(records, problems, units, look, Backing())
+    return Result(result if not rest else result["vms"][0], lambda _: _text(result))
 
 
 DECLARATIONS = {

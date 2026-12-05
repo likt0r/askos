@@ -444,10 +444,15 @@ class JsonTest(AgentboxTest):
         self.assertEqual(entries[1]["identifier"], "xorca://pair?[hidden]")
 
     def test_truncation_is_reported(self):
+        # on stderr after the output, in text and with --json alike
+        warning = "agentbox: output truncated, narrow the filters\n"
         self.scenario(responses=[{"entries": [vm_log_entry("eins")], "truncated": True}])
-        self.assertTrue(self.logs_json()["truncated"])
-        _, _, err = self.run_agentbox("logs", "priv")
-        self.assertIn("output truncated", err)
+        code, out, err = self.run_agentbox("logs", "priv", "--json")
+        self.assertEqual((code, err), (0, warning))
+        self.assertTrue(json.loads(out)["truncated"])
+        code, out, err = self.run_agentbox("logs", "priv")
+        self.assertEqual((code, err), (0, warning))
+        self.assertIn("orca[42]: eins", out)
 
     def test_after_cursor(self):
         self.scenario(responses=[{"entries": [vm_log_entry(str(i), __CURSOR=f"c{i}") for i in range(5)]}])
