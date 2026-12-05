@@ -167,6 +167,10 @@ class SayTest(DispatchTest):
         self.assertEqual(json.loads(self.run_cli(self.command(), "step", "--json")[1]),
                          {"vm": "work", "message": None})
 
+    def test_progress_kept_out_of_json_needs_progress(self):
+        with self.assertRaises(ValueError):
+            declare(print, "agentbox x", said_in_json=False)
+
     def test_progress_may_stay_out_of_the_json_result(self):
         # said_in_json=False (the version check): with --json the result is the data alone, the
         # lines go out only before a failure; text mode prints them as ever

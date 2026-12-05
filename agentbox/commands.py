@@ -37,7 +37,9 @@ def json_line(value, **kw):
 class Result:
     """What a command's handler returns; cli.main prints it, with --json `data` as one JSON
     line, else `text`. text: a str, lines (any iterable of str), a function of `data` that
-    gives either, or None for nothing. A handler that returns None printed itself (a stream)."""
+    gives either, or None for nothing. A text function runs only in text mode, to its end: a
+    warning it prints on stderr after its lines belongs to the text (images, build-log). A
+    handler that returns None printed itself (a stream)."""
     data: object
     text: object = None
 
@@ -173,6 +175,8 @@ def declare(handler, usage, *, options=None, needs_root=True, control_room=False
     """Keep all command facts beside its handler; usage and help are its part of `agentbox help`."""
     options = options or {}
     arguments = _checked_arguments(arguments, options)     # a mistake fails when the module is imported
+    if not said_in_json and not says:
+        raise ValueError("said_in_json is about what a command says: it needs says=True")
     if control_room_positional is not None:
         most = [arity(names)[1] for names in variants(arguments).values()]
         if None not in most and control_room_positional >= max(most):
