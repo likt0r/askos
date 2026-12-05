@@ -401,8 +401,10 @@ def _failure_params(params):
 
 
 def known_vm(args):
-    """The first argument, if a VM of that name is registered."""
-    name = _arg(args, 0)
+    """The first argument, if a VM of that name is registered: once parsed, the first positional
+    one, wherever options such as --json stand (#277)."""
+    positional = getattr(args, "positional", None)
+    name = (positional[0] if positional else "") if positional is not None else _arg(args, 0)
     if registry.NAME.fullmatch(name) and name not in registry.RESERVED and os.path.exists(footprint.record_file(name)):
         return name
     return None
@@ -430,7 +432,10 @@ def command(cmd, raw, declaration, parse_args):
         vm = vm_before or known_vm(args)
         text = what
         if text is None:          # new commands: the command line without the VM and --json
-            text = " ".join([cmd, *(a for a in (args[1:] if vm else args) if a != "--json")])
+            words = [a for a in args if a != "--json"]
+            if vm in words:
+                words.remove(vm)
+            text = " ".join([cmd, *words])
         record(kind, cmd, f"{text}: {message}" if message else text, vm, outcome, params={**params, **_result},
                error=error, error_params=error_params, **fields)
 

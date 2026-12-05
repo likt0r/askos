@@ -25,6 +25,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 import vm_records  # noqa: E402
 from agentbox import network, paths, proxy_log, state_files  # noqa: E402
+from fake_journald import Journald  # noqa: E402
 from journal_writers import CLI, FORGED, PROXY, proxy, write_passwd, writer  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -454,6 +455,8 @@ class JsonAnywhereTest(NetworkTest):
     minutes are the arguments, not the words in their places (that was "No such VM: --json")."""
 
     def test_the_same_result_wherever_json_is(self):
+        activity = Journald(os.path.join(self.root, "run", "systemd", "journal.agentbox", "socket"))
+        self.addCleanup(activity.close)
         self.journal(JOURNAL)
         self.write_conf("watchlist.json", b'{"entries": []}\n')
         for command, args in (("blocked", ["work"]), ("alerts", ["work"])):
@@ -468,6 +471,9 @@ class JsonAnywhereTest(NetworkTest):
                 self.assertEqual(json.loads(out)["open_until"], int(self.read_conf("open-work")))
         self.assertEqual(self.run_agentbox("close-web", "--json", "work"),
                          (0, '{"vm": "work", "message": "work: Open web closed"}\n', ""))
+        # each change in Activity for its VM, wherever --json stood
+        changes = [(e["AGENTBOX_ACTION"], e.get("AGENTBOX_VM")) for e in activity.entries()]
+        self.assertEqual(changes, [("open-web", "work"), ("open-web", "work"), ("close-web", "work")])
 
 
 
