@@ -50,8 +50,8 @@ import sys
 import threading
 import time
 
-from . import activity, build_record, describe, footprint, host_units, hostfacts, images, lifecycle, maintenance, paths
-from . import registry, responding, times
+from . import activity, build_record, describe, footprint, host_units, hostfacts, images, journal_follow, lifecycle
+from . import maintenance, paths, registry, responding, times
 from .commands import declare
 from .errors import Fail, die
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
@@ -60,7 +60,6 @@ POLL = paths.tunable("AGENTBOX_WATCH_POLL_MS", 3000) / 1000
 AGENTS = paths.tunable("AGENTBOX_WATCH_AGENTS_MS", 15000) / 1000
 REBOOT = paths.tunable("AGENTBOX_WATCH_REBOOT_MS", 6 * 3600 * 1000) / 1000
 RETRY = paths.tunable("AGENTBOX_WATCH_RETRY_MS", 5000) / 1000
-MAX_RETRY = max(RETRY, 300)
 BATCH = paths.tunable("AGENTBOX_WATCH_BATCH_MS", 500) / 1000
 MAX_BATCH = 200                      # Build lines per build-log event; more: truncated, the rest via build-log
 BUILD_UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "([a-z0-9-]{1,32})"))
@@ -68,8 +67,7 @@ BUILD_UNITS = host_units.instance(host_units.BUILD, "*")     # journalctl --unit
 GITHUB_ACTIONS = {"github.token": "issued", "github.refused": "refused", "github.error": "error"}
 ACTOR = "watch"                      # of the entry of a VM watch found not responding
 
-_lock = threading.Lock()             # stdout and the child processes (never in a signal handler: _stop)
-_children = set()
+_lock = threading.Lock()             # stdout (never in a signal handler: _stop)
 
 
 def _scrub(v):
@@ -105,25 +103,16 @@ def warn(text):
 
 def _end(code):
     """Stop the journal followers and leave at once (from any thread)."""
-    with _lock:
-        children = list(_children)
-    for p in children:
-        try:
-            p.terminate()
-        except OSError:
-            pass
+    journal_follow.end_children()
     os._exit(code)
 
 
 def _stop(signum, frame):
     """SIGTERM and SIGHUP: end at once (#274). It takes no lock: the main thread it runs in, or
-    another thread blocked writing to a full stdout, may hold _lock; copying the set of children
-    is one step under the GIL. A line being written may end cut off; its reader skips it."""
-    for p in list(_children):
-        try:
-            p.terminate()
-        except OSError:
-            pass
+    another thread blocked writing to a full stdout, may hold _lock; nor does ending the journal
+    followers (journal_follow.end_children). A line being written may end cut off; its reader
+    skips it."""
+    journal_follow.end_children()
     os._exit(0)
 
 
@@ -288,44 +277,10 @@ class Poller:
 # --- the journal: followed ---------------------------------------------------------
 
 def _follow(argv, handle, name):
-    """Run `journalctl --follow` for ever, each entry to handle(); after an end, again
-    after the last entry seen."""
-    cursor, delay = None, RETRY
-    while True:
-        started = time.monotonic()
-        args = [*argv, f"--after-cursor={cursor}" if cursor else "--lines=0"]
-        try:
-            p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        except OSError as e:
-            warn(f"{name}: journalctl does not start ({e.strerror or e})")
-            time.sleep(delay)
-            delay = min(delay * 2, MAX_RETRY)
-            continue
-        with _lock:
-            _children.add(p)
-        try:
-            for raw in p.stdout:
-                try:
-                    e = json.loads(raw)
-                except ValueError:
-                    continue
-                if not isinstance(e, dict):
-                    continue
-                c = field(e, "__CURSOR", limit=512)
-                if c:
-                    cursor = c
-                try:
-                    handle(e)
-                except Exception as ex:          # one odd entry must not end the follower
-                    warn(f"{name}: entry skipped ({type(ex).__name__})")
-        finally:
-            code = p.wait()
-            with _lock:
-                _children.discard(p)
-        # ending quickly again and again (no namespace, ...): try less often
-        delay = RETRY if time.monotonic() - started > 60 else min(delay * 2, MAX_RETRY)
-        warn(f"{name}: journalctl ends (exit {code}), next attempt in {delay:g} s")
-        time.sleep(delay)
+    """Run `journalctl --follow` for ever, each entry to handle(): from the end of the journal,
+    after an end of journalctl again after the last entry seen (journal_follow)."""
+    journal_follow.Follower(lambda cursor: [*argv, f"--after-cursor={cursor}" if cursor else "--lines=0"], handle,
+                            warn=lambda text: warn(f"{name}: {text}"), retry=RETRY).run()
 
 
 def on_namespace(e):
