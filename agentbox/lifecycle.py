@@ -17,7 +17,7 @@ import time
 
 from . import activity, footprint, guest, hostfacts, images, paths, programs, registry, responding, settings, ssh_access
 from . import state_files, states, virsh
-from .commands import declare, json_line
+from .commands import Result, declare, outcome
 from .registry import check
 from .errors import Fail, die
 
@@ -29,27 +29,6 @@ def exit_on_failure(r):
     failed program's own error message on stderr, then its exit code."""
     if r.returncode != 0:
         raise Fail(r.stderr or "", r.returncode or 1, error="action_failed", raw=True)
-
-
-def reporter(as_json):
-    """say(line) prints at once in text mode, as the Bash version did; the lines
-    are collected as well, for the JSON result."""
-    lines = []
-
-    def say(line):
-        lines.append(line)
-        if not as_json:
-            print(line, flush=True)
-    return say, lines
-
-
-def message(lines):
-    return "\n".join(lines) if lines else None
-
-
-def _flags(args):
-    ctx = check(args[0] if args else "")
-    return ctx, args[1:]
 
 
 # --- what the Host knows about a VM -----------------------------------------
@@ -363,18 +342,21 @@ def _reset(ctx, start, say, progress=None):
 
 # --- commands ----------------------------------------------------------------
 
-def _result(ctx, as_json, lines):
-    if as_json:
-        print(json_line({"vm": ctx, "state": states.status(ctx), "message": message(lines)}))
+def _result(ctx):
+    """The result of a lifecycle command: with --json the VM and its state afterwards, which
+    only the JSON reads, and what it said as "message"; in text mode what it said."""
+    return Result(lambda: {"vm": ctx, "state": states.status(ctx)})
 
 
-def status(args):
+def status(parsed):
     """agentbox status [--json]: the VMs, and what the Host lacks for its maintenance
     (maintenance.warnings): with --json under "host_warnings", only when there is something
-    (no VM name has an underscore), in text after the table."""
+    (no VM name has an underscore), in text after the table. Each reads only what it shows;
+    the table's rows are printed as they are known."""
     from . import maintenance           # maintenance imports this module
     warnings = maintenance.warnings()
-    if "--json" in args:
+
+    def data():
         out = {}
         for ctx in registry.names():
             st = states.status(ctx)
@@ -394,32 +376,35 @@ def status(args):
                         "gui_connections": gui_connections(ctx)}
         if warnings:
             out["host_warnings"] = warnings
-        print(json_line(out))
-        return
-    vms = registry.names()
-    row = "{:<%d} {:<12} {:<10} {:<24} {:<8} {}" % max([6, *map(len, vms)])
-    print(row.format("VM", "STATE", "RAM", "BASE-DISK", "SYS-AGE", "AGENTS"), flush=True)
-    for ctx in vms:
-        st = states.status(ctx)
-        mem = "".join("%.1f GB" % (_awk_number(f) / 1048576) for f in virsh.memory_rss_kib(ctx))
-        base = _backing(ctx, "-")
-        now = int(time.time())
-        mtime = _disk_mtime(ctx)
-        age = _days(now - (mtime if mtime is not None else now))
-        agents = agents_text(agent_states(ctx)) if st == states.RUNNING else "-"
-        print(row.format(ctx, st, mem or "-", "-" if base is None else base, f"{age} days", agents or "none"),
-              flush=True)
-    for w in warnings:
-        print(f"\nWarning: {w['message']}", flush=True)
+        return out
+
+    def text(_):
+        vms = registry.names()
+        row = "{:<%d} {:<12} {:<10} {:<24} {:<8} {}" % max([6, *map(len, vms)])
+        yield row.format("VM", "STATE", "RAM", "BASE-DISK", "SYS-AGE", "AGENTS")
+        for ctx in vms:
+            sys.stdout.flush()              # the rows before, while this one is read
+            st = states.status(ctx)
+            mem = "".join("%.1f GB" % (_awk_number(f) / 1048576) for f in virsh.memory_rss_kib(ctx))
+            base = _backing(ctx, "-")
+            now = int(time.time())
+            mtime = _disk_mtime(ctx)
+            age = _days(now - (mtime if mtime is not None else now))
+            agents = agents_text(agent_states(ctx)) if st == states.RUNNING else "-"
+            yield row.format(ctx, st, mem or "-", "-" if base is None else base, f"{age} days", agents or "none")
+        sys.stdout.flush()                  # the last row, before the warnings are read
+        for w in warnings:
+            yield f"\nWarning: {w['message']}"
+    return Result(data, text)
 
 
-def start_cmd(args):
+def start_cmd(parsed, say):
     """agentbox start <vm> [--json]: start without waiting for Orca. A VM resumed from its
     Pause (or one that runs) gets a pending change of its SSH access at once; one that starts
     anew reads it from fw_cfg, written first while a change is pending (ssh_access.before_start).
     When the VM does not take it, a message says so and the marker stays for the next connection
     (wake)."""
-    ctx, flags = _flags(args)
+    ctx = check(parsed.positional[0])
     with state_files.vm_lock(ctx):
         if not states.running(ctx):
             resumed = states.has_pause(ctx)
@@ -432,14 +417,14 @@ def start_cmd(args):
             ssh_access.apply_pending(ctx)
         except Fail as f:
             print(f"agentbox: {f.message}", file=sys.stderr, flush=True)
-    say, lines = reporter("--json" in flags)
     say(f"{ctx} is running")
-    _result(ctx, "--json" in flags, lines)
+    return _result(ctx)
 
 
-def wake_cmd(args):
-    """agentbox wake <vm> [--json]: start and wait until Orca answers."""
-    ctx, flags = _flags(args)
+def wake_cmd(parsed):
+    """agentbox wake <vm> [--json]: start and wait until Orca answers. It says nothing: with
+    --json its result as the others' (_result), without a message."""
+    ctx = check(parsed.positional[0])
     # every Orca connection wakes the VM; only a wake that started it is Activity, and a
     # VM that does not answer once per incident (_gave_up), not once per connection. A
     # wake that started the VM and gave up is recorded as failed unless it recorded the
@@ -453,43 +438,38 @@ def wake_cmd(args):
         raise
     if not started:
         activity.unchanged()
-    _result(ctx, "--json" in flags, [])
+    return Result(lambda: {"vm": ctx, "state": states.status(ctx), "message": None})
 
 
-def pause_cmd(args):
+def pause_cmd(parsed, say):
     """agentbox pause <vm> [--json]"""
-    ctx, flags = _flags(args)
-    say, lines = reporter("--json" in flags)
+    ctx = check(parsed.positional[0])
     pause(ctx, say)
-    _result(ctx, "--json" in flags, lines)
+    return _result(ctx)
 
 
-def reset_cmd(args):
+def reset_cmd(parsed, say):
     """agentbox reset <vm> [--no-start] [--json]"""
-    ctx, flags = _flags(args)
-    say, lines = reporter("--json" in flags)
-    reset(ctx, "--no-start" not in flags, say)
-    _result(ctx, "--json" in flags, lines)
+    ctx = check(parsed.positional[0])
+    reset(ctx, "no-start" not in parsed.values, say)
+    return _result(ctx)
 
 
-def restart_cmd(args):
+def restart_cmd(parsed, say):
     """agentbox restart <vm> [--json]: reboot, keeping the System disk."""
-    ctx, flags = _flags(args)
+    ctx = check(parsed.positional[0])
     with state_files.vm_lock(ctx):
         stop(ctx)
         ssh_access.before_start(ctx)
         exit_on_failure(virsh.start(ctx))
         ssh_access.drop_pending(ctx)
-    say, lines = reporter("--json" in flags)
     say(f"{ctx} restarted")
-    _result(ctx, "--json" in flags, lines)
+    return _result(ctx)
 
 
-def focus_cmd(args):
+def focus_cmd(parsed, say):
     """agentbox focus <vm|off> [--json]: pause every other VM."""
-    target = args[0] if args else ""
-    as_json = "--json" in args[1:]
-    say, lines = reporter(as_json)
+    target = parsed.positional[0]
     if target != "off":
         check(target)
     others = [] if target == "off" else [vm for vm in registry.names() if vm != target]
@@ -497,51 +477,57 @@ def focus_cmd(args):
         pause(other, say)
     if target == "off":
         say("all VMs wake up again when needed")
-    if as_json:
-        print(json_line({"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others],
-                         "message": message(lines)}))
+    return Result(lambda: {"focus": target, "others": [{"vm": o, "state": states.status(o)} for o in others]})
 
 
-def reset_check(as_json=False):
+def reset_check(say, warn):
     """The Reset check, the last step of the Maintenance window (maintenance.py): Reset VMs
     whose System disk is reset_age_days (Settings) old, and with auto_update on (#114) those
     whose Image has a newer current Build than their System disk (not those pinned to a
     Build), but only when they are idle; when in doubt (Orca not answering) postpone. Each VM
     on its own: one failing does not keep the others from being checked. Returns (one result
-    per VM, the exit code of the first failure or 0); what it did goes to stdout, failures to
-    stderr, unless as_json."""
+    per VM, the exit code of the first failure or 0); what it did goes to say(line), each
+    failure to warn(line), and each VM's lines are the "message" of its result."""
     results = []
     failed = 0
     now = int(time.time())
     records, problems = registry.scan()
     for name, problem in problems:
-        if not as_json:
-            print(f"agentbox: {problem}", file=sys.stderr, flush=True)
+        warn(f"agentbox: {problem}")
         results.append({"vm": name, "action": "failed", "reason": "error", "update": None,
                         "message": f"agentbox: {problem}"})
         _record_check(name, "failed", "error", None, problem, "action_failed")
         failed = failed or 1
     for ctx in (r["name"] for r in records):
-        say, lines = reporter(as_json)
+        lines = []
         update = failure = None
         try:
             with state_files.vm_lock(ctx):
                 values = settings.load()        # broken Settings fail each VM, in Activity
                 update = _update_due(ctx) if values["auto_update"] else None
-                action, reason = _check_one(ctx, now, say, values["reset_age_days"], update)
+                action, reason = _check_one(ctx, now, _collected(say, lines), values["reset_age_days"], update)
         except Fail as f:
             # one VM failing must not keep the others from being checked
             failed = failed or f.exit
             text = f.message.strip() if f.raw else f"agentbox: {f.message}"
-            if not as_json and text:
-                print(text, file=sys.stderr, flush=True)
+            if text:
+                warn(text)
             lines.append(text)
             action, reason, failure = "failed", "error", f
         results.append({"vm": ctx, "action": action, "reason": reason,
-                        "update": "-".join(update) if update else None, "message": message(lines)})
+                        "update": "-".join(update) if update else None,
+                        "message": "\n".join(lines) if lines else None})
         _record_check(ctx, action, reason, update, lines[-1] if lines else "", failure and failure.error,
                       failure and failure.params)
     return results, failed
+
+
+def _collected(say, lines):
+    """say, keeping the lines said in `lines` as well."""
+    def said(line):
+        lines.append(line)
+        say(line)
+    return said
 
 
 CHECK_REASONS = {"idle": "idle", "stopped": "the VM was off", "gui-connected": "a device is connected",
@@ -611,9 +597,9 @@ def _check_one(ctx, now, say, age_days, update):
     return "reset", "idle"
 
 
-def observe(args):
+def observe(parsed):
     """agentbox observe <vm> [--json]: pair the Host with the VM's Orca as Observer."""
-    ctx, flags = _flags(args)
+    ctx = check(parsed.positional[0])
     wake(ctx)
     d = footprint.observer_dir(ctx)
     try:
@@ -627,11 +613,8 @@ def observe(args):
                  stdout=subprocess.DEVNULL, stderr=None)
     exit_on_failure(r)
     found = agent_states(ctx)
-    line = f"{ctx}: the Host observes Orca in the VM. Agents: {agents_text(found)}"
-    if "--json" in flags:
-        print(json_line({"vm": ctx, "agents": agents_json(found), "agents_unknown": found is None, "message": line}))
-    else:
-        print(line)
+    return outcome(f"{ctx}: the Host observes Orca in the VM. Agents: {agents_text(found)}", vm=ctx,
+                   agents=agents_json(found), agents_unknown=found is None)
 
 
 DECLARATIONS = {
@@ -639,29 +622,29 @@ DECLARATIONS = {
     "start": declare(start_cmd, "agentbox start <vm> [--json]", options={"json": False},
                       control_room=True,
                       describe=lambda a: activity.said("Start"),
-                     arguments=("<vm>",)),
+                     says=True, arguments=("<vm>",)),
     "wake": declare(wake_cmd, "agentbox wake <vm> [--json]", options={"json": False},
                     describe=lambda a: activity.said("Wake"),
                     arguments=("<vm>",)),
     "pause": declare(pause_cmd, "agentbox pause <vm> [--json]", options={"json": False},
                       control_room=True, describe=lambda a: activity.said("Pause"),
-                     arguments=("<vm>",)),
+                     says=True, arguments=("<vm>",)),
     "reset": declare(reset_cmd, "agentbox reset <vm> [--no-start] [--json]",
                      options={"no-start": False, "json": False}, control_room=True,
                       describe=lambda a: activity.said("Reset without start", no_start=True)
                       if "no-start" in a.values else activity.said("Reset"),
                      help="fresh System disk from the VM's Image",
-                     arguments=("<vm>",)),
+                     says=True, arguments=("<vm>",)),
     "restart": declare(restart_cmd, "agentbox restart <vm> [--json]", options={"json": False},
                         control_room=True, describe=lambda a: activity.said("Restart"),
-                       arguments=("<vm>",)),
+                       says=True, arguments=("<vm>",)),
     "focus": declare(focus_cmd, "agentbox focus <vm|off> [--json]", options={"json": False},
                       control_room=True,
                       describe=lambda a: activity.said("Focus off", off=True) if a.positional and a.positional[0] == "off"
                       else activity.said(f"Focus on {a.positional[0] if a.positional else ''}",
                                          target=activity.name(a.positional[0] if a.positional else "")),
                      help="pause every other VM",
-                     arguments=("<vm|off>",)),
+                     says=True, arguments=("<vm|off>",)),
     "observe": declare(observe, "agentbox observe <vm> [--json]", options={"json": False},
                         kind="pairing", describe=lambda a: activity.said("Pair the Host as Observer"),
                        help="pair the Host with Orca in the VM (for agent status)",

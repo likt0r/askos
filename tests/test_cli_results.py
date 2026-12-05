@@ -132,6 +132,61 @@ class ResultTest(DispatchTest):
         self.assertEqual(json.loads(err), {"error": "vm_not_found", "message": "No such VM: x",
                                            "params": {"vm": "x"}})
 
+    def test_data_may_be_a_function_called_only_with_json(self):
+        data = mock.Mock(return_value={"state": "running"})
+        declarations = self.command(Result(data, "work is running"))
+        self.assertEqual(self.run_cli(declarations, "thing"), (0, "work is running\n", ""))
+        data.assert_not_called()
+        self.assertEqual(self.run_cli(declarations, "thing", "--json"), (0, '{"state": "running"}\n', ""))
+        data.assert_called_once_with()
+
+
+class FailureTest(DispatchTest):
+    """A result with a failure (revoke-pairings, reset-check): the result is printed, then the
+    failure as any other, and the command ends with its exit code, recorded as failed."""
+
+    def command(self, *lines, failure, data=None, **facts):
+        def handler(parsed, *say):
+            for line in lines:
+                say[0](line)
+            return Result({"vm": "work"} if data is None else data, "the result", failure=failure)
+        return {"thing": declare(handler, "agentbox thing [--json]", options={"json": False}, **facts)}
+
+    def test_the_result_then_the_failure_with_its_exit_code(self):
+        declarations = self.command(failure=Fail("Observer not paired again", 8, error="action_failed", vm="work"))
+        self.assertEqual(self.run_cli(declarations, "thing"),
+                         (8, "the result\n", "agentbox: Observer not paired again\n"))
+        code, out, err = self.run_cli(declarations, "thing", "--json")
+        self.assertEqual((code, out), (8, '{"vm": "work"}\n'))
+        self.assertEqual(json.loads(err), {"error": "action_failed", "message": "Observer not paired again",
+                                           "params": {"vm": "work"}})
+        self.assertEqual(self.recorded, [("thing", "thing: Observer not paired again", "failed", "action_failed")] * 2)
+
+    def test_a_failure_without_a_message_is_its_exit_code(self):
+        # raw and empty (reset-check): text mode adds nothing, --json its error line
+        declarations = self.command(failure=Fail("", 4, error="action_failed", raw=True))
+        self.assertEqual(self.run_cli(declarations, "thing"), (4, "the result\n", ""))
+        self.assertEqual(self.run_cli(declarations, "thing", "--json"),
+                         (4, '{"vm": "work"}\n', '{"error": "action_failed", "message": "", "params": {}}\n'))
+
+    def test_what_was_said_is_in_the_result_and_not_repeated(self):
+        failure = Fail("Observer not paired again", 8, error="action_failed")
+        declarations = self.command("revoked", "not paired", failure=failure, says=True)
+        self.assertEqual(self.run_cli(declarations, "thing"),
+                         (8, "revoked\nnot paired\nthe result\n", "agentbox: Observer not paired again\n"))
+        code, out, err = self.run_cli(declarations, "thing", "--json")
+        self.assertEqual((code, json.loads(out)), (8, {"vm": "work", "message": "revoked\nnot paired"}))
+        self.assertEqual(len(err.splitlines()), 1)
+        # also when the said lines stay out of the JSON result: the result says it all
+        declarations = self.command("work: Reset postponed", failure=failure, data=[{"vm": "work"}], says=True,
+                                    said_in_json=False)
+        self.assertEqual(self.run_cli(declarations, "thing", "--json")[:2], (8, '[{"vm": "work"}]\n'))
+        self.assertEqual(len(self.streams[1].splitlines()), 1)
+
+    def test_a_failure_is_a_fail(self):
+        with self.assertRaises(TypeError):
+            self.run_cli(self.command(failure=RuntimeError("no")), "thing")
+
 
 class SayTest(DispatchTest):
     def command(self, *lines, result=None, fail=None):
@@ -188,6 +243,29 @@ class SayTest(DispatchTest):
         self.assertEqual((code, out, err.splitlines()[0]), (1, "", "checked"))
         self.assertEqual(json.loads(err.splitlines()[1])["error"], "action_failed")
 
+    def test_a_warning_goes_to_stderr_in_text_and_stays_out_of_the_message(self):
+        def handler(parsed, say):
+            say("work: fresh System disk")
+            say.warn("agentbox: priv: no Build of Image base")
+            say("lab: Reset postponed")
+            if "fail" in parsed.positional:
+                raise Fail("cannot go on", error="action_failed")
+            return Result({"checked": 3})
+        declarations = {"check": declare(handler, "agentbox check [fail] [--json]", options={"json": False},
+                                         says=True, arguments=("[fail]",))}
+        self.assertEqual(self.run_cli(declarations, "check"),
+                         (0, "work: fresh System disk\nlab: Reset postponed\n",
+                          "agentbox: priv: no Build of Image base\n"))
+        code, out, err = self.run_cli(declarations, "check", "--json")
+        self.assertEqual((code, json.loads(out), err),
+                         (0, {"checked": 3, "message": "work: fresh System disk\nlab: Reset postponed"}, ""))
+        # before a failure, with --json, everything text mode would have printed, in its order
+        code, out, err = self.run_cli(declarations, "check", "fail", "--json")
+        self.assertEqual((code, out, err.splitlines()[:3]),
+                         (1, "", ["work: fresh System disk", "agentbox: priv: no Build of Image base",
+                                  "lab: Reset postponed"]))
+        self.assertEqual(json.loads(err.splitlines()[3])["message"], "cannot go on")
+
     def test_a_command_that_says_returns_a_dict_without_message(self):
         for result in (Result([1]), Result({"message": "mine"})):
             with self.subTest(result=result), self.assertRaises(TypeError):
@@ -220,6 +298,15 @@ class SayTest(DispatchTest):
                 with self.assertRaises(OSError):
                     self.run_cli(declarations, *argv)
                 self.assertEqual(self.streams, streams)
+
+    def test_an_unexpected_error_reading_the_json_after_progress_shows_it_as_well(self):
+        # the data read only for --json (a VM's state after a start) fails unexpectedly
+        def unreadable():
+            raise OSError(5, "Input/output error")
+        declarations = self.command("stopped", result=Result(unreadable))
+        with self.assertRaises(OSError):
+            self.run_cli(declarations, "step", "--json")
+        self.assertEqual(self.streams, ("", "stopped\n"))
 
     def test_a_command_that_says_returns_its_result(self):
         for argv in (("step", "--json"), ("step",)):

@@ -144,6 +144,45 @@ class PairingsTest(ActivityTest):
         self.assertNotIn("NewNew2", out + err)
         self.assertNotIn("OldOld1", out + err)
 
+    def test_revoke_all_prints_its_result_and_fails_when_the_host_cannot_pair_again(self):
+        # the result as when it pairs again, then the failure: exit 8, recorded as failed
+        for argv in (["work", "--confirm", "work"], ["work", "--confirm", "work", "--json"],
+                     ["--json", "work", "--confirm=work"]):
+            with self.subTest(argv=argv):
+                self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"stdout": json.dumps(REVOKED)},
+                                         {"stdout": lines(f"Pairing: {NEW}")}], orca={"add_exit": 3})
+                if not os.path.isdir(self.observer):
+                    self.make_observer()
+                if os.path.exists(os.path.join(self.dir, "calls.jsonl")):
+                    os.remove(os.path.join(self.dir, "calls.jsonl"))    # the guest's answers start again
+                said = ("work: all pairings revoked, Orca has a new identity; every device must pair again\n"
+                        "work: the Host could not pair again, repeat agentbox observe work")
+                code, out, err = self.run_agentbox("revoke-pairings", *argv, AGENTBOX_PAIR_SECONDS="30")
+                if "--json" in argv:
+                    self.assertEqual((code, json.loads(out)),
+                                     (8, {"vm": "work", "observer_repaired": False, "message": said}))
+                    self.assertEqual(json.loads(err), {"error": "action_failed", "message": "Observer not paired again",
+                                                       "params": {"vm": "work"}})
+                else:
+                    self.assertEqual((code, out, err), (8, said + "\n", "agentbox: Observer not paired again\n"))
+                entry = self.entries()[-1]
+                self.assertEqual((entry["AGENTBOX_ACTION"], entry["AGENTBOX_VM"], entry["AGENTBOX_OUTCOME"],
+                                  entry["AGENTBOX_ERROR"], entry["AGENTBOX_EXIT"],
+                                  entry["AGENTBOX_DESCRIPTION"]),
+                                 ("revoke-pairings", "work", "failed", "action_failed", "8",
+                                  "Revoke all pairings: Observer not paired again"))
+
+    def test_with_json_a_failure_after_revoking_shows_the_progress_as_text(self):
+        self.make_observer()
+        self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"stdout": json.dumps(REVOKED)},
+                                 {"stdout": lines(f"Pairing: {OLD}")}])           # no new code
+        code, out, err = self.run_agentbox("revoke-pairings", "work", "--confirm", "work", "--json",
+                                           AGENTBOX_PAIR_SECONDS="1")
+        self.assertEqual((code, out), (1, ""))
+        first, last = err.splitlines()
+        self.assertEqual(first, "work: all pairings revoked, Orca has a new identity; every device must pair again")
+        self.assertEqual(json.loads(last)["error"], "pairing_code_unavailable")
+
     def test_revoke_all_without_observer_pairs_nobody(self):
         self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")},
                                  {"stdout": json.dumps({"removed": ["orca-devices.json"], "started": True})}])
