@@ -356,5 +356,8 @@ DECLARATIONS = {
                              control_room=True, kind="settings", describe=_describe_settings,
                             help=("change Settings (VALUE default: the default); all or\n"
                                   "nothing, dependent timers and units are generated"),
-                            arguments=("KEY=VALUE...",)),
+                            arguments=("KEY=VALUE...",),
+                            # an argument that is no KEY=VALUE (also one starting with --) could be
+                            # a token pasted by mistake: never repeated
+                            hide_arguments=True),
 }

@@ -248,6 +248,7 @@ class RecordTest(ActivityTest):
         self.scenario(vms={"lab": {"defined": False}, "work": {"state": "shut off"}})
         for args in (["reset", "work", "--no-start"], ["extend", "all", "a.example", "--for", "8h", "--force"],
                      ["set-settings", "maintenance_time=04:00", "ghp_notakey", "--json"],
+                     ["set-settings", "--ghp_notakeyeither"],
                      ["set-github-app", "-----BEGIN RSA PRIVATE KEY-----", "--no-prompt"],
                      ["create", "lab", "--image", "base", "--memory-mib", "8192"],
                      ["delete", "lab", "--confirm", "lab", "--delete-data-disk"], ["open-web", "work", "x30"]):
@@ -258,13 +259,14 @@ class RecordTest(ActivityTest):
             ("extend", {"DOMAIN": "a.example", "SCOPE": "all", "DURATION": "8h", "FORCE": "true"}),
             # Settings by their keys only, the App ID only when it is one
             ("set-settings", {"SETTINGS": "maintenance_time"}),
+            ("set-settings", {}),                   # refused: unknown option, its name not repeated
             ("set-github-app", {}),
             ("create", {"IMAGE": "base"}),
             ("delete", {"DELETE_DATA_DISK": "true"}),
             ("open-web", {}),
         ])
         # an argument that is no KEY=VALUE is never repeated: it could be a token pasted by mistake
-        self.assertNotIn(b"ghp_notakey", self.raw())
+        self.assertNotIn(b"ghp_notakey", self.raw())         # ghp_notakeyeither too
 
     def test_error_parameters_have_the_care_of_the_commands(self):
         """A failure's parameters keep a Setting only when it is a known one, as the command's
