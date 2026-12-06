@@ -52,12 +52,12 @@ def _mark_line(ref):
     return (f"regex {ref[1]}" if ref[0] == "regex" else ref[1]).encode()
 
 
-def _mark_target(args):
+def _mark_target(parsed):
     """The mark asked for, ("domain", domain) or ("regex", pattern) from --regex. A pattern is
     taken as given; mark-harmless checks a new one."""
-    if "regex" in args.values:
-        return "regex", args.values["regex"]
-    return "domain", domain_arg(args.positional[0])
+    if "regex" in parsed.values:
+        return "regex", parsed.values["regex"]
+    return "domain", domain_arg(parsed.positional[0])
 
 
 def domain_arg(d):
@@ -104,9 +104,9 @@ def feed_line(feeds):
     return "Feeds: " + "; ".join(parts)
 
 
-def check_domain(args):
+def check_domain(parsed):
     """agentbox check-domain <domain> [--json]: which Signals a domain has, and why"""
-    domain = domain_arg(args.positional[0])
+    domain = domain_arg(parsed.positional[0])
     return Result(classifier.report(domain), lambda rep: [
         f"{domain}: {verdict(rep)}",
         *(f"  {s['signal']:<13} {s['reason']}" + ("  [suppressed]" if s["suppressed"] else "") for s in rep["signals"]),
@@ -115,7 +115,7 @@ def check_domain(args):
 
 # --- harmless list ------------------------------------------------------------
 
-def harmless(args):
+def harmless(parsed):
     """agentbox harmless [--json]: the Harmless marks, domains and (with --json as
     {"domain": null, "regex": p}) Regex entries; refused: why the rules refuse a stored pattern
     (it silences nothing until removed), else null"""
@@ -125,10 +125,10 @@ def harmless(args):
         + (f"  [{m['refused']}; it silences nothing]" if m["refused"] else "") for m in marks])
 
 
-def mark_harmless(args):
+def mark_harmless(parsed):
     """agentbox mark-harmless <domain>|--regex PATTERN [--json]: no more Alerts for it (a
     false positive); strong Signals keep blocking it"""
-    ref = _mark_target(args)
+    ref = _mark_target(parsed)
     if ref[0] == "regex":
         patterns.checked(ref[1])
     f = harmless_file()
@@ -142,9 +142,9 @@ def mark_harmless(args):
     return outcome(f"{label(ref)} marked harmless", **given(ref))
 
 
-def unmark_harmless(args):
+def unmark_harmless(parsed):
     """agentbox unmark-harmless <domain>|--regex PATTERN [--json]"""
-    ref = _mark_target(args)
+    ref = _mark_target(parsed)
     f = harmless_file()
     if os.path.isfile(f):
         with state_files.locked(f):
@@ -178,11 +178,11 @@ def alert_host(d):
     die(f"invalid domain: {d}", error="invalid_domain", domain=d)
 
 
-def mark_seen(args):
+def mark_seen(parsed):
     """agentbox mark-seen <vm> [<domain>] [--json]: the VM's Alerts until now
     (all, or those of one destination) count as seen"""
-    ctx = check(args.positional[0])
-    names = args.positional[1:]
+    ctx = check(parsed.positional[0])
+    names = parsed.positional[1:]
     domain = alert_host(names[0]) if names else None
     now = int(time.time())
     f = footprint.seen_file(ctx)

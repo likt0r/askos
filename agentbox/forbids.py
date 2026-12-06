@@ -39,7 +39,7 @@ import sys
 import time
 from collections import Counter
 
-from . import activity, allowlist, entry_store, list_records, options, paths, proxy_log, registry, times
+from . import activity, allowlist, entry_store, list_records, paths, proxy_log, registry, times
 from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .network import valid_domain
@@ -204,11 +204,11 @@ def refusals(now, vms):
 
 # --- commands ---------------------------------------------------------------------
 
-def show(args):
+def show(parsed):
     """agentbox forbids [<vm>] [--json]: every Forbid, or a VM's; with remaining time and the
     connections each refused in the last 24 hours (refused_24h, null when the journal cannot be
     read)."""
-    positional = args.positional
+    positional = parsed.positional
     vm = registry.check(positional[0]) if positional else None
     entries = read()
     if vm:
@@ -233,17 +233,16 @@ def _rows_text(rows):
         yield f"{r['domain']:<40} {r['scope']:<16} {left:<18} {refused:>6}  {r['note']}".rstrip()
 
 
-def forbid(args):
+def forbid(parsed):
     """agentbox forbid <vm> <domain> [--for 15min|1h|8h|7d | --temporary] [--note TEXT] [--json]:
     a new Forbid, or an existing one widened but never shortened (a permanent one stays
     permanent); it takes the place of the VM's own Allowlist entry of the domain. A more specific
     entry (of a subdomain) still wins over it. While the Allowlist cannot be read the Forbid is
     stored all the same, being only more restrictive: an entry of the domain for the VM stays then,
     and the Forbid wins the tie with it (allowlist_unreadable says why, also in Activity)."""
-    positional, opts = options.parse(args)
-    vm, domain = _target(positional)
-    seconds = allowlist.duration_seconds(opts)
-    note = allowlist.note_arg(opts.get("note"))
+    vm, domain = _target(parsed.positional)
+    seconds = allowlist.duration_seconds(parsed.values)
+    note = allowlist.note_arg(parsed.values.get("note"))
     now = int(time.time())
     expires = None if seconds is None else now + seconds
 
@@ -289,11 +288,10 @@ def forbid(args):
                    allowlist_unreadable=unreadable)
 
 
-def unforbid(args):
+def unforbid(parsed):
     """agentbox unforbid <vm> <domain> [--json]: removes the Forbid; the destination is unknown
     again (held and notified)."""
-    positional, opts = options.parse(args)
-    vm, domain = _target(positional)
+    vm, domain = _target(parsed.positional)
     with changing() as entries:
         e = find(entries, vm, domain)
         if e is not None:
@@ -304,14 +302,13 @@ def unforbid(args):
     return outcome(f"{vm}: Forbid {domain} removed", scope=vm, domain=domain, removed=True)
 
 
-def extend(args):
+def extend(parsed):
     """agentbox forbid-extend <vm> <domain> --for 15min|1h|8h|7d [--json]: a temporary Forbid
     runs that much longer (from now, if it has expired)."""
-    positional, opts = options.parse(args)
-    vm, domain = _target(positional)
-    if "for" not in opts:
+    vm, domain = _target(parsed.positional)
+    if "for" not in parsed.values:
         die("forbid-extend needs --for 15min, 1h, 8h or 7d", error="invalid_duration")
-    seconds = allowlist.duration_seconds(opts)
+    seconds = allowlist.duration_seconds(parsed.values)
     with changing() as entries:
         e = _existing(entries, vm, domain)
         if e["expires"] is None:
@@ -320,11 +317,10 @@ def extend(args):
     return outcome(f"{vm}: {domain} forbidden until {allowlist.until_text(e['expires'])}", **e)
 
 
-def make_permanent(args):
+def make_permanent(parsed):
     """agentbox forbid-make-permanent <vm> <domain> [--json]: a temporary Forbid no longer
     expires."""
-    positional, opts = options.parse(args)
-    vm, domain = _target(positional)
+    vm, domain = _target(parsed.positional)
     with changing() as entries:
         e = _existing(entries, vm, domain)
         was = e["expires"]
@@ -334,14 +330,13 @@ def make_permanent(args):
     return outcome(f"{vm}: {domain} forbidden permanently", **e)
 
 
-def set_note(args):
+def set_note(parsed):
     """agentbox forbid-set-note <vm> <domain> --note TEXT [--json]: the Forbid's note (empty to
     clear it)."""
-    positional, opts = options.parse(args)
-    vm, domain = _target(positional)
-    if "note" not in opts:
+    vm, domain = _target(parsed.positional)
+    if "note" not in parsed.values:
         die("forbid-set-note needs --note TEXT", error="invalid_argument", option="--note")
-    note = allowlist.note_arg(opts["note"])
+    note = allowlist.note_arg(parsed.values["note"])
     with changing() as entries:
         e = _existing(entries, vm, domain)
         e["note"] = note

@@ -736,11 +736,10 @@ def _terminate(signum, frame):
     raise KeyboardInterrupt
 
 
-def build_run(args):
+def build_run(parsed):
     """agentbox build-run <image>|all|update: what agentbox-build@<target>.service runs. Prints its
     progress itself as it goes, into the unit's journal, with no result: returns None."""
-    positional, _ = options.parse(args)
-    target = positional[0] if positional[0] in TARGETS else _image_name(positional[0])
+    target = parsed.positional[0] if parsed.positional[0] in TARGETS else _image_name(parsed.positional[0])
     say = lambda line: print(line, flush=True)      # noqa: E731  (the unit's journal)
     signal.signal(signal.SIGTERM, _terminate)        # systemctl stop: clean up like Ctrl+C
     actor, picks, check = _take_request(target)
@@ -1122,13 +1121,12 @@ def _take_back(target, name, mine):
         state_files.remove(_request_file(target), fail=False)
 
 
-def build_cmd(args):
+def build_cmd(parsed):
     """agentbox build <image>|--all [--reset <vm>]... [--json]: start a Build as a systemd
     unit; with --reset an Update: when the Build becomes the current one, these VMs are
     reset onto it."""
-    positional, opts = options.parse(args)
-    target = "all" if opts.get("all") else _image_name(positional[0])
-    resets = [vm for vm, _ in _update_vms(target, opts.get("reset", []))]
+    target = "all" if parsed.values.get("all") else _image_name(parsed.positional[0])
+    resets = [vm for vm, _ in _update_vms(target, parsed.values.get("reset", []))]
     name = start(target, resets)
     what = "of all Images" if target == "all" else f"of {target}"
     message = (f"Build {what} started ({name}); "
@@ -1137,13 +1135,12 @@ def build_cmd(args):
     return outcome(message, image=target, unit=name, started=True, reset=resets)
 
 
-def update_now_cmd(args):
+def update_now_cmd(parsed):
     """agentbox update-now [--reset <vm>]... [--json]: Update now (#114), in
     agentbox-build@update: the version check at once, a Build of every Image a new Build would
     update (with the Base image every Image), then, when every Build succeeded, a Reset of these
     VMs onto their Image's current Build (sessions in them end, their Data disks stay)."""
-    _, opts = options.parse(args)
-    picks = _update_vms(None, opts.get("reset", []))
+    picks = _update_vms(None, parsed.values.get("reset", []))
     resets = [vm for vm, _ in picks]
     name = start(UPDATE, resets, images=dict(picks), check=True)
     message = (f"Update started ({name}): checking versions, then building every Image with an update; "
@@ -1262,7 +1259,7 @@ def step_text(step, at):
     return f"{step}: step {at['step']}/{at['steps']}: {at['command']}" if at else f"step {step}"
 
 
-def images_cmd(args):
+def images_cmd(parsed):
     """agentbox images [--json]: Images and their Builds, which VMs use and pin which."""
     result = overview()
     # an update of everything (Update now, or the automatic one) runs: it may be checking the
@@ -1371,14 +1368,13 @@ def _read_definition(image):
     return data, max(st.st_size, len(data))
 
 
-def containerfile_cmd(args):
+def containerfile_cmd(parsed):
     """agentbox containerfile <image> [--json]: the Containerfile that defines the Image in the
     installed Release (paths.VM_SOURCE), which its next Build takes; the Control Room shows it.
     Read from the Host only, never fetched; shown as text: at most CONTAINERFILE_MAX bytes,
     without control characters, and anything that looks like a token or key hidden. `url`: the
     file in the repository at the installed Release's tag (None for a checkout's 0.0.0)."""
-    positional, _ = options.parse(args)
-    image = _image_name(positional[0])
+    image = _image_name(parsed.positional[0])
     data, size = _read_definition(image)
     text = SECRET.sub("[hidden]", clean(data.decode("utf-8", "replace")))
     truncated = len(data) < size
@@ -1427,26 +1423,26 @@ def _log_entries(info, opts):
     return entries[:limit], truncated
 
 
-def build_log(args):
+def build_log(parsed):
     """agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]: the
     journal of a Build (default: the running one, else the newest)."""
-    positional, opts = options.parse(args)
-    image = _image_name(positional[0])
+    image = _image_name(parsed.positional[0])
     found = builds().get(image, {})
-    if len(positional) == 2:
-        info = found.get(_build_id(positional[1]))
+    if len(parsed.positional) == 2:
+        info = found.get(_build_id(parsed.positional[1]))
         if info is None:
-            die(f"Build {positional[1]} of Image {image} does not exist", error="build_not_found", image=image,
-                build=positional[1])
+            die(f"Build {parsed.positional[1]} of Image {image} does not exist", error="build_not_found", image=image,
+                build=parsed.positional[1])
     else:
         mine = sorted(found.values(), key=lambda i: _order(i["build"]), reverse=True)
         info = next((i for i in mine if i["status"] == "running"), mine[0] if mine else None)
         if info is None:
             die(f"Image {image} has no Builds", error="image_has_no_build", image=image)
-    entries, truncated = _log_entries(info, opts)
+    entries, truncated = _log_entries(info, parsed.values)
     return Result({"image": image, "build": info["build"], "status": info["status"], "step": info.get("step"),
                    "progress": progress(info), "error": info.get("error"), "problems": info.get("problems") or [],
-                   "entries": entries, "cursor": entries[-1]["cursor"] if entries else opts.get("after-cursor"),
+                   "entries": entries,
+                   "cursor": entries[-1]["cursor"] if entries else parsed.values.get("after-cursor"),
                    "truncated": truncated}, _build_log_text)
 
 
@@ -1464,13 +1460,12 @@ def _build_log_text(log):
         print("agentbox: output truncated (raise --lines)", file=sys.stderr)
 
 
-def set_image(args):
+def set_image(parsed):
     """agentbox set-image <vm> <image> [--build B] [--json]: the Image of a VM, at its newest
     Build or pinned to one (going back to an earlier Build); applies at the next Reset."""
-    positional, opts = options.parse(args)
-    vm = registry.check(positional[0])
-    image = _image_name(positional[1])
-    build = _build_id(opts["build"]) if "build" in opts else None
+    vm = registry.check(parsed.positional[0])
+    image = _image_name(parsed.positional[1])
+    build = _build_id(parsed.values["build"]) if "build" in parsed.values else None
     with vm_change.changing(vm, images=True) as change:     # no prune between this check and the save
         if build:
             info = builds().get(image, {}).get(build)

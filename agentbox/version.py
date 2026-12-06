@@ -53,7 +53,7 @@ def release(path=None):
     return text
 
 
-def version(args):
+def version(parsed):
     """agentbox version [--json]  (also: agentbox --version)"""
     found = release()
     return Result({"release": found}, f"agentbox {found}")

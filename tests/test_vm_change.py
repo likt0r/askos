@@ -149,8 +149,7 @@ class CommandLocksTest(unittest.TestCase):
                 mock.patch.object(vms, "_host_memory_mib", lambda: 65536), \
                 mock.patch.object(sys, "stdin", stdin), self.assertRaises(Taken):
             # as the dispatcher hands them over, parsed (cli.py)
-            handler(options.Parsed(list(positional) + [f"--{k}" for k in values or {}], list(positional),
-                                   dict(values or {})))
+            handler(options.Parsed(positional, values or {}))
         [(name, flags)] = asked
         self.assertEqual(name, "work")
         return {k for k, on in flags.items() if on}

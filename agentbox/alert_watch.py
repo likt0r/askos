@@ -263,7 +263,7 @@ def _end(signum, frame):
     os._exit(0)
 
 
-def alert_watch(args):
+def alert_watch(parsed):
     """agentbox alert-watch (agentbox-alert-watch.service): pause a VM whose proxy raised an
     Alert with a strong Signal, until SIGTERM."""
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

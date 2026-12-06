@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import alert_watch, footprint, images, lifecycle, paths, programs, registry, responding, settings, state_files, states, times
+from . import alert_watch, footprint, images, lifecycle, programs, registry, responding, settings, state_files, states, times
 from . import ssh_access, virsh, vmenv
 from .commands import Result, declare
 from .errors import Fail

@@ -225,9 +225,9 @@ def main(argv=None):
             try:
                 check_arity(declaration, positional, values)
             except Fail as failure:
-                failure.parsed = options.Parsed(args, positional, values)
+                failure.parsed = options.Parsed(positional, values)
                 raise
-            return options.Parsed(args, positional, values)
+            return options.Parsed(positional, values)
 
         # A handler returns its Result, which is printed here, as text or JSON as the command's
         # arguments say (--json, as parsed for it); a stream prints itself and returns None.

@@ -91,9 +91,9 @@ def alert_rows(log):
     return sorted(seen.values(), key=lambda e: -e["last"])
 
 
-def blocked(args):
+def blocked(parsed):
     """agentbox blocked <vm> [--json]: blocked domains of the last 24 hours, held ones too"""
-    ctx = check(args.positional[0])
+    ctx = check(parsed.positional[0])
     return Result(blocked_rows(proxy_journal(ctx)), _blocked_text)
 
 
@@ -106,11 +106,11 @@ def _blocked_text(rows):
         yield "%-40s %4dx  last %s  (%s)%s" % (e["domain"], e["count"], times.local(e["last"]), e["reason"], flag)
 
 
-def alerts(args):
+def alerts(parsed):
     """agentbox alerts <vm> [--json]: Alerts of the last 24 hours, without harmless
     destinations, each marked seen or not (agentbox mark-seen)"""
     from .detection import alert_view
-    ctx = check(args.positional[0])
+    ctx = check(parsed.positional[0])
     return Result(alert_view(ctx, alert_rows(proxy_journal(ctx))), lambda rows: [
         "%-40s %4dx  last %s  %s%s" % (e["domain"], e["count"], times.local(e["last"]), ",".join(e["tags"]),
                                       "  (seen)" if e["seen"] else "") for e in rows])
@@ -118,12 +118,12 @@ def alerts(args):
 
 # --- Open web ------------------------------------------------------------------
 
-def open_web(args):
+def open_web(parsed):
     """agentbox open-web <vm> <minutes> [--json]: any public domain, for a while; not
     while the Watchlist is unreadable, because the proxy lets nothing through then"""
     from .lists import readable_watchlist
-    ctx = check(args.positional[0])
-    arg = args.positional[1]
+    ctx = check(parsed.positional[0])
+    arg = parsed.positional[1]
     minutes = int(arg) if re.fullmatch(r"[0-9]{1,9}", arg) else 0
     longest = settings.load()["open_web_max_minutes"]
     if not 1 <= minutes <= longest:
@@ -135,9 +135,9 @@ def open_web(args):
                    open_until=until)
 
 
-def close_web(args):
+def close_web(parsed):
     """agentbox close-web <vm> [--json]"""
-    ctx = check(args.positional[0])
+    ctx = check(parsed.positional[0])
     state_files.remove(open_web_file(ctx))
     return outcome(f"{ctx}: Open web closed", vm=ctx)
 

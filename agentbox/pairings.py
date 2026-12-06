@@ -26,7 +26,7 @@ import os
 import re
 import subprocess
 
-from . import activity, footprint, guest, lifecycle, paths, state_files, times
+from . import activity, footprint, guest, lifecycle, state_files, times
 from .commands import Result, declare
 from .errors import Fail, die
 from .registry import check

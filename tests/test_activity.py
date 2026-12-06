@@ -317,7 +317,7 @@ class RecordTest(ActivityTest):
         with mock.patch.object(activity, "_send", sent.append), mock.patch.object(activity, "_actor", "timer"):
             for exc in (KeyboardInterrupt, KeyError):
                 with self.subTest(exc=exc), self.assertRaises(exc):
-                    parsed = options.Parsed(["off"], ["off"], {})
+                    parsed = options.Parsed(["off"], {})
                     with activity.command("focus", ["off"], cli.DECLARATIONS["focus"], lambda: parsed):
                         raise exc("x")
         fields = [dict(line.split("=", 1) for line in data.decode().splitlines()) for data in sent]

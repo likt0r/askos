@@ -16,21 +16,16 @@ MANY = "many"
 
 
 class Parsed:
-    """The raw arguments and the one result of parsing them for a command."""
+    """A command's arguments as parsed for it, what cli.main hands its handler (and a describe
+    of its Activity entry): the positional arguments in order (a tuple) and the options given
+    ({name: value} as parse returns them). Not the raw words: only cli.main and Activity read
+    those (activity.command)."""
 
-    def __init__(self, raw, positional, values):
-        self.raw = tuple(raw)
+    __slots__ = ("positional", "values")
+
+    def __init__(self, positional, values):
         self.positional = tuple(positional)
         self.values = dict(values)
-
-    def __iter__(self):
-        return iter(self.raw)
-
-    def __len__(self):
-        return len(self.raw)
-
-    def __getitem__(self, index):
-        return self.raw[index]
 
 
 def parse(args, known=None, *, exit=2, positional=True, prefix="", hide=False):
@@ -39,10 +34,8 @@ def parse(args, known=None, *, exit=2, positional=True, prefix="", hide=False):
     or a function that checks the one value (true when it is valid). positional=False: a
     positional argument is an unknown option. prefix: put before every message. hide: no
     message repeats an unknown option or a value (a secret's command: one typed there by mistake
-    goes nowhere)."""
-    if isinstance(args, Parsed):
-        return list(args.positional), dict(args.values)
-
+    goes nowhere). A failure carries what was parsed before it as `parsed` (a Parsed), for
+    Activity."""
     known = known or {}
     found, opts, i = [], {}, 0
 
@@ -52,13 +45,13 @@ def parse(args, known=None, *, exit=2, positional=True, prefix="", hide=False):
     def fail(message, name):
         error = "--" + shown(name)
         failure = Fail(prefix + message, exit, error="invalid_argument", option=error)
-        failure.parsed = Parsed(args, found, opts)
+        failure.parsed = Parsed(found, opts)
         raise failure
 
     def stray(a):
         error = shown(a)
         failure = Fail(prefix + "unknown option: " + error, exit, error="invalid_argument", option=error)
-        failure.parsed = Parsed(args, found, opts)
+        failure.parsed = Parsed(found, opts)
         raise failure
 
     while i < len(args):

@@ -187,10 +187,10 @@ def _write_conf(ids, others, gid):
     state_files.write_atomic(CONF_FILE, b"".join(l + b"\n" for l in lines), 0o640, gid)
 
 
-def _app_id_argument(args):
+def _app_id_argument(parsed):
     """The App ID, the one argument, or die without echoing it: it might be a key pasted by
     mistake."""
-    given = args.positional
+    given = parsed.positional
     if not APP_ID.fullmatch(given[0]):
         die("invalid App ID: a number, as GitHub shows it under App ID in the App's settings", 2,
             error="invalid_app_id")
