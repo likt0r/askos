@@ -576,7 +576,7 @@ def recipe_remove_cmd(args):
 
 DECLARATIONS = {
     "recipe-pack": declare(recipe_pack_cmd, "agentbox recipe-pack <directory>",
-                            options={}, needs_root=False, read_only=True,
+                            options={}, needs_root=False, read_only=True, stream=True,
                            help="pack a Recipe as a reproducible tar on stdout (binary)",
                            help_column=55,
                            arguments=("<directory>",)),

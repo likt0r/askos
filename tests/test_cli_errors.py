@@ -142,7 +142,11 @@ class JsonFailureTest(LifecycleTest):
             received.append(parsed)
             return "Focus off", {"off": True}
 
-        replacement = replace(original, handler=received.append, describe=describe, says=False)
+        def handler(parsed):
+            received.append(parsed)
+            return commands.Result({})
+
+        replacement = replace(original, handler=handler, describe=describe, says=False)
         with mock.patch.object(cli, "DECLARATIONS", {**cli.DECLARATIONS, "focus": replacement}), \
                 mock.patch.object(cli.os, "geteuid", return_value=0), \
                 mock.patch.object(cli.paths, "ROOT", True), \

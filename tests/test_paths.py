@@ -120,6 +120,7 @@ class CheckoutTest(unittest.TestCase):
         sys.path.insert(0, REPO)
         self.addCleanup(sys.path.remove, REPO)
         from agentbox import activity, cli, paths
+        from agentbox.commands import Result
         self.cli, self.ran, self.recorded = cli, [], []
 
         @contextlib.contextmanager
@@ -131,7 +132,7 @@ class CheckoutTest(unittest.TestCase):
             raise AssertionError(f"the Activity journal was reached: {args}")
 
         from dataclasses import replace
-        declarations = {n: replace(d, handler=lambda args, name=n: self.ran.append(name))
+        declarations = {n: replace(d, handler=lambda parsed, name=n: self.ran.append(name) or Result({}))
                         for n, d in cli.DECLARATIONS.items()}
 
         for target, name, value in ((paths, "ROOT", ""), (paths, "INSTALLED", False),

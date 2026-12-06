@@ -454,6 +454,6 @@ def watch(args):
 
 
 DECLARATIONS = {
-    "watch": declare(watch, "agentbox watch", options={}, read_only=True, control_room=True,
+    "watch": declare(watch, "agentbox watch", options={}, read_only=True, control_room=True, stream=True,
                      help="(Control Room) events as JSON lines until stdin ends"),
 }

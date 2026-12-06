@@ -1510,6 +1510,7 @@ DECLARATIONS = {
                            "end, the Data disk stays; a failed Build resets nothing)"),
                      arguments={"--all": (), None: ("<image>",)}),
     "build-run": declare(build_run, "agentbox build-run <image>|all", options={}, own_entries=True,
+                         stream=True,
                          help=f"(unit {_BUILD}) run a Build",
                          arguments=("<image>|all",)),
     "build-log": declare(build_log, "agentbox build-log <image> [<build>] [--after-cursor C] [--lines N] [--json]",

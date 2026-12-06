@@ -45,8 +45,8 @@ class Result:
     reset-check): after the result, cli.main reports it as any failure (stderr, its exit and
     error code) and Activity records the command as failed (reset-check records its own
     entries instead). warning: a line cli.main prints on stderr after the result, in text and
-    with --json (logs: its output truncated). A handler that returns None printed itself (a
-    stream)."""
+    with --json (logs: its output truncated). Only a stream (Declaration.stream) returns None
+    instead: it printed itself."""
     data: object
     text: object = None
     failure: object = None
@@ -149,6 +149,10 @@ class Declaration:
     # the data alone, and the said lines go out with --json only before a failure (the version
     # check's record, which has no message)
     said_in_json: bool = True
+    # a true stream: the handler prints its output itself as it goes and returns None (watch and
+    # alert-watch until a signal, build-run into its unit's journal, recipe-pack a binary tar);
+    # every other handler returns its Result. cli.main refuses either the other way (TypeError)
+    stream: bool = False
     # what the command does, for `agentbox help` (help_lines)
     help: str = ""
     help_column: int = None
@@ -180,17 +184,20 @@ class Declaration:
 def declare(handler, usage, *, options=None, needs_root=True, control_room=False, control_room_options=None,
             control_room_positional=None, read_only=False, own_entries=False, kind="action", describe=None,
             option_exit=2, prefix="", positional=True, option_offset=0,
-            hide_arguments=False, arguments=(), says=False, said_in_json=True, help="", help_column=None):
+            hide_arguments=False, arguments=(), says=False, said_in_json=True, stream=False, help="",
+            help_column=None):
     """Keep all command facts beside its handler; usage and help are its part of `agentbox help`."""
     options = options or {}
     arguments = _checked_arguments(arguments, options)     # a mistake fails when the module is imported
     if not said_in_json and not says:
         raise ValueError("said_in_json is about what a command says: it needs says=True")
+    if stream and says:
+        raise ValueError("a stream prints itself: it has no say")
     if control_room_positional is not None:
         most = [arity(names)[1] for names in variants(arguments).values()]
         if None not in most and control_room_positional >= max(most):
             raise ValueError("control_room_positional limits nothing the arguments do not")
     return Declaration(handler, usage, options, needs_root, control_room, control_room_options,
                        control_room_positional, read_only, own_entries, kind, describe, option_exit, prefix,
-                       positional, option_offset, hide_arguments, arguments, says, said_in_json, help,
-                       help_column)
+                       positional, option_offset, hide_arguments, arguments, says, said_in_json, stream,
+                       help, help_column)
