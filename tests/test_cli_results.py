@@ -339,9 +339,12 @@ class SayTest(DispatchTest):
         self.assertEqual(self.streams, ("", "stopped\n"))
 
     def test_a_command_that_says_returns_its_result(self):
-        for argv in (("step", "--json"), ("step",)):
-            with self.subTest(argv=argv), self.assertRaises(TypeError):
-                self.run_cli(self.command("stopped", result=NONE), *argv)
+        # what it said goes out before the error: on stderr with --json, on stdout in text mode
+        for argv, streams in ((("step", "--json"), ("", "stopped\n")), (("step",), ("stopped\n", ""))):
+            with self.subTest(argv=argv):
+                with self.assertRaises(TypeError):
+                    self.run_cli(self.command("stopped", result=NONE), *argv)
+                self.assertEqual(self.streams, streams)
 
     def test_an_interrupt_after_progress_shows_it_as_well(self):
         declarations = self.command("stopped", fail=KeyboardInterrupt())
@@ -476,8 +479,8 @@ class EveryCommandTest(unittest.TestCase):
             return self.resolve(last.value.func, function) is errors.die
         if isinstance(last, ast.If):
             return self.ends(last.body, function) and self.ends(last.orelse, function)
-        if isinstance(last, ast.With):
-            return self.ends(last.body, function)
+        # a with block never counts: its context manager may swallow the exception that would
+        # have ended it (contextlib.suppress), and the handler then runs off its end
         if isinstance(last, ast.Try):
             return self.ends(last.finalbody, function) or (
                 self.ends(last.orelse or last.body, function) and all(self.ends(h.body, function) for h in last.handlers))
@@ -509,6 +512,11 @@ class EveryCommandTest(unittest.TestCase):
                     self.assertEqual([ast.unparse(r.value) for r in returns if r.value is not None], [])
                 else:
                     self.check_returns_result(declaration.handler, checked)
+
+    def test_a_with_block_never_ends_a_handler(self):
+        # its context manager may swallow the exception that ended it: the handler runs on
+        src = "def h(parsed):\n    with contextlib.suppress(Exception):\n        return Result(1)\n"
+        self.assertFalse(self.ends(ast.parse(src).body[0].body, None))
 
     def test_the_streams(self):
         self.assertEqual(sorted(name for name, d in cli.DECLARATIONS.items() if d.stream),

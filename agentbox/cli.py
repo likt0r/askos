@@ -250,6 +250,8 @@ def main(argv=None):
                     raise TypeError(f"{cmd} is a stream: it prints itself and returns None, "
                                     f"not {type(result).__name__}")
             elif result is None:
+                if say is not None:
+                    say.unsaid()                # what was said goes out before the error
                 raise TypeError(f"{cmd} returns its result, not None: only a stream prints itself")
             else:
                 try:
