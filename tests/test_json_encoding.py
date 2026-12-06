@@ -4,7 +4,7 @@ non-ASCII text is written as UTF-8, not as \\u escapes. Files keep their own enc
 
 The source scan holds every command to it: no JSON is encoded in agentbox/ but through
 json_line, apart from the uses listed here that print nothing. The CLI tests show the bytes
-for a command that prints itself, its failure and the watch stream.
+for a command's result, its failure and the watch stream.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -103,7 +103,7 @@ class CliTest(test_lists.CliTest):
         test_lists.write(os.path.join(self.conf, "watchlist.json"), test_lists.record())
         test_lists.write(os.path.join(self.conf, "legitimate.json"), test_lists.record())
 
-    def test_a_result_a_handler_prints_itself(self):
+    def test_a_command_s_result(self):
         out = self.ok("--actor", "Firefox/Linux (Zürich)", "watch-add", "drop.example", "--category", "paste",
                       "--source=Vorfall Ü-11", "--note", "gesehen – ✓", "--json")
         self.assertNotIn("\\u", out)

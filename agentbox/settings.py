@@ -341,8 +341,8 @@ def _set(parsed):
                    "applies_later": later, "regenerated": result}, text)
 
 
-def _describe_settings(args):
-    keys = [key for key in dict.fromkeys(value.partition("=")[0] for value in args.positional) if key in SPEC]
+def _describe_settings(parsed):
+    keys = [key for key in dict.fromkeys(value.partition("=")[0] for value in parsed.positional) if key in SPEC]
     return "Change Settings" + (": " + ", ".join(keys) if keys else ""), {"settings": keys}
 
 

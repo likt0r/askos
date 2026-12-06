@@ -27,10 +27,18 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(options.parse(["--note=a=b", "--lines=5"], KNOWN), ([], {"note": "a=b", "lines": "5"}))
         self.assertEqual(options.parse([], KNOWN), ([], {}))
 
-    def test_a_handler_takes_the_dispatchers_parsed_result(self):
-        parsed = options.Parsed(["work", "--note", "hello"], ["work"], {"note": "hello"})
-        self.assertEqual(options.parse(parsed), (["work"], {"note": "hello"}))
-        self.assertEqual(list(parsed), ["work", "--note", "hello"])
+    def test_what_a_handler_gets_is_parsed_and_no_list_of_raw_arguments(self):
+        parsed = options.Parsed(["work"], {"note": "hello"})
+        self.assertEqual((parsed.positional, parsed.values), (("work",), {"note": "hello"}))
+        for read in (list, len, lambda p: p[0], lambda p: options.parse(p, KNOWN)):
+            with self.subTest(read=read), self.assertRaises(TypeError):
+                read(parsed)
+
+    def test_a_failure_carries_what_was_parsed_before_it(self):
+        with self.assertRaises(Fail) as caught:
+            options.parse(["work", "--json", "--bogus", "x"], KNOWN)
+        self.assertEqual((caught.exception.parsed.positional, caught.exception.parsed.values),
+                         (("work",), {"json": True}))
 
     def test_a_value_is_taken_as_given_also_when_it_looks_like_an_option(self):
         self.assertEqual(options.parse(["--note", "--json"], KNOWN), ([], {"note": "--json"}))

@@ -15,7 +15,7 @@ import sys
 import tarfile
 import time
 
-from . import activity, build_record, images, options, paths, state_files, times
+from . import activity, build_record, images, paths, state_files, times
 from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .sanitize import clean
@@ -410,22 +410,20 @@ def _version_listing(name, version, data, summary, newer=None, newer_summary=Non
 
 # --- commands -----------------------------------------------------------------
 
-def recipe_pack_cmd(args):
+def recipe_pack_cmd(parsed):
     """agentbox recipe-pack <directory>: a reproducible Recipe tar on stdout. Writes it itself
     (binary, no text or JSON result): returns None."""
-    positional, _ = options.parse(args)
     if sys.stdout.isatty():
         die("recipe-pack writes a binary tar; redirect the tar to a file or pipe it into "
             "sudo agentbox recipe-set <name>", error="invalid_argument")
-    data = pack(positional[0])
+    data = pack(parsed.positional[0])
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
 
 
-def recipe_set_cmd(args):
+def recipe_set_cmd(parsed):
     """agentbox recipe-set <name> [--json]: create or replace a Recipe from stdin."""
-    positional, _ = options.parse(args)
-    name, digest = positional[0], None
+    name, digest = parsed.positional[0], None
     try:
         _new_name(name)
         data = sys.stdin.buffer.read(INPUT_MAX + 1)
@@ -444,7 +442,7 @@ def recipe_set_cmd(args):
         raise
 
 
-def recipes_cmd(args):
+def recipes_cmd(parsed):
     """agentbox recipes [--json]: every Recipe, its use and current Build."""
     result = []
     for name in names():
@@ -463,18 +461,17 @@ def _recipes_text(found):
                f"VMs: {', '.join(recipe['vms']) or '-'}, current Build: {recipe['current'] or '-'}")
 
 
-def recipe_show_cmd(args):
+def recipe_show_cmd(parsed):
     """agentbox recipe-show <name> [--version V] [--file PATH] [--json]."""
-    positional, opts = options.parse(args)
-    name = _name(positional[0])
-    version = _version(opts["version"]) if "version" in opts else None
+    name = _name(parsed.positional[0])
+    version = _version(parsed.values["version"]) if "version" in parsed.values else None
     with state_files.locked(_folder(name)):
         data, summary = _load(name, version)
-        if "file" not in opts:
+        if "file" not in parsed.values:
             result = {"name": name, "version": version, "sha256": summary["sha256"],
                       "size": len(data), "members": summary["members"]}
         else:
-            wanted, content = _member_bytes(data, summary, opts["file"])
+            wanted, content = _member_bytes(data, summary, parsed.values["file"])
             try:
                 text = content.decode("utf-8")
             except UnicodeDecodeError:
@@ -498,10 +495,9 @@ def _show_text(shown):
                f"{member['sha256'] or '-':<64} {member['name']}")
 
 
-def recipe_versions_cmd(args):
+def recipe_versions_cmd(parsed):
     """agentbox recipe-versions <name> [--json]: kept versions newest first and their diffs."""
-    positional, _ = options.parse(args)
-    name = _name(positional[0])
+    name = _name(parsed.positional[0])
     result = []
     with state_files.locked(_folder(name)):
         _, current_summary = _load(name)
@@ -523,10 +519,9 @@ def _versions_text(found):
                 yield f"  {mark} {member}"
 
 
-def recipe_restore_cmd(args):
+def recipe_restore_cmd(parsed):
     """agentbox recipe-restore <name> <version> [--json]: save a kept version as current."""
-    positional, _ = options.parse(args)
-    name, version, digest = positional[0], positional[1], None
+    name, version, digest = parsed.positional[0], parsed.positional[1], None
     try:
         _new_name(name)                 # a restore is a save: a Release Image's name is refused
         _version(version)
@@ -541,10 +536,9 @@ def recipe_restore_cmd(args):
                    restored=True)
 
 
-def recipe_remove_cmd(args):
+def recipe_remove_cmd(parsed):
     """agentbox recipe-remove <name> [--json]: remove a Recipe, not its Builds."""
-    positional, _ = options.parse(args)
-    name, digest = positional[0], None
+    name, digest = parsed.positional[0], None
     try:
         _name(name)
         # create saves a new VM's record holding the registry lock, set-image a VM's Image holding
@@ -576,7 +570,7 @@ def recipe_remove_cmd(args):
 
 DECLARATIONS = {
     "recipe-pack": declare(recipe_pack_cmd, "agentbox recipe-pack <directory>",
-                            options={}, needs_root=False, read_only=True,
+                            options={}, needs_root=False, read_only=True, stream=True,
                            help="pack a Recipe as a reproducible tar on stdout (binary)",
                            help_column=55,
                            arguments=("<directory>",)),

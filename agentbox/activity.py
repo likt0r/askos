@@ -400,11 +400,11 @@ def _failure_params(params):
     return {k: v for k, v in params.items() if k not in known or isinstance(v, str) and v in known[k]}
 
 
-def known_vm(args):
-    """The first argument, if a VM of that name is registered: once parsed, the first positional
-    one, wherever options such as --json stand (#277)."""
-    positional = getattr(args, "positional", None)
-    name = (positional[0] if positional else "") if positional is not None else _arg(args, 0)
+def known_vm(words):
+    """The first of these words, if a VM of that name is registered: words are the raw
+    arguments (before they are parsed), or the positional ones once parsed, wherever options
+    such as --json stand (#277)."""
+    name = _arg(words, 0)
     if registry.NAME.fullmatch(name) and name not in registry.RESERVED and os.path.exists(footprint.record_file(name)):
         return name
     return None
@@ -412,11 +412,13 @@ def known_vm(args):
 
 @contextlib.contextmanager
 def command(cmd, raw, declaration, parse_args):
-    """Record the command that runs inside this block, with its outcome. The VM
-    is the first argument if such a VM exists before or after the command (so
-    creating and deleting one name it). A failure adds its message to the
-    description and records its error code and parameters (Fail); an interrupt
-    is `interrupted`, any other exception `unexpected_error`."""
+    """Record the command that runs inside this block, with its outcome. raw: its arguments as
+    given; parse_args() gives them parsed (options.Parsed), which the block gets. The VM is the
+    first argument as given, else the first positional one as parsed (wherever an option stood),
+    if such a VM exists before or after the command (so creating and deleting one name it). A
+    command without a describe is described by its words as given, the VM and --json left out.
+    A failure adds its message to the description and records its error code and parameters
+    (Fail); an interrupt is `interrupted`, any other exception `unexpected_error`."""
     global _unchanged, _own_entry
     if declaration.read_only or declaration.own_entries:
         yield parse_args()
@@ -424,27 +426,27 @@ def command(cmd, raw, declaration, parse_args):
     _unchanged = _own_entry = False
     _result.clear()
     vm_before = known_vm(raw)
-    args = raw
+    parsed = None
     what, params = None, {}
     kind = declaration.kind
 
     def entry(outcome, message=None, error=None, error_params=None, **fields):
-        vm = vm_before or known_vm(args)
+        vm = vm_before or (known_vm(parsed.positional) if parsed is not None else None)
         text = what
         if text is None:          # new commands: the command line without the VM and --json
-            text = " ".join([cmd, *(a for a in (args[1:] if vm else args) if a != "--json")])
+            text = " ".join([cmd, *(a for a in (raw[1:] if vm else raw) if a != "--json")])
         record(kind, cmd, f"{text}: {message}" if message else text, vm, outcome, params={**params, **_result},
                error=error, error_params=error_params, **fields)
 
     try:
-        args = parse_args()
+        parsed = parse_args()
         # the VM as parsed, wherever an option stood; before the handler, as delete removes it
-        vm_before = vm_before or known_vm(args)
-        what, params = declaration.describe(args) if declaration.describe else (None, {})
-        yield args
+        vm_before = vm_before or known_vm(parsed.positional)
+        what, params = declaration.describe(parsed) if declaration.describe else (None, {})
+        yield parsed
     except Fail as f:
-        if hasattr(f, "parsed") and args is raw:
-            args = f.parsed                        # refused while parsed: its VM as parsed too
+        if parsed is None and hasattr(f, "parsed"):
+            parsed = f.parsed                      # refused while parsed: its VM as parsed too
         if declaration.describe and what is None and hasattr(f, "parsed"):
             what, params = declaration.describe(f.parsed)
         if not _own_entry:

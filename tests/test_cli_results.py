@@ -1,26 +1,29 @@
 """What the dispatcher (cli.main) does with a handler's result (issue #277): a handler returns a
-Result, which the dispatcher prints as text or, with --json, as one line of JSON; a handler that
-returns None printed itself. A command that reports progress gets `say`, whose lines are printed
-at once in text mode and become the "message" of its JSON result; a failure after progress still
-shows them. A declaration may name its positional arguments; the dispatcher then checks their
-number and refuses another with "usage: <usage>".
+Result, which the dispatcher prints as text or, with --json, as one line of JSON; only a command
+declared a stream prints itself and returns None. A command that reports progress gets `say`,
+whose lines are printed at once in text mode and become the "message" of its JSON result; a
+failure after progress still shows them. A declaration may name its positional arguments; the
+dispatcher then checks their number and refuses another with "usage: <usage>".
 
-The commands here are made up for the test and run in this process; agentbox version is the one
-real command that returns its Result (tests/test_version.py).
+The commands here are made up for the test and run in this process, but for EveryCommandTest,
+which reads every real command's handler.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
+import ast
 import contextlib
+import inspect
 import io
 import json
 import os
 import sys
+import textwrap
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from agentbox import cli, commands  # noqa: E402
+from agentbox import cli, commands, errors  # noqa: E402
 from agentbox.commands import Result, declare  # noqa: E402
 from agentbox.errors import Fail  # noqa: E402
 
@@ -88,17 +91,38 @@ class ResultTest(DispatchTest):
         self.assertEqual(self.run_cli(declarations, "thing", "--note=x", "--json"), (0, '{"n": 1}\n', ""))
         self.assertEqual(self.run_cli(declarations, "--actor", "me", "thing", "--json"), (0, '{"n": 1}\n', ""))
 
-    def test_none_means_the_handler_printed_itself(self):
+    def test_a_stream_prints_itself_and_returns_none(self):
         def handler(parsed):
             print("printed by the handler")
-        declarations = {"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}
+        declarations = {"thing": declare(handler, "agentbox thing [--json]", options={"json": False}, stream=True)}
         for argv in (["thing"], ["thing", "--json"]):
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_cli(declarations, *argv), (0, "printed by the handler\n", ""))
 
+    def test_a_command_that_is_no_stream_returns_its_result(self):
+        def handler(parsed):
+            print("printed by the handler")
+        declarations = {"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}
+        for argv in (["thing"], ["thing", "--json"]):
+            with self.subTest(argv=argv), self.assertRaisesRegex(TypeError, "only a stream prints itself"):
+                self.run_cli(declarations, *argv)
+        self.assertEqual([r[2:] for r in self.recorded], [("failed", "unexpected_error")] * 2)
+
+    def test_a_stream_returns_no_result(self):
+        declarations = self.command(Result({"n": 1}, "not shown"), stream=True)
+        for argv in (["thing"], ["thing", "--json"]):
+            with self.subTest(argv=argv), self.assertRaisesRegex(TypeError, "thing is a stream"):
+                self.run_cli(declarations, *argv)
+            self.assertEqual(self.streams, ("", ""))
+
+    def test_a_stream_has_no_say(self):
+        with self.assertRaises(ValueError):
+            declare(print, "agentbox thing", says=True, stream=True)
+
     def test_the_handler_gets_no_say_unless_it_says_progress(self):
         def handler(parsed, *more):
             self.calls.append(more)
+            return Result({})
         self.run_cli({"thing": declare(handler, "agentbox thing [--json]", options={"json": False})}, "thing")
         self.assertEqual(self.calls, [()])
 
@@ -315,9 +339,12 @@ class SayTest(DispatchTest):
         self.assertEqual(self.streams, ("", "stopped\n"))
 
     def test_a_command_that_says_returns_its_result(self):
-        for argv in (("step", "--json"), ("step",)):
-            with self.subTest(argv=argv), self.assertRaises(TypeError):
-                self.run_cli(self.command("stopped", result=NONE), *argv)
+        # what it said goes out before the error: on stderr with --json, on stdout in text mode
+        for argv, streams in ((("step", "--json"), ("", "stopped\n")), (("step",), ("stopped\n", ""))):
+            with self.subTest(argv=argv):
+                with self.assertRaises(TypeError):
+                    self.run_cli(self.command("stopped", result=NONE), *argv)
+                self.assertEqual(self.streams, streams)
 
     def test_an_interrupt_after_progress_shows_it_as_well(self):
         declarations = self.command("stopped", fail=KeyboardInterrupt())
@@ -410,6 +437,90 @@ class ArityTest(DispatchTest):
         self.run_cli(declarations, "copy", "a", "b")
         self.assertEqual(self.recorded, [("copy", "Copy 2: usage: agentbox copy <vm> [--json]", "failed",
                                           "invalid_argument")])
+
+
+class EveryCommandTest(unittest.TestCase):
+    """Over every declaration: a stream's handler returns nothing, every other one returns its
+    Result on every path. Read from the handlers' source (ast) rather than by running them:
+    running each command needs a Host set up for it and sees only the paths a test takes, while
+    the source shows every return. A return hands on what a helper of the package gives (a VM
+    command's _result), and that helper is held to the same. cli.main refuses a wrong return at
+    run time as well (ResultTest)."""
+
+    def own(self, function):
+        """The function's ast and its return statements, not those of a function inside it."""
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+        node = tree.body[0]
+        found, todo = [], list(node.body)
+        while todo:
+            n = todo.pop()
+            if isinstance(n, ast.Return):
+                found.append(n)
+            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                todo.extend(ast.iter_child_nodes(n))
+        return node, found
+
+    def resolve(self, expr, function):
+        """What a name (or module.name) in function's module stands for, else None."""
+        if isinstance(expr, ast.Name):
+            return function.__globals__.get(expr.id)
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            return getattr(function.__globals__.get(expr.value.id), expr.attr, None)
+        return None
+
+    def ends(self, body, function):
+        """No path runs off the end of these statements: each ends in a return or a raise (die)."""
+        if not body:
+            return False
+        last = body[-1]
+        if isinstance(last, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(last, ast.Expr) and isinstance(last.value, ast.Call):
+            return self.resolve(last.value.func, function) is errors.die
+        if isinstance(last, ast.If):
+            return self.ends(last.body, function) and self.ends(last.orelse, function)
+        # a with block never counts: its context manager may swallow the exception that would
+        # have ended it (contextlib.suppress), and the handler then runs off its end
+        if isinstance(last, ast.Try):
+            return self.ends(last.finalbody, function) or (
+                self.ends(last.orelse or last.body, function) and all(self.ends(h.body, function) for h in last.handlers))
+        return False
+
+    def check_returns_result(self, function, checked):
+        if function in checked:
+            return
+        checked.add(function)
+        node, returns = self.own(function)
+        where = f"{function.__module__}.{function.__qualname__}"
+        self.assertTrue(self.ends(node.body, function), f"{where} may end without returning its Result")
+        for r in returns:
+            call = r.value if isinstance(r.value, ast.Call) else None
+            target = self.resolve(call.func, function) if call else None
+            if target in (Result, commands.outcome):
+                continue
+            self.assertTrue(inspect.isfunction(target) and target.__module__.startswith("agentbox."),
+                            f"{where} returns {ast.unparse(r.value) if r.value else 'None'} "
+                            f"(line {function.__code__.co_firstlineno + r.lineno - 1}), not a Result")
+            self.check_returns_result(target, checked)
+
+    def test_every_handler_but_a_stream_returns_its_result(self):
+        checked = set()
+        for name, declaration in cli.DECLARATIONS.items():
+            with self.subTest(command=name):
+                if declaration.stream:
+                    _, returns = self.own(declaration.handler)
+                    self.assertEqual([ast.unparse(r.value) for r in returns if r.value is not None], [])
+                else:
+                    self.check_returns_result(declaration.handler, checked)
+
+    def test_a_with_block_never_ends_a_handler(self):
+        # its context manager may swallow the exception that ended it: the handler runs on
+        src = "def h(parsed):\n    with contextlib.suppress(Exception):\n        return Result(1)\n"
+        self.assertFalse(self.ends(ast.parse(src).body[0].body, None))
+
+    def test_the_streams(self):
+        self.assertEqual(sorted(name for name, d in cli.DECLARATIONS.items() if d.stream),
+                         ["alert-watch", "build-run", "recipe-pack", "watch"])
 
 
 class ArityNotationTest(unittest.TestCase):

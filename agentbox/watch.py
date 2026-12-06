@@ -414,7 +414,7 @@ def _thread(target, name, *args):
     threading.Thread(target=target, args=args, name=name, daemon=True).start()
 
 
-def watch(args):
+def watch(parsed):
     """agentbox watch: events as JSON lines on stdout until stdin closes or SIGTERM."""
     _on_signals()
     _stdin_closes()
@@ -454,6 +454,6 @@ def watch(args):
 
 
 DECLARATIONS = {
-    "watch": declare(watch, "agentbox watch", options={}, read_only=True, control_room=True,
+    "watch": declare(watch, "agentbox watch", options={}, read_only=True, control_room=True, stream=True,
                      help="(Control Room) events as JSON lines until stdin ends"),
 }

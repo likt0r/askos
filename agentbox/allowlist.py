@@ -46,7 +46,7 @@ import sys
 import time
 from collections import Counter
 
-from . import activity, classifier, durations, entry_store, list_records, options, paths, patterns, proxy_log, registry, settings, times
+from . import activity, classifier, durations, entry_store, list_records, paths, patterns, proxy_log, registry, settings, times
 from .commands import Result, declare, outcome
 from .errors import Fail, die
 from .network import DOMAIN, valid_domain
@@ -318,12 +318,12 @@ def preview_text(scope, pattern, p):
 
 # --- commands ---------------------------------------------------------------------
 
-def show(args):
+def show(parsed):
     """agentbox allowlist [<vm>|all] [--json]: every entry, those that apply to a
     VM (its own and those for all VMs), or those for all VMs; with remaining time
     and uses in the last 24 hours. Each row has domain and regex, one of them null, and
     refused: why the rules refuse a stored pattern (it allows nothing until removed), else null."""
-    positional = args.positional
+    positional = parsed.positional
     scope = scope_arg(positional[0]) if positional else None
     entries = read()
     if scope == ALL:
@@ -351,7 +351,7 @@ def _rows_text(rows):
         yield f"{what:<40} {scope_text(r['scope']):<16} {left:<18} {used:>6}  {note}".rstrip()
 
 
-def allow(args):
+def allow(parsed):
     """agentbox allow <vm|all> <domain> [--for 15min|1h|8h|7d | --temporary] [--note TEXT]
     [--force] [--json]: a new entry, or an existing one widened but never
     shortened (a permanent one stays permanent); never one for a destination with strong
@@ -360,21 +360,20 @@ def allow(args):
     without --confirm-pattern it only shows which hosts of the proxy log it would allow
     (preview). An entry for one VM lifts the VM's Forbid of the domain (forbids.lift)."""
     from . import forbids
-    positional, opts = options.parse(args)
-    scope, ref = _target(positional, opts)
-    seconds = duration_seconds(opts)
-    note = note_arg(opts.get("note"))
+    scope, ref = _target(parsed.positional, parsed.values)
+    seconds = duration_seconds(parsed.values)
+    note = note_arg(parsed.values.get("note"))
     if ref[0] == "regex":
-        _no_force(ref, opts)
+        _no_force(ref, parsed.values)
         patterns.checked(ref[1])
-        if "confirm-pattern" not in opts:
+        if "confirm-pattern" not in parsed.values:
             p = preview(scope, ref[1])
             die(f"{preview_text(scope, ref[1], p)}\nAllowing it only with --confirm-pattern",
                 error="pattern_confirmation_required", scope=scope, regex=ref[1], hosts=len(p["hosts"]) + p["more"])
     else:
-        if "confirm-pattern" in opts:
+        if "confirm-pattern" in parsed.values:
             die("--confirm-pattern only with --regex", error="invalid_argument", option="--confirm-pattern")
-        _signals(ref[1], opts)
+        _signals(ref[1], parsed.values)
     now = int(time.time())
     expires = None if seconds is None else now + seconds
     with changing() as entries:
@@ -393,11 +392,10 @@ def allow(args):
                    **patterns.both(e), **fields)
 
 
-def disallow(args):
+def disallow(parsed):
     """agentbox disallow <vm|all> <domain>|--regex PATTERN [--json]: removes the entry; the
     proxy closes tunnels to it that nothing else allows"""
-    positional, opts = options.parse(args)
-    scope, ref = _target(positional, opts)
+    scope, ref = _target(parsed.positional, parsed.values)
     with changing() as entries:
         e = find(entries, ref, scope)
         if e is not None:
@@ -414,22 +412,21 @@ def disallow(args):
     return outcome(f"{scope_text(scope)}: {entry_store.label(ref)} removed", scope=scope, **given, removed=True)
 
 
-def extend(args):
+def extend(parsed):
     """agentbox extend <vm|all> <domain>|--regex PATTERN --for 15min|1h|8h|7d [--force]
     [--json]: a temporary entry runs that much longer (from now, if it has expired); it lifts the
     Forbid of its domain, as allow does"""
     from . import forbids
-    positional, opts = options.parse(args)
-    scope, ref = _target(positional, opts)
-    if "for" not in opts:
+    scope, ref = _target(parsed.positional, parsed.values)
+    if "for" not in parsed.values:
         die("extend needs --for 15min, 1h, 8h or 7d", error="invalid_duration")
-    seconds = duration_seconds(opts)
-    _no_force(ref, opts)
+    seconds = duration_seconds(parsed.values)
+    _no_force(ref, parsed.values)
     if _existing(read(), ref, scope)["expires"] is None:
         die(f"{scope_text(scope)}: {entry_store.label(ref)} is allowed permanently", error="allowlist_entry_permanent",
             scope=scope, **entry_store.param(ref))
     if ref[0] == "domain":
-        _signals(ref[1], opts)
+        _signals(ref[1], parsed.values)
     with changing() as entries:
         e = _existing(entries, ref, scope)
         if e["expires"] is None:
@@ -441,15 +438,14 @@ def extend(args):
                    f"{said}", **patterns.both(e), **fields)
 
 
-def make_permanent(args):
+def make_permanent(parsed):
     """agentbox make-permanent <vm|all> <domain>|--regex PATTERN [--force] [--json]: a
     temporary entry no longer expires; it lifts the Forbid of its domain, as allow does"""
     from . import forbids
-    positional, opts = options.parse(args)
-    scope, ref = _target(positional, opts)
-    _no_force(ref, opts)
+    scope, ref = _target(parsed.positional, parsed.values)
+    _no_force(ref, parsed.values)
     if _existing(read(), ref, scope)["expires"] is not None and ref[0] == "domain":
-        _signals(ref[1], opts)
+        _signals(ref[1], parsed.values)
     with changing() as entries:
         e = _existing(entries, ref, scope)
         was = e["expires"]
@@ -461,21 +457,20 @@ def make_permanent(args):
                    **patterns.both(e), **fields)
 
 
-def set_note(args):
+def set_note(parsed):
     """agentbox set-note <vm|all> <domain>|--regex PATTERN --note TEXT [--json]: the
     entry's note (empty to clear it)"""
-    positional, opts = options.parse(args)
-    scope, ref = _target(positional, opts)
-    if "note" not in opts:
+    scope, ref = _target(parsed.positional, parsed.values)
+    if "note" not in parsed.values:
         die("set-note needs --note TEXT", error="invalid_argument", option="--note")
-    note = note_arg(opts["note"])
+    note = note_arg(parsed.values["note"])
     with changing() as entries:
         e = _existing(entries, ref, scope)
         e["note"] = note
     return outcome(f"{scope_text(scope)}: note on {entry_store.label(ref)} saved", **patterns.both(e))
 
 
-def expire(args):
+def expire(parsed):
     """agentbox expire-allowlist [--json] (timer, every minute): removes expired
     entries and expired Forbids and records each expiry in Activity"""
     from . import forbids
@@ -496,23 +491,22 @@ def expire(args):
     return Result({"expired": [patterns.both(e) for e in _order(gone)], "forbids_expired": forbids_gone}, text)
 
 
-def check_regex(args):
+def check_regex(parsed):
     """agentbox check-regex <allowlist|watchlist|legitimate|harmless> --regex PATTERN
     [<host>...] [--scope vm|all] [--json]: whether the pattern can be an entry of that list
     (else the command fails with the reason, as adding it would), which of the hosts it
     matches, and for the Allowlist the preview of what it would allow for the scope (all VMs
     unless --scope)"""
-    positional, opts = options.parse(args)
     lists = ("allowlist", "watchlist", "legitimate", "harmless")
-    if positional[0] not in lists:
+    if parsed.positional[0] not in lists:
         die(f"check-regex needs the list: {', '.join(lists)}", error="invalid_argument")
-    which, hosts = positional[0], positional[1:]
-    if "regex" not in opts:
+    which, hosts = parsed.positional[0], parsed.positional[1:]
+    if "regex" not in parsed.values:
         die("check-regex needs --regex PATTERN", error="invalid_argument", option="--regex")
-    if "scope" in opts and which != "allowlist":
+    if "scope" in parsed.values and which != "allowlist":
         die("--scope only for the allowlist", error="invalid_argument", option="--scope")
-    scope = scope_arg(opts.get("scope", ALL))
-    pattern = patterns.checked(opts["regex"], broad=which != "watchlist")
+    scope = scope_arg(parsed.values.get("scope", ALL))
+    pattern = patterns.checked(parsed.values["regex"], broad=which != "watchlist")
     for h in hosts:
         if not DOMAIN.fullmatch(h):
             die(f"invalid domain: {clean(h, False)[:60]}", error="invalid_domain", domain=clean(h, False)[:60])

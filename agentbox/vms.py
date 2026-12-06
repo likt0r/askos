@@ -177,24 +177,23 @@ def _known(lookup, name):
         return False
 
 
-def create(args, say):
+def create(parsed, say):
     """agentbox create <vm> [--image I] [--memory-mib N] [--data-disk-gib N]
     [--container-image-cleanup on|off] [--container-image-cleanup-days N] [--owner O]...
     [--copy-allowlist-from VM] [--copy-ssh-keys-from VM] [--json]: says its progress; the said
     lines are the "message" of its result (cli.show)"""
-    positional, opts = options.parse(args)
-    name = _new_name(positional[0])
+    name = _new_name(parsed.positional[0])
     defaults = settings.load()     # the defaults for new VMs (Settings)
-    image = _image(opts.get("image", defaults["default_image"]))
-    memory = _number(opts, "memory-mib", defaults["default_memory_mib"], MIN_MEMORY_MIB, _host_memory_mib(),
+    image = _image(parsed.values.get("image", defaults["default_image"]))
+    memory = _number(parsed.values, "memory-mib", defaults["default_memory_mib"], MIN_MEMORY_MIB, _host_memory_mib(),
                      "invalid_memory")
-    disk = _number(opts, "data-disk-gib", defaults["default_data_disk_gib"], 1, MAX_DATA_DISK_GIB)
-    cleanup = _cleanup_on(opts.get("container-image-cleanup"), defaults["default_container_image_cleanup"])
-    cleanup_days = _cleanup_days(opts.get("container-image-cleanup-days",
+    disk = _number(parsed.values, "data-disk-gib", defaults["default_data_disk_gib"], 1, MAX_DATA_DISK_GIB)
+    cleanup = _cleanup_on(parsed.values.get("container-image-cleanup"), defaults["default_container_image_cleanup"])
+    cleanup_days = _cleanup_days(parsed.values.get("container-image-cleanup-days",
                                           defaults["default_container_image_cleanup_days"]))
-    owners = _owners(opts.get("owner", []))
-    source = opts.get("copy-allowlist-from")
-    ssh_source = opts.get("copy-ssh-keys-from")
+    owners = _owners(parsed.values.get("owner", []))
+    source = parsed.values.get("copy-allowlist-from")
+    ssh_source = parsed.values.get("copy-ssh-keys-from")
     with state_files.locked(paths.REGISTRY):
         records = registry.all_records()         # a broken registry stops create, as it stops regenerate
         generate.ports_free()                    # so does a service holding the resolver's or the proxy's ports
@@ -258,29 +257,27 @@ def create(args, say):
 
 # --- delete ------------------------------------------------------------------
 
-def delete(args, say):
+def delete(parsed, say):
     """agentbox delete <vm> --confirm <vm> [--delete-data-disk] [--json]: says its progress, as
     create does"""
-    positional, opts = options.parse(args)
-    name = positional[0]
+    name = parsed.positional[0]
     if not registry.NAME.fullmatch(name):
         die("No such VM: " + clean(name, False)[:40], error="vm_not_found", vm=clean(name, False)[:40])
-    if opts.get("confirm") != name:
+    if parsed.values.get("confirm") != name:
         die(f"deleting only with --confirm {name}", error="confirmation_required", vm=name)
-    data, archive, resumed = footprint.delete(name, "delete-data-disk" in opts, say)
+    data, archive, resumed = footprint.delete(name, "delete-data-disk" in parsed.values, say)
     say(f"{name} deleted")
     return Result({"vm": name, "data_disk": data, "archive": archive, "resumed": resumed})
 
 
 # --- set-memory --------------------------------------------------------------
 
-def set_memory(args):
+def set_memory(parsed):
     """agentbox set-memory <vm> <mib> [--json]: the VM's memory limit, from 1024 MiB up to
     the Host's memory; applies at the VM's next start, so a running VM at its next
     Restart or Reset. Refused while the VM is paused."""
-    positional, _ = options.parse(args)
-    name = registry.check(positional[0])
-    memory = _whole(positional[1], "memory limit (MiB)", MIN_MEMORY_MIB, _host_memory_mib(), "invalid_memory")
+    name = registry.check(parsed.positional[0])
+    memory = _whole(parsed.positional[1], "memory limit (MiB)", MIN_MEMORY_MIB, _host_memory_mib(), "invalid_memory")
     # the registry lock: no regenerate defines the domain meanwhile; the lifecycle lock: no Pause,
     # start or Reset between the check and the new definition (vm_change)
     with vm_change.changing(name, registry_lock=True, lifecycle=True) as change:
@@ -309,17 +306,17 @@ def set_memory(args):
 
 # --- set-container-image-cleanup ----------------------------------------------
 
-def set_container_cleanup(args):
+def set_container_cleanup(parsed):
     """agentbox set-container-image-cleanup <vm> [on|off] [--days N] [--json]: the VM's
     Container image cleanup, on or off and after how many days an unused Container image
     goes (1 to 365). Whatever state the VM is in; takes effect the next time the cleanup
     runs. A call that changes nothing records nothing."""
-    positional, opts = options.parse(args)      # the VM and on or off, or --days, or both (the declaration)
-    if len(positional) == 2 and positional[1] not in ("on", "off"):
-        die("expected on or off, not " + clean(positional[1], False)[:60], error="invalid_argument")
-    name = registry.check(positional[0])
-    on = positional[1] == "on" if len(positional) == 2 else None
-    days = _cleanup_days(opts["days"]) if "days" in opts else None
+    # the VM and on or off, or --days, or both (the declaration)
+    if len(parsed.positional) == 2 and parsed.positional[1] not in ("on", "off"):
+        die("expected on or off, not " + clean(parsed.positional[1], False)[:60], error="invalid_argument")
+    name = registry.check(parsed.positional[0])
+    on = parsed.positional[1] == "on" if len(parsed.positional) == 2 else None
+    days = _cleanup_days(parsed.values["days"]) if "days" in parsed.values else None
     with vm_change.changing(name, registry_lock=True) as change:     # no regenerate reads a half-changed registry
         before_on, before_days = registry.cleanup(change.before)
         now = (before_on if on is None else on, before_days if days is None else days)
@@ -406,32 +403,29 @@ def _env_answer(name, before, after, state, applies, defined, what):
                    changed=applies is not None, state=state, applies=applies)
 
 
-def set_env(args):
+def set_env(parsed):
     """agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]: add or change VM
     variables; --replace makes these the whole list (none: no VM variables)."""
-    positional, opts = options.parse(args)
-    name = registry.check(positional[0])
-    given = vmenv.pairs(positional[1:])
-    replace = "replace" in opts
+    name = registry.check(parsed.positional[0])
+    given = vmenv.pairs(parsed.positional[1:])
+    replace = "replace" in parsed.values
     result = _change_env(name, lambda env: dict(given) if replace else {**env, **given})
     return _env_answer(name, *result, _what(*result[:2]))
 
 
-def unset_env(args):
+def unset_env(parsed):
     """agentbox unset-env <vm> NAME [NAME ...] [--json]: remove VM variables; names the VM
     does not have change nothing."""
-    positional, _ = options.parse(args)
-    name = registry.check(positional[0])
-    names = [vmenv.valid_name(n) for n in positional[1:]]
+    name = registry.check(parsed.positional[0])
+    names = [vmenv.valid_name(n) for n in parsed.positional[1:]]
     result = _change_env(name, lambda env: {k: v for k, v in env.items() if k not in names})
     return _env_answer(name, *result, _what(*result[:2]))
 
 
-def env(args):
+def env(parsed):
     """agentbox env <vm> [--json]: the VM's VM variables, names and values, and the names of its
     secrets, never their values."""
-    positional, _ = options.parse(args)
-    name = registry.check(positional[0])
+    name = registry.check(parsed.positional[0])
     rec = registry.load(name)
     variables, secrets = rec.get("env", {}), registry.secrets(rec)
     return Result({"vm": name, "env": variables, "refused": vmenv.refused(variables), "secrets": secrets,
@@ -545,14 +539,13 @@ def _secret_answer(name, secrets, changed, defined, state, said):
     return outcome(message, vm=name, secrets=secrets, changed=applies is not None, state=state, applies=applies)
 
 
-def set_secret(args):
+def set_secret(parsed):
     """agentbox set-secret <vm> NAME [--no-prompt] [--json]: add a secret or replace its value,
     read from stdin. Setting a value counts as a change even when it is the stored one, so no
     answer tells whether a value was the one stored."""
-    positional, opts = options.parse(args)
-    name = registry.check(positional[0])
-    secret = vmenv.check_name(positional[1], vmenv.SECRET)
-    value = vmenv.check_value(secret, _read_secret(name, secret, opts), vmenv.SECRET)
+    name = registry.check(parsed.positional[0])
+    secret = vmenv.check_name(parsed.positional[1], vmenv.SECRET)
+    value = vmenv.check_value(secret, _read_secret(name, secret, parsed.values), vmenv.SECRET)
 
     def change(rec, names, values):
         if secret in rec.get("env", {}):
@@ -566,12 +559,11 @@ def set_secret(args):
     return _secret_answer(name, after, True, defined, state, f"secret {secret} set")
 
 
-def unset_secret(args):
+def unset_secret(parsed):
     """agentbox unset-secret <vm> NAME [--json]: remove a secret, its name and its value; a name
     the VM does not have changes nothing."""
-    positional, _ = options.parse(args)
-    name = registry.check(positional[0])
-    secret = vmenv.valid_name(positional[1], vmenv.SECRET)
+    name = registry.check(parsed.positional[0])
+    secret = vmenv.valid_name(parsed.positional[1], vmenv.SECRET)
     before, after, written, defined, state = _change_secrets(
         name, lambda rec, names, values: ([n for n in names if n != secret],
                                           {k: v for k, v in values.items() if k != secret}))

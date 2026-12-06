@@ -515,7 +515,7 @@ def fetch(say):
     return rec
 
 
-def fetch_versions(args, say):
+def fetch_versions(parsed, say):
     """agentbox fetch-versions [--json] (agentbox-versions-fetch.service, as agentbox-feeds):
     what the npm registry, GitHub, quay.io and fedoraproject.org offer, for agentbox check-versions.
     Says its progress (text mode); its JSON result is the record alone."""
@@ -643,7 +643,7 @@ def _check(say, count=True):
     return rec
 
 
-def check_versions(args, say):
+def check_versions(parsed, say):
     """agentbox check-versions [--json] (Maintenance window, root, after fetch-versions): what a new
     Build would bring, the digests it pins (pulled first) and the package updates of each Image's
     current Build; with auto_update

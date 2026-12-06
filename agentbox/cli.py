@@ -149,7 +149,7 @@ def show(result, as_json, say=None):
     that gets the said lines as "message"), else its text; then its warning on stderr. Its
     failure is cli.main's."""
     if not isinstance(result, Result):
-        raise TypeError(f"a handler returns a Result or None, not {type(result).__name__}")
+        raise TypeError(f"a handler returns a Result, not {type(result).__name__}")
     if result.failure is not None and not isinstance(result.failure, Fail):
         raise TypeError(f"a Result's failure is a Fail, not {type(result.failure).__name__}")
     if as_json:
@@ -225,12 +225,12 @@ def main(argv=None):
             try:
                 check_arity(declaration, positional, values)
             except Fail as failure:
-                failure.parsed = options.Parsed(args, positional, values)
+                failure.parsed = options.Parsed(positional, values)
                 raise
-            return options.Parsed(args, positional, values)
+            return options.Parsed(positional, values)
 
-        # A handler returns its Result, which is printed here, or None when it printed itself.
-        # Text or JSON as the command's arguments say (--json, as parsed for it).
+        # A handler returns its Result, which is printed here, as text or JSON as the command's
+        # arguments say (--json, as parsed for it); a stream prints itself and returns None.
         with activity.command(cmd, args, declaration, parse_command) as parsed:
             result_json = "json" in parsed.values
             if declaration.says:
@@ -243,11 +243,17 @@ def main(argv=None):
                     # an unexpected error after progress: what was said goes out before it
                     say.unsaid()
                     raise
-                if result is None:
-                    raise TypeError(f"{cmd} reports progress, so it returns its result, not None")
             else:
                 result = declaration.handler(parsed)
-            if result is not None:
+            if declaration.stream:
+                if result is not None:
+                    raise TypeError(f"{cmd} is a stream: it prints itself and returns None, "
+                                    f"not {type(result).__name__}")
+            elif result is None:
+                if say is not None:
+                    say.unsaid()                # what was said goes out before the error
+                raise TypeError(f"{cmd} returns its result, not None: only a stream prints itself")
+            else:
                 try:
                     show(result, result_json, say if declaration.said_in_json else None)
                 except (Fail, KeyboardInterrupt):

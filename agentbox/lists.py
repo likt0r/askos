@@ -49,7 +49,7 @@ check.
 import os
 import time
 
-from . import activity, classifier, entry_store, list_records, options, paths, patterns, proxy_log, settings
+from . import activity, classifier, entry_store, list_records, paths, patterns, proxy_log, settings
 from .commands import Result, declare, outcome
 from .allowlist import MAX_NOTE
 from .detection import domain_arg, feed_line
@@ -205,7 +205,7 @@ def _shown(e):
     return {**patterns.both(e), "strong": categories()[e["category"]], "refused": _refused(WATCHLIST, e)}
 
 
-def watchlist(args):
+def watchlist(parsed):
     """agentbox watchlist [--json]: the hand-maintained Watchlist and the state of the
     Feeds (when each was last fetched, entries, the last error). While the Watchlist
     cannot be read, why (unreadable) in place of its entries; the Feeds still show. A Regex
@@ -231,25 +231,24 @@ def _watchlist_text(result):
     return [*lines, feed_line(result["feeds"])]
 
 
-def watch_add(args):
+def watch_add(parsed):
     """agentbox watch-add <domain>|--regex PATTERN --category C [--source S] [--note N] [--force]
     [--json]: a new Watchlist entry, or an existing one changed (lowering a strong category to a
     weak one only with --force). On a Host without a Watchlist it creates the record, which lets the proxy pass connections again: only with
     --force, so the Control Room can never recreate a deleted Watchlist. A pattern needs
     no breadth check here."""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
+    ref = _target(parsed.positional, parsed.values)
     if ref[0] == "regex":
         patterns.checked(ref[1], broad=False)
-    if "category" not in opts:
+    if "category" not in parsed.values:
         die("watch-add needs --category", error="invalid_argument", option="--category")
-    category = _category(opts["category"])
-    source = entry_store.text(opts.get("source"), "source", MAX_SOURCE)
-    note = entry_store.text(opts.get("note"), "note", MAX_NOTE)
+    category = _category(parsed.values["category"])
+    source = entry_store.text(parsed.values.get("source"), "source", MAX_SOURCE)
+    note = entry_store.text(parsed.values.get("note"), "note", MAX_NOTE)
     strong = categories()
     with changing(WATCHLIST, create=True) as entries:
         path = record_file(WATCHLIST)
-        if "force" not in opts and not os.path.exists(path):
+        if "force" not in parsed.values and not os.path.exists(path):
             raise Unreadable(f"{path} is missing; agentbox watch-add with --force on the Host creates it again "
                              f"and so lets the proxy pass connections again. Creating it again only with --force",
                              error="watchlist_recreate_force_required")
@@ -260,7 +259,7 @@ def watch_add(args):
             entries.append(e)
             message = f"{entry_store.label(ref)} on the Watchlist ({category})"
         else:
-            if strong[e["category"]] and not strong[category] and "force" not in opts:
+            if strong[e["category"]] and not strong[category] and "force" not in parsed.values:
                 die(f"{entry_store.label(ref)} is on the Watchlist as {e['category']}, a strong Signal. "
                     f"Downgrading to {category} only with --force", error="force_required", **entry_store.param(ref),
                     category=e["category"])
@@ -278,15 +277,14 @@ def watch_add(args):
     return outcome(message, **_shown(e))
 
 
-def watch_remove(args):
+def watch_remove(parsed):
     """agentbox watch-remove <domain>|--regex PATTERN [--force] [--json]: the Watchlist entry
     goes; one of a strong category only with --force"""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
+    ref = _target(parsed.positional, parsed.values)
     with changing(WATCHLIST) as entries:
         e = find(entries, ref)
         if e is not None:
-            if categories()[e["category"]] and "force" not in opts:
+            if categories()[e["category"]] and "force" not in parsed.values:
                 die(f"{entry_store.label(ref)} is on the Watchlist as {e['category']}, a strong Signal. "
                     f"Removing it only with --force", error="force_required", **entry_store.param(ref),
                     category=e["category"])
@@ -297,14 +295,13 @@ def watch_remove(args):
     return outcome(f"{entry_store.label(ref)} removed from the Watchlist", **entry_store.given(ref), removed=True)
 
 
-def watch_set_note(args):
+def watch_set_note(parsed):
     """agentbox watch-set-note <domain>|--regex PATTERN --note TEXT [--json]: the entry's note
     (empty to clear it)"""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
-    if "note" not in opts:
+    ref = _target(parsed.positional, parsed.values)
+    if "note" not in parsed.values:
         die("watch-set-note needs --note TEXT", error="invalid_argument", option="--note")
-    note = entry_store.text(opts["note"], "note", MAX_NOTE)
+    note = entry_store.text(parsed.values["note"], "note", MAX_NOTE)
     with changing(WATCHLIST) as entries:
         e = find(entries, ref)
         if e is None:
@@ -315,7 +312,7 @@ def watch_set_note(args):
 
 # --- the Legitimate domains ---------------------------------------------------------
 
-def legitimate(args):
+def legitimate(parsed):
     """agentbox legitimate [--json]: the Legitimate domains, the Host's and the built-in ones"""
     own = read(LEGITIMATE)
     builtin = genuine()
@@ -351,15 +348,14 @@ def _refuse_lifts(domain):
             f"Legitimate only with --force", error="force_required", domain=domain)
 
 
-def legitimate_add(args):
+def legitimate_add(parsed):
     """agentbox legitimate-add <domain>|--regex PATTERN [--note N] [--force] [--json]: a new
     Legitimate domain (with its subdomains); one that would lift strong Signals only with
     --force. A pattern lifts only weak Signals, so it needs no --force and takes none."""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
-    note = entry_store.text(opts.get("note"), "note", MAX_NOTE)
+    ref = _target(parsed.positional, parsed.values)
+    note = entry_store.text(parsed.values.get("note"), "note", MAX_NOTE)
     if ref[0] == "regex":
-        if "force" in opts:
+        if "force" in parsed.values:
             die("--force does not apply to a regex Legitimate domain: it lifts no strong Signals",
                 error="invalid_argument", option="--force")
         patterns.checked(ref[1])
@@ -370,7 +366,7 @@ def legitimate_add(args):
         e = find(entries, ref)
         if e is None:
             # under the lock: an entry removed in the meantime is checked like a new one
-            if "force" not in opts and ref[0] == "domain":
+            if "force" not in parsed.values and ref[0] == "domain":
                 _refuse_lifts(ref[1])
             e = _entry(LEGITIMATE, None, int(time.time()), activity.actor(), note=note or "", ref=ref)
             entries.append(e)
@@ -384,11 +380,10 @@ def legitimate_add(args):
     return outcome(message, **patterns.both(e), builtin=False)
 
 
-def legitimate_remove(args):
+def legitimate_remove(parsed):
     """agentbox legitimate-remove <domain>|--regex PATTERN [--json]: the Host's entry goes;
     built-in domains stay (a Host's leftover entry for one goes)"""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
+    ref = _target(parsed.positional, parsed.values)
     builtin = ref[0] == "domain" and ref[1] in genuine()
     with changing(LEGITIMATE) as entries:
         e = find(entries, ref)
@@ -407,13 +402,12 @@ def legitimate_remove(args):
     return outcome(f"{entry_store.label(ref)} no longer legitimate", **entry_store.given(ref), removed=True)
 
 
-def legitimate_set_note(args):
+def legitimate_set_note(parsed):
     """agentbox legitimate-set-note <domain>|--regex PATTERN --note TEXT [--json]"""
-    positional, opts = options.parse(args)
-    ref = _target(positional, opts)
-    if "note" not in opts:
+    ref = _target(parsed.positional, parsed.values)
+    if "note" not in parsed.values:
         die("legitimate-set-note needs --note TEXT", error="invalid_argument", option="--note")
-    note = entry_store.text(opts["note"], "note", MAX_NOTE)
+    note = entry_store.text(parsed.values["note"], "note", MAX_NOTE)
     if ref[0] == "domain" and ref[1] in genuine():
         die(f"{ref[1]} is built in and stays legitimate", error="builtin_entry", domain=ref[1])
     with changing(LEGITIMATE) as entries:
