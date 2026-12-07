@@ -2055,6 +2055,25 @@ class PairedDevicesTest(WatchTest):
         self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1")])
         self.assertEqual(self.stderr().count("paired-devices-work.json: Permission denied"), 1, self.stderr())
 
+    def test_a_device_whose_entry_the_journal_did_not_take_is_recorded_with_the_next_look(self):
+        """An entry the journal refuses is no entry: the set keeps that device as it was, so a
+        later look records it, once, once the journal takes it again; watch says so once."""
+        self.paired(PHONE)
+        self.start()
+        self.looked()
+        os.chmod(self.journald.path, 0o444)          # this user may not write: journal.REFUSED
+        self.addCleanup(os.chmod, self.journald.path, 0o755)
+        self.paired(LAPTOP)
+        self.looked(4)
+        self.assertEqual(self.changes(), [])
+        self.assertEqual(list(self.seen()["devices"]), ["phone-1"])
+        os.chmod(self.journald.path, 0o755)
+        self.looked(3)
+        self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1"),
+                                          ("pairing.device-removed", "work", "phone-1")])
+        self.assertEqual(list(self.seen()["devices"]), ["laptop-1"])
+        self.assertEqual(self.stderr().count("Activity not recorded"), 1, self.stderr())
+
     def test_a_failed_look_records_nothing_keeps_the_set_and_is_said_once(self):
         """An answer that is no list, or a list that took too long: nothing recorded, the set
         stays, and the other VMs are looked at all the same."""

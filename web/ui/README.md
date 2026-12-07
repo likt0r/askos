@@ -156,7 +156,8 @@ it, pushed data included; `utils/live.ts` holds none.
   `blocked`: most refusals send no event; `allowlist`, `vmAllowlist` and `forbids`: their counts
   of the last 24 hours): it is read again whenever a view of it opens (the owner on #216). A VM's
   Paired devices are not: `agentbox watch` records a device that paired inside Orca or is gone in
-  Activity, and that entry marks them stale like any other. A code the Host answers for a state, not a failure, is
+  Activity, and that entry marks them stale like any other. A device's `last_seen_at` in the Pair
+  view is as of the last read: a device entry or Refresh reads it again. A code the Host answers for a state, not a failure, is
   declared in `states` and read as data (`github_app_missing`: no App set up, `{ apps: [],
   missing: [], none: true }`; `readings_unavailable`: a Host without a sampler), so a later failed
   read keeps that state, not an older overview. A resource read on from where its copy is takes

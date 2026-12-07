@@ -80,9 +80,26 @@ class ExecuteTest(unittest.TestCase):
     def test_a_wrapper_that_does_not_end_in_time_or_is_stopped_gives_124(self):
         self.statuses = [{"exited": False}]
         self.assertEqual(self.run_it(wait=10)[0], 124)
-        self.assertAlmostEqual(self.now, 1010)        # the last pause ends at the limit, not after it
+        # the last pause ends before the limit, not after it, and one question follows it
+        self.assertAlmostEqual(self.now, 1010 - guest.LAST_ASK)
+        self.assertEqual(len(self.asked), 9)
         self.statuses = [ended("x", signal=9, exitcode=None)]
         self.assertEqual(self.run_it()[0], 124)
+
+    def test_a_wrapper_that_ends_in_the_last_pause_is_seen(self):
+        # asked at 0, 0.2, 0.6, 1.4, 3, 5, 7 and 9 s; it ends at 9.5 s, within the 10 s
+        end = self.now + 10 - guest.LAST_ASK
+        asked_at = []
+
+        def agent(ctx, cmd, seconds, timeout):
+            asked_at.append(self.now)
+            self.assertLessEqual(timeout, 1010 - self.now)    # the last question gets the time left
+            return ended("done") if self.now >= end else {"exited": False}
+
+        with mock.patch.object(guest, "agent", agent):
+            self.assertEqual(self.run_it(wait=10), (0, "done", "", False))
+        self.assertEqual(len(asked_at), 9)
+        self.assertAlmostEqual(asked_at[-1], end)
 
     def test_a_missing_wrapper(self):
         self.started = subprocess.CompletedProcess([], 1, "", MISSING)

@@ -24,6 +24,7 @@ from .sanitize import clean, entry, pairing_codes
 JOURNAL = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-journal"
 VM_TIMEOUT = 20                      # time limit of the wrapper inside the VM
 HOST_TIMEOUT = VM_TIMEOUT + 10
+LAST_ASK = 0.5                       # seconds before the limit of a run in the VM: its last question
 PRIORITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
 CHECKS = {
     "unit": lambda v: re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_.@-]{0,127}", v),
@@ -94,11 +95,12 @@ def _within(deadline):
 
 def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
     """Run a wrapper of the Image in the VM through the guest agent (guest-exec) and wait for it
-    to end, asking after 0.2 s at first and every 2 s at most: (exit code, stdout, stderr,
-    truncated). `wait` seconds is the limit of the whole run, guest-exec and every question
-    included: each virsh call gets only the time left, so a guest agent that answers slowly (root
-    in the VM can make it) cannot make it longer. A wrapper stopped by a signal, or one that has
-    not ended by then, gives exit code 124, so does a call of the guest agent the limit cut.
+    to end, asking after 0.2 s at first and every 2 s at most, and once more LAST_ASK before the
+    limit: (exit code, stdout, stderr, truncated). `wait` seconds is the limit of the whole run,
+    guest-exec and every question included: each virsh call gets only the time left, so a guest
+    agent that answers slowly (root in the VM can make it) cannot make it longer. A wrapper stopped
+    by a signal, or one that has not ended by that last question, gives exit code 124, so does a
+    call of the guest agent the limit cut.
 
     missing: called when the VM's Build has no such wrapper (and expected to raise);
     without it, that is a guest agent that does not answer. answer: stdout is the wrapper's
@@ -129,6 +131,7 @@ def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
     if type(pid) is not int:
         die(f"{ctx}: unexpected answer from the guest agent", 4, error="guest_agent_unavailable", vm=ctx)
     pause = 0.2
+    last = False
     while True:
         limits = _within(deadline)
         if limits is None:
@@ -142,9 +145,15 @@ def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
         if isinstance(res, dict) and res.get("exited") is True:
             break
         left = deadline - time.monotonic()
-        if left <= 0:
+        if last or left <= 0:
             return gone
-        time.sleep(min(pause, left))
+        # the pause before the limit ends LAST_ASK before it: one more question with the
+        # time left sees a wrapper that ended in that pause
+        nap = min(pause, left - LAST_ASK)
+        if nap < pause:
+            last = True
+        if nap > 0:
+            time.sleep(nap)
         pause = min(pause * 2, 2)
     code = 124 if res.get("signal") is not None else res.get("exitcode")
     truncated = bool(res.get("out-truncated") or res.get("err-truncated"))

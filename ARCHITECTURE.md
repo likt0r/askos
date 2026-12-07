@@ -1927,7 +1927,8 @@ One timeline of what happened on the Host and who caused it, kept in journald
   device is): the revoke and `observe` hold a lock while they change the devices, `watch` does
   not look at that VM meanwhile, and after a revoke it compares with no device, so a device that
   pairs right after it is recorded. The set seen is written before the entries, so a device is
-  recorded once, and none while that file cannot be written.
+  recorded once, and none while that file cannot be written; a device whose entry the journal
+  does not take is written back as before, so the next look records it.
 - `agentbox activity` merges those entries with Alerts from the proxy log, GitHub tokens
   issued or refused from the token service's log and the requests of the Anthropic route (kind
   `claude`), filtered by kind, VM, time and text. The route logs one line per request, never

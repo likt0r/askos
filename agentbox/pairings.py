@@ -37,7 +37,7 @@ import re
 import subprocess
 import sys
 
-from . import activity, footprint, guest, lifecycle, state_files, times
+from . import activity, footprint, guest, journal, lifecycle, state_files, times
 from .commands import Result, declare
 from .errors import Fail, die
 from .registry import check
@@ -135,8 +135,10 @@ def watched(ctx, actor):
     look, also in an earlier start of the VM, or is gone, gets an Activity entry (kind
     `pairing`), at most MAX_ENTRIES per look, the Observer none. The first look at the VM (no
     set yet) only keeps what it saw. The set is written before the entries, so a device is
-    recorded once, and none while the file cannot be written. Nothing when a revoke or
-    `observe` holds the file's lock; a list that cannot be read raises, and the set stays."""
+    recorded once, and none while the file cannot be written; a device whose entry the journal
+    did not take is written back as the set had it, so the next look records it. Nothing when a
+    revoke or `observe` holds the file's lock; a list that cannot be read raises, and the set
+    stays."""
     path = footprint.paired_devices_file(ctx)
     with state_files.locked_unless_held(path) as free:
         if not free:
@@ -161,15 +163,28 @@ def watched(ctx, actor):
                 kept[i] = before[i]
         if kept != before:
             _keep(ctx, kept)
+        missed = []
         for change, i in changes[:MAX_ENTRIES]:
             if change == "added":
-                activity.record("pairing", "pairing.device-added", "Device paired with Orca: "
-                                f"{now[i]['name'] or 'no name'} ({i}, {now[i]['scope']})", ctx, actor=actor,
-                                params={"id": i, "name": now[i]["name"], "scope": now[i]["scope"]})
+                sent = activity.record("pairing", "pairing.device-added", "Device paired with Orca: "
+                                       f"{now[i]['name'] or 'no name'} ({i}, {now[i]['scope']})", ctx, actor=actor,
+                                       params={"id": i, "name": now[i]["name"], "scope": now[i]["scope"]})
             else:
-                activity.record("pairing", "pairing.device-removed", "Paired device gone from Orca: "
-                                f"{before[i]['name'] or 'no name'} ({i}, {before[i]['scope']})", ctx, actor=actor,
-                                params={"id": i, "name": before[i]["name"], "scope": before[i]["scope"]})
+                sent = activity.record("pairing", "pairing.device-removed", "Paired device gone from Orca: "
+                                       f"{before[i]['name'] or 'no name'} ({i}, {before[i]['scope']})", ctx,
+                                       actor=actor,
+                                       params={"id": i, "name": before[i]["name"], "scope": before[i]["scope"]})
+            if sent != journal.SENT:
+                missed.append((change, i))
+        # an entry the journal did not take: that device goes back to how the set had it, so the
+        # next look records it
+        for change, i in missed:
+            if change == "added":
+                del kept[i]
+            else:
+                kept[i] = before[i]
+        if missed:
+            _keep(ctx, kept)
 
 
 def changing(ctx):
