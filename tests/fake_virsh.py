@@ -44,6 +44,7 @@ scenario.json:
               {"vms": {"path": "/var/lib/agentbox/vms", "active": true, "autostart": true}}
   agent_down  guest agent never answers (default false)
   agent_hangs seconds every guest-agent call blocks before answering (default 0)
+  status_hangs  seconds every guest-exec-status blocks on top of that (default 0)
   responses   one per guest-exec call, the last one repeats:
               {"entries": [...]} or {"stdout": "..."}, plus optional
               "exitcode" (0), "stderr" (""), "truncated" (false),
@@ -867,6 +868,7 @@ def guest_agent(scenario, rest):
         return 0
     if request["execute"] == "guest-exec-status":
         import base64
+        time.sleep(scenario.get("status_hangs", 0))
         if scenario.get("still_running"):
             print(json.dumps({"return": {"exited": False}}))
             return 0

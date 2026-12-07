@@ -84,7 +84,8 @@ def observer_ids(ctx):
 
 
 def devices(ctx):
-    """The VM's Paired devices as public dicts, newest pairing first."""
+    """The VM's Paired devices as public dicts, newest pairing first. The guest agent has
+    LIST_LIMIT + 10 s for the whole list, however slowly it answers (guest.execute)."""
     out, _ = guest.run_in_vm(ctx, ["list"], DEVICES, LIST_LIMIT)
     try:
         rows = json.loads(out)["devices"]

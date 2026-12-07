@@ -1879,8 +1879,9 @@ class PairedDevicesTest(WatchTest):
 
     def test_several_devices_at_once_one_entry_each_at_most_ten_a_look(self):
         """A registry anything in the VM can rewrite records at most ten entries a look; the rest
-        come with the next look, none of them twice. (The rounds are seconds apart here, so the
-        first look's entries are there before the next.)"""
+        come with the next look, none of them twice, for devices that paired and devices gone
+        alike. (The rounds are seconds apart here, so the first look's entries are there before
+        the next.)"""
         self.extra["AGENTBOX_WATCH_AGENTS_MS"] = "3000"
         self.paired()
         self.start()
@@ -1892,6 +1893,16 @@ class PairedDevicesTest(WatchTest):
         self.looked()
         # newest pairing first
         self.assertEqual([i for _, _, i in self.changes()], [f"dev-{n:02}" for n in range(11, -1, -1)])
+        # all twelve gone at once: ten now, the other two (kept in the set until then) next
+        self.paired()
+        gone = lambda: [i for a, _, i in self.changes() if a == "pairing.device-removed"]  # noqa: E731
+        self.until(lambda: len(gone()) >= 10, "no device gone recorded")
+        self.assertEqual(len(gone()), 10)
+        self.until(lambda: len(gone()) >= 12, "not every device gone recorded")
+        self.looked()
+        self.assertEqual(sorted(gone()), [f"dev-{n:02}" for n in range(12)])
+        self.assertEqual(len(self.pairing_entries()), 24)
+        self.assertEqual(self.seen(), {"devices": {}})
 
     def test_the_observer_has_no_entry_also_when_it_pairs_again(self):
         """The Host's own device has its own entry (`observe`); after `observe`, also in a later

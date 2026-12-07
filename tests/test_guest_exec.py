@@ -2,7 +2,8 @@
 wrapper, waiting for it with backoff, decoding its output, and what fails how.
 
 virsh's answer to guest-exec and the guest agent's guest-exec-status answers are mocked,
-and so is the clock; tests/fake_virsh.py covers the same through the CLI.
+and so is the clock; tests/fake_virsh.py covers the same through the CLI, and the limit of
+a whole run here (LimitTest), with a real clock.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
@@ -11,6 +12,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -41,7 +44,7 @@ class ExecuteTest(unittest.TestCase):
         self.now = 1000.0
         self.slept = []
 
-        def agent(ctx, cmd):
+        def agent(ctx, cmd, *limits):
             self.asked.append(cmd)
             return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
@@ -77,8 +80,7 @@ class ExecuteTest(unittest.TestCase):
     def test_a_wrapper_that_does_not_end_in_time_or_is_stopped_gives_124(self):
         self.statuses = [{"exited": False}]
         self.assertEqual(self.run_it(wait=10)[0], 124)
-        self.assertGreater(self.now, 1010)
-        self.assertLess(self.now, 1013)
+        self.assertAlmostEqual(self.now, 1010)        # the last pause ends at the limit, not after it
         self.statuses = [ended("x", signal=9, exitcode=None)]
         self.assertEqual(self.run_it()[0], 124)
 
@@ -130,6 +132,75 @@ class ExecuteTest(unittest.TestCase):
                 self.assertIsNone(self.run_it(answer=16)[1])
 
 
+class LimitTest(unittest.TestCase):
+    """`wait` is the limit of the whole run, guest-exec and every guest-exec-status included: a
+    guest agent that answers slowly (root in the VM can make it) is cut at the limit, also in
+    the middle of a call, and the run ends with 124. virsh is tests/fake_virsh.py, the clock real."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        virsh_path = os.path.join(self.dir, "bin", "virsh")
+        os.makedirs(os.path.dirname(virsh_path))
+        with open(virsh_path, "w") as f:
+            f.write(f'#!/bin/sh\nexec python3 "{os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_virsh.py")}" "$@"\n')
+        os.chmod(virsh_path, 0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": os.path.dirname(virsh_path) + ":" + os.environ["PATH"],
+                                             "FAKE_VIRSH_DIR": self.dir})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def scenario(self, **s):
+        with open(os.path.join(self.dir, "scenario.json"), "w") as f:
+            json.dump(s, f)
+
+    def timed(self, wait):
+        start = time.monotonic()
+        try:
+            result = guest.execute("work", WRAPPER, ["a"], wait)
+        except Fail as f:
+            result = f.error
+        return result, time.monotonic() - start
+
+    def test_a_guest_exec_that_does_not_answer_in_time(self):
+        self.scenario(agent_hangs=10)
+        result, took = self.timed(2)
+        self.assertEqual(result, (124, "", "", False))
+        self.assertLess(took, 3)
+
+    def test_a_question_that_does_not_answer_in_time(self):
+        self.scenario(status_hangs=10)
+        result, took = self.timed(2)
+        self.assertEqual(result, (124, "", "", False))
+        self.assertLess(took, 3)
+
+    def test_slow_answers_each_well_within_virshs_limits_end_at_the_limit_too(self):
+        # 0.9 s for each answer: the start and two questions take longer than the 2 s together
+        self.scenario(agent_hangs=0.9, still_running=True)
+        result, took = self.timed(2)
+        self.assertEqual(result, (124, "", "", False))
+        self.assertLess(took, 2.5)
+
+    def test_a_look_at_the_paired_devices_waits_at_most_30_s(self):
+        from agentbox import pairings
+        waits = []
+
+        def execute(ctx, wrapper, argv, wait, **kw):
+            waits.append((wrapper, argv, wait))
+            return 0, '{"devices": []}', "", False
+
+        with mock.patch.object(guest.states, "running", lambda ctx: True), \
+                mock.patch.object(guest, "execute", execute), \
+                mock.patch.object(pairings, "observer_ids", lambda ctx: None):
+            self.assertEqual(pairings.devices("work"), ([], None))
+        self.assertEqual(waits, [(pairings.DEVICES, ["list"], 30)])
+
+    def test_a_guest_agent_that_fails_within_the_limit_is_no_timeout(self):
+        self.scenario(agent_down=True)
+        self.assertEqual(self.timed(2)[0], "guest_agent_unavailable")
+
+
 class UnseenTest(unittest.TestCase):
     """A guest-agent command that carries data for the VM reaches virsh on its stdin, which virsh
     reads as its interactive shell does (virsh.run_unseen); every other one stays an argument.
@@ -146,7 +217,7 @@ class UnseenTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, *self.answer)
 
         for patch in (mock.patch.object(virsh.subprocess, "run", run),
-                      mock.patch.object(guest, "agent", lambda ctx, cmd: {"exited": True, "exitcode": 0})):
+                      mock.patch.object(guest, "agent", lambda ctx, cmd, *limits: {"exited": True, "exitcode": 0})):
             patch.start()
             self.addCleanup(patch.stop)
 

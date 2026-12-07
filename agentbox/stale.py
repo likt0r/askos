@@ -21,8 +21,9 @@ RESOURCES = frozenset({
 
 # Which VMs use and pin each Image and Build, the GitHub Apps and which VMs' owners miss one, the
 # Allowlist (a new VM may copy another's entries, takes over none left under its name and no
-# Forbids; deleting a VM drops its entries) and a VM's Alerts (deleting it drops what was seen)
-_VM_COMES_OR_GOES = ("images", "githubApp", "allowlist", "vmAllowlist", "forbids", "alerts")
+# Forbids; deleting a VM drops its entries), a VM's Alerts (deleting it drops what was seen) and
+# its Paired devices (a new VM under a deleted one's name has none of its devices)
+_VM_COMES_OR_GOES = ("images", "githubApp", "allowlist", "vmAllowlist", "forbids", "alerts", "pairings")
 # the Watchlist and the Feeds, the Legitimate domains, the Harmless marks: the domain check says
 # something else then, and a Harmless mark makes Alerts of its destination go or come back
 _WATCHLIST = ("watchlist", "domainCheck")

@@ -375,7 +375,9 @@ flowchart LR
 - The Host never mounts a VM's disks. It reads a VM's journal (`agentbox logs`, and the
   Pairing code for `agentbox pair`) by having the VM's guest agent run `journalctl` inside
   the VM, without a shell and under a time limit, through a wrapper in the Image that starts
-  nothing else. SELinux lets the guest agent run it only from its unconfined-hook directory
+  nothing else. The Host's limit covers the whole run, starting the wrapper and every question
+  whether it has ended, so a guest agent that answers slowly cannot make it longer. SELinux
+  lets the guest agent run it only from its unconfined-hook directory
   with `virt_qemu_ga_run_unconfined` on, which `guest-setup` sets at boot; this widens
   nothing beyond the VM. Only fixed, validated filters reach the
   VM; everything that comes back is treated as untrusted: control characters are removed
@@ -402,7 +404,8 @@ flowchart LR
   first look in its start: a connection to Orca wakes the VM, so whoever has a Pairing code can
   start it and pair at once, and Orca keeps its devices across starts. Only the first look at a
   VM with no list seen yet (a new VM, or one `watch` has never looked at) keeps what it sees and
-  records nothing. A look that fails records nothing and keeps what was seen.
+  records nothing. A look that fails records nothing and keeps what was seen. A look waits at
+  most 30 s for the guest agent (the wrapper's 20 s and 10 s more), however slowly it answers.
 - `agentbox import <vm> <folder> [<target>]` copies a folder of the Host into a VM, unpacked
   under `~/code` on its Data disk ([ADR
   0015](docs/adr/0015-folders-go-into-a-vm-as-a-read-only-tar-disk.md)). The Host packs it

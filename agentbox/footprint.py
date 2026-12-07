@@ -384,8 +384,12 @@ def _files(rec, say):
                                             claude_placeholder_fw_cfg_file(name), vm_env_file(name), vm_secrets_file(name),
                                             ssh_host_key_file(name), ssh_host_key_public_file(name),
                                             vm_ssh_file(name), open_web_file(name),
-                                            seen_file(name), paired_devices_file(name),
-                                            container_image_cleanup_file(name), domain_file(name))]
+                                            seen_file(name), container_image_cleanup_file(name),
+                                            domain_file(name))]
+    # under the lock watch writes it under (pairings.watched): a look that ends meanwhile does not
+    # leave its set behind for a later VM of the same name
+    with state_files.locked(paired_devices_file(name)):
+        gone.append(state_files.remove(paired_devices_file(name)))
     gone.append(allowlist.drop_vm(name))
     observer = observer_dir(name)
     if os.path.isdir(observer):

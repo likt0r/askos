@@ -10,6 +10,7 @@ Exit codes: 2 invalid option, 3 VM not running, 4 guest agent not answering,
 import base64
 import datetime
 import json
+import math
 import os
 import re
 import time
@@ -56,8 +57,8 @@ def _command(ctx, cmd, seconds=10, timeout=None):
     return virsh.agent_command(ctx, json.dumps(cmd), carries, seconds, timeout=timeout)
 
 
-def agent(ctx, cmd):
-    r = _command(ctx, cmd)
+def agent(ctx, cmd, seconds=10, timeout=None):
+    r = _command(ctx, cmd, seconds, timeout)
     if r.returncode != 0:
         die(f"{ctx}: the guest agent does not answer (" + clean(r.stderr.strip(), False)[:200] + ")", 4,
             error="guest_agent_unavailable", vm=ctx)
@@ -82,11 +83,22 @@ def ping(ctx, seconds=3):
     return isinstance(answer, dict) and "return" in answer
 
 
+def _within(deadline):
+    """The guest agent's limit (whole seconds, for virsh) and virsh's (seconds) of a call that must
+    end by this time.monotonic() deadline; None when it has passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    return max(1, min(10, math.ceil(left))), left
+
+
 def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
-    """Run a wrapper of the Image in the VM through the guest agent (guest-exec) and wait
-    up to `wait` seconds for it to end, asking after 0.2 s at first and every 2 s at most:
-    (exit code, stdout, stderr, truncated). A wrapper stopped by a signal, or one that has
-    not ended by then, gives exit code 124.
+    """Run a wrapper of the Image in the VM through the guest agent (guest-exec) and wait for it
+    to end, asking after 0.2 s at first and every 2 s at most: (exit code, stdout, stderr,
+    truncated). `wait` seconds is the limit of the whole run, guest-exec and every question
+    included: each virsh call gets only the time left, so a guest agent that answers slowly (root
+    in the VM can make it) cannot make it longer. A wrapper stopped by a signal, or one that has
+    not ended by then, gives exit code 124, so does a call of the guest agent the limit cut.
 
     missing: called when the VM's Build has no such wrapper (and expected to raise);
     without it, that is a guest agent that does not answer. answer: stdout is the wrapper's
@@ -95,10 +107,17 @@ def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
     Without answer both are decoded leniently, undecodable UTF-8 replaced. A wrapper the Host
     stopped waiting for has no output: (124, "", "", False). stdin: bytes the wrapper reads on
     its standard input (guest-exec's input-data), which never become a process argument."""
+    deadline = time.monotonic() + wait
+    gone = (124, "", "", False)
+    limits = _within(deadline)
+    if limits is None:
+        return gone
     given = {"input-data": base64.b64encode(stdin).decode()} if stdin is not None else {}
     r = _command(ctx, {"execute": "guest-exec", "arguments": {
-        "path": wrapper, "arg": argv, **given, "capture-output": True}})
+        "path": wrapper, "arg": argv, **given, "capture-output": True}}, *limits)
     if r.returncode != 0:
+        if time.monotonic() >= deadline:
+            return gone
         if missing and "No such file or directory" in r.stderr:
             missing()
         die(f"{ctx}: the guest agent does not answer (" + clean(r.stderr.strip(), False)[:200] + ")", 4,
@@ -109,14 +128,23 @@ def execute(ctx, wrapper, argv, wait, *, missing=None, answer=None, stdin=None):
         pid = None
     if type(pid) is not int:
         die(f"{ctx}: unexpected answer from the guest agent", 4, error="guest_agent_unavailable", vm=ctx)
-    deadline, pause = time.monotonic() + wait, 0.2
+    pause = 0.2
     while True:
-        res = agent(ctx, {"execute": "guest-exec-status", "arguments": {"pid": pid}})
+        limits = _within(deadline)
+        if limits is None:
+            return gone
+        try:
+            res = agent(ctx, {"execute": "guest-exec-status", "arguments": {"pid": pid}}, *limits)
+        except Fail:
+            if time.monotonic() >= deadline:
+                return gone
+            raise
         if isinstance(res, dict) and res.get("exited") is True:
             break
-        if time.monotonic() > deadline:
-            return 124, "", "", False
-        time.sleep(pause)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return gone
+        time.sleep(min(pause, left))
         pause = min(pause * 2, 2)
     code = 124 if res.get("signal") is not None else res.get("exitcode")
     truncated = bool(res.get("out-truncated") or res.get("err-truncated"))

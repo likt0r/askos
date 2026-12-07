@@ -1488,7 +1488,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": null
  },
@@ -1508,7 +1509,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": null
  },
@@ -1530,7 +1532,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": null
  },
@@ -1550,7 +1553,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": "lab"
  },
@@ -1568,7 +1572,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": "lab"
  },
@@ -1592,7 +1597,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": null
  },
@@ -1614,7 +1620,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": null
  },
@@ -1634,7 +1641,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": "lab"
  },
@@ -1652,7 +1660,8 @@
    "allowlist",
    "vmAllowlist",
    "forbids",
-   "alerts"
+   "alerts",
+   "pairings"
   ],
   "vm": "lab"
  },
