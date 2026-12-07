@@ -31,12 +31,12 @@ and the wakes find it, so `starting` and `not_responding` (responding.py) follow
 limit, not a single failed look. The first to find a VM not responding, watch or a wake,
 records the incident's Activity entry (actor `watch` for watch); a VM that starts is asked
 at once. In the same round, for a running VM whose Orca answers, watch reads its Paired
-devices through the guest agent and compares them with those it saw last in that start
-(pairings.watched): a device that paired or is gone gets an Activity entry (actor `watch`),
-at most a round after it happened. Activity, Alerts, held destinations and GitHub tokens
-come from following the journald namespace agentbox, Build lines from following the
-agentbox-build@ units' journal; after a follower restarts it continues after the last entry
-it saw.
+devices through the guest agent and compares them with those it saw last, also in an
+earlier start (pairings.watched): a device that paired or is gone gets an Activity entry
+(actor `watch`), at most a round after it happened. Activity, Alerts, held destinations and
+GitHub tokens come from following the journald namespace agentbox, Build lines from
+following the agentbox-build@ units' journal; after a follower restarts it continues after
+the last entry it saw.
 
 Nothing secret leaves: the entries are cleaned like `agentbox activity` and
 `agentbox build-log` clean them, and every string of every line passes through the
@@ -221,7 +221,7 @@ class Poller:
             # the poll)
             starts = responding.starts()
             changed = False
-            answering = []                      # (name, start) of the VMs whose Orca answered
+            answering = []                      # the VMs whose Orca answered
             for name in running:
                 start = starts.get(name)
                 try:
@@ -254,14 +254,14 @@ class Poller:
                         if kept or before is None or any(before.get(k) != after[k]
                                                          for k in ("start", "orca", "guest_agent")):
                             changed = True
-                if seen and seen["orca"] and start is not None:
-                    answering.append((name, start))
+                if seen and seen["orca"]:
+                    answering.append(name)
             if changed:
                 self.wake.set()
             # the Paired devices after every VM's look: they are news for Activity only, and the
             # objects go out without waiting for them
-            for name, start in answering:
-                self.look_at_devices(name, start)
+            for name in answering:
+                self.look_at_devices(name)
             # a start whose time limit runs out before the next round is looked at right
             # after it: until a look after the limit fails, it stays `starting` (judge)
             limit, now = responding.wake_seconds(), responding.clock()
@@ -269,12 +269,12 @@ class Poller:
             self.look.wait(min([AGENTS, *due]))
             self.look.clear()
 
-    def look_at_devices(self, name, start):
-        """The Paired devices of the VM's start against those seen last: a device that paired or
-        is gone gets its Activity entry (pairings.watched). A look that fails records nothing and
-        keeps what was seen; watch says why once, until a look succeeds or fails otherwise."""
+    def look_at_devices(self, name):
+        """The VM's Paired devices against those seen last: a device that paired or is gone gets
+        its Activity entry (pairings.watched). A look that fails records nothing and keeps what
+        was seen; watch says why once, until a look succeeds or fails otherwise."""
         try:
-            pairings.watched(name, start, ACTOR)
+            pairings.watched(name, ACTOR)
             problem = None
         except Fail as f:
             problem = f.message.strip().removeprefix(f"{name}: ")

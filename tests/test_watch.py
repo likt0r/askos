@@ -1769,13 +1769,13 @@ PHONE, LAPTOP, TABLET = device("phone-1", "Pixel"), device("laptop-1", "ThinkPad
 
 class PairedDevicesTest(WatchTest):
     """#237: watch compares the Paired devices of each running VM whose Orca answers with those it
-    saw last in that start (pairings.watched), through the guest agent (fake_virsh.py's
+    saw last, also in an earlier start (pairings.watched), through the guest agent (fake_virsh.py's
     guest-devices.json), and records a device that paired or is gone. A look is over once the next
     has begun (looked): they come one after the other."""
 
     qemu, observer, looks, more_looks, actions = (RespondingTest.qemu, RespondingTest.observer, RespondingTest.looks,
                                                   RespondingTest.more_looks, RespondingTest.actions)
-    hold, in_background = RespondingTest.hold, RespondingTest.in_background
+    hold, in_background, polled = RespondingTest.hold, RespondingTest.in_background, RespondingTest.polled
 
     def setUp(self):
         super().setUp()
@@ -1839,10 +1839,9 @@ class PairedDevicesTest(WatchTest):
         self.start()
         self.looked()
         self.assertEqual(self.changes(), [])
-        seen = self.seen()
-        self.assertEqual(seen["start"].rpartition(":")[0], fake_proc.BOOT_ID)
-        self.assertEqual(seen["devices"], {"phone-1": {"name": "Pixel", "scope": "mobile", "observer": False},
-                                           "laptop-1": {"name": "ThinkPad", "scope": "mobile", "observer": False}})
+        self.assertEqual(self.seen(), {"devices": {
+            "phone-1": {"name": "Pixel", "scope": "mobile", "observer": False},
+            "laptop-1": {"name": "ThinkPad", "scope": "mobile", "observer": False}}})
 
     def test_a_device_that_pairs_and_one_that_goes_are_recorded_once(self):
         self.paired(PHONE)
@@ -1895,14 +1894,17 @@ class PairedDevicesTest(WatchTest):
         self.assertEqual([i for _, _, i in self.changes()], [f"dev-{n:02}" for n in range(11, -1, -1)])
 
     def test_the_observer_has_no_entry_also_when_it_pairs_again(self):
-        """The Host's own device has its own entry (`observe`); after `observe` it pairs under a new
-        id and its old one stays in Orca's list: neither is a device that paired."""
+        """The Host's own device has its own entry (`observe`); after `observe`, also in a later
+        start of the VM, it pairs under a new id and its old one stays in Orca's list: neither is
+        a device that paired, and the old one is no device gone when it leaves the list."""
         self.observer()
         self.observer_names("obs-1")
         self.paired(device("obs-1", "titan", "runtime"), PHONE)
         self.start()
         self.looked()
         self.assertEqual(self.seen()["devices"]["obs-1"]["observer"], True)
+        self.qemu("work", 2)
+        self.looked()
         self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
                       responses=[orca_journal(f"Pairing: {OLD_CODE}")])
         code, _, err = self.run_agentbox("observe", "work")
@@ -1915,6 +1917,10 @@ class PairedDevicesTest(WatchTest):
         self.paired(*self.registry()["work"], LAPTOP)
         self.looked()
         self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1")])
+        self.paired(*[d for d in self.registry()["work"] if d["id"] != "obs-1"])
+        self.looked()
+        self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1")])
+        self.assertNotIn("obs-1", self.seen()["devices"])
 
     def test_a_revoke_records_no_device_gone_and_one_that_pairs_after_it_is(self):
         """Revoke pairings says that every device is gone (its own entry); the Observer pairs again
@@ -2081,28 +2087,32 @@ class PairedDevicesTest(WatchTest):
         self.looked()
         self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1")])
 
-    def test_a_vm_that_starts_again_begins_with_a_new_set(self):
-        """Its first look in the new start only keeps what it sees. While the lock of a revoke or
-        `observe` is held, watch does not look at the devices (and so takes both changes
-        together here)."""
+    def test_a_vm_that_starts_again_is_compared_with_what_was_seen_before(self):
+        """What watch saw stays across starts of the VM: a connection to Orca wakes it, so a device
+        that pairs while the VM is stopped or in the first moments of its next start, before
+        watch's first look in it, is recorded, and so is one that went meanwhile. While the lock
+        of a revoke or `observe` is held, watch does not look at the devices: here, until every
+        change is made."""
         self.observer()
         self.paired(PHONE)
         self.start()
         self.looked()
-        first = self.seen()["start"]
+        priv = {"state": "shut off", "managed_save": True}
         with self.holding():
-            self.qemu("work", 10)
-            self.paired(LAPTOP)
             listed = self.device_looks()
+            self.scenario(vms={"priv": priv, "work": {"state": "shut off"}}, systemctl_units=UNITS)
+            fake_proc.gone(self.root, "work")
+            self.polled()
+            self.paired(LAPTOP)
+            self.qemu("work", 2)
+            self.scenario(vms={"priv": priv}, systemctl_units=UNITS)
             self.more_looks(3)
+            self.paired(LAPTOP, TABLET)
             self.assertEqual(self.device_looks(), listed)
         self.looked()
-        self.assertNotEqual(self.seen()["start"], first)
-        self.assertEqual(list(self.seen()["devices"]), ["laptop-1"])
-        self.assertEqual(self.changes(), [])
-        self.paired(LAPTOP, TABLET)
-        self.looked()
-        self.assertEqual(self.changes(), [("pairing.device-added", "work", "tablet-1")])
+        self.assertEqual(self.changes(), [("pairing.device-added", "work", "tablet-1"),
+                                          ("pairing.device-added", "work", "laptop-1"),
+                                          ("pairing.device-removed", "work", "phone-1")])
 
     def test_no_pairing_code_or_token_in_an_entry(self):
         """An entry carries the device's id, name and scope, nothing else of the registry. What

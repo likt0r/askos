@@ -197,7 +197,7 @@ class PairingsTest(ActivityTest):
         new. A revoke the VM refuses leaves what watch saw."""
         seen = self.path("var/lib/agentbox/paired-devices-work.json")
         with open(seen, "w") as f:
-            json.dump({"start": None, "devices": {"phone-1": {"name": "Pixel", "scope": "mobile", "observer": False}}}, f)
+            json.dump({"devices": {"phone-1": {"name": "Pixel", "scope": "mobile", "observer": False}}}, f)
         self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"exitcode": 1, "stderr": "boom"}])
         self.assertEqual(self.run_agentbox("revoke-pairings", "work", "--confirm=work")[0], 6)
         with open(seen) as f:
@@ -208,7 +208,7 @@ class PairingsTest(ActivityTest):
         code, _, err = self.run_agentbox("revoke-pairings", "work", "--confirm=work")
         self.assertEqual((code, err), (0, ""))
         with open(seen) as f:
-            self.assertEqual(json.load(f), {"start": None, "devices": {}})
+            self.assertEqual(json.load(f), {"devices": {}})
 
     def test_revoke_all_fails_when_the_vm_cannot(self):
         self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"exitcode": 1, "stderr": "boom"}])

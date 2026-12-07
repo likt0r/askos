@@ -18,12 +18,13 @@ orca-e2ee-keypair.json next to it. So:
 
 `agentbox watch` compares the list with the one it saw last (watched()), for each running VM
 whose Orca answers, and records a device that paired or is gone in Activity. What it saw is kept
-per VM for its current start (footprint.paired_devices_file), so a restarted watch compares with
-it too, and a VM that starts again begins with a new one: that first look records nothing. The
-Observer is compared by its id like any device but has no entry: it has its own (`observe`). A
-revoke and `observe` hold the file's lock while they change the devices, and watch skips a VM
-whose lock is held; a revoke leaves the set empty, so its devices gone have no entries of their
-own and a device that pairs after it has one.
+per VM (footprint.paired_devices_file), across restarts of watch and starts of the VM: a VM
+wakes on a connection to Orca, so a device that pairs before watch's first look in a start is
+recorded all the same. Only the first look at a VM, with no set yet, records nothing. The
+Observer is compared by its id like any device but has no entry, also under an id it had
+before: it has its own (`observe`). A revoke and `observe` hold the file's lock while they
+change the devices, and watch skips a VM whose lock is held; a revoke leaves the set empty, so
+its devices gone have no entries of their own and a device that pairs after it has one.
 
 Pairing codes never leave this module: the new code is only used to re-pair the
 Observer, and every message passes through sanitize.clean.
@@ -36,7 +37,7 @@ import re
 import subprocess
 import sys
 
-from . import activity, footprint, guest, lifecycle, responding, state_files, times
+from . import activity, footprint, guest, lifecycle, state_files, times
 from .commands import Result, declare
 from .errors import Fail, die
 from .registry import check
@@ -111,10 +112,10 @@ def devices(ctx):
 
 # --- what watch saw ---------------------------------------------------------------------
 
-def _seen(rec, start_id):
-    """The devices of the file's record {id: {"name", "scope", "observer"}} when it belongs to
-    this start, else None (no set to compare with)."""
-    if not isinstance(rec, dict) or rec.get("start") != start_id or not isinstance(rec.get("devices"), dict):
+def _seen(rec):
+    """The devices of the file's record {id: {"name", "scope", "observer"}}, or None (no set to
+    compare with)."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("devices"), dict):
         return None
     out = {}
     for i, d in rec["devices"].items():
@@ -124,26 +125,30 @@ def _seen(rec, start_id):
     return out
 
 
-def _keep(ctx, start_id, seen):
-    state_files.write_json(footprint.paired_devices_file(ctx), {"start": start_id, "devices": seen}, indent=None)
+def _keep(ctx, seen):
+    state_files.write_json(footprint.paired_devices_file(ctx), {"devices": seen}, indent=None)
 
 
-def watched(ctx, start, actor):
-    """watch's look at the Paired devices of the VM's start `start` (responding.Start): a device
-    that paired since its last look in this start, or is gone, gets an Activity entry (kind
-    `pairing`), at most MAX_ENTRIES per look, the Observer none. The first look in a start only
-    keeps what it saw. The set is written before the entries, so a device is recorded once, and
-    none while the file cannot be written. Nothing when a revoke or `observe` holds the file's
-    lock; a list that cannot be read raises, and the set stays."""
+def watched(ctx, actor):
+    """watch's look at the Paired devices of the running VM: a device that paired since its last
+    look, also in an earlier start of the VM, or is gone, gets an Activity entry (kind
+    `pairing`), at most MAX_ENTRIES per look, the Observer none. The first look at the VM (no
+    set yet) only keeps what it saw. The set is written before the entries, so a device is
+    recorded once, and none while the file cannot be written. Nothing when a revoke or
+    `observe` holds the file's lock; a list that cannot be read raises, and the set stays."""
     path = footprint.paired_devices_file(ctx)
     with state_files.locked_unless_held(path) as free:
         if not free:
             return
         rows, _ = devices(ctx)
-        now = {d["id"]: {"name": d["name"], "scope": d["scope"], "observer": d["observer"]} for d in rows}
-        before = _seen(state_files.json_object(path), start.id)
+        before = _seen(state_files.json_object(path))
+        was = before or {}
+        # an id that was the Observer stays one: the Host pairs again under a new id (observe),
+        # and its old one may stay in Orca's list
+        now = {d["id"]: {"name": d["name"], "scope": d["scope"],
+                         "observer": d["observer"] or was.get(d["id"], {}).get("observer", False)} for d in rows}
         if before is None:
-            _keep(ctx, start.id, now)
+            _keep(ctx, now)
             return
         changes = ([("added", i) for i, d in now.items() if i not in before and not d["observer"]]
                    + [("removed", i) for i, d in before.items() if i not in now and not d["observer"]])
@@ -154,7 +159,7 @@ def watched(ctx, start, actor):
             else:
                 kept[i] = before[i]
         if kept != before:
-            _keep(ctx, start.id, kept)
+            _keep(ctx, kept)
         for change, i in changes[:MAX_ENTRIES]:
             if change == "added":
                 activity.record("pairing", "pairing.device-added", "Device paired with Orca: "
@@ -226,9 +231,8 @@ def revoke_all(parsed, say):
                 vm=ctx)
         # every device is gone, which this command's entry says: watch compares the next list with
         # none. Bookkeeping only: a file that cannot be written is reported, the revoke goes on
-        start = responding.start(ctx)
         try:
-            _keep(ctx, start and start.id, {})
+            _keep(ctx, {})
         except Fail as f:
             print(f"agentbox: {f.message.strip()}", file=sys.stderr, flush=True)
         say(f"{ctx}: all pairings revoked, Orca has a new identity; every device must pair again")

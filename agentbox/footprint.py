@@ -122,8 +122,8 @@ def wakes_file(name):
 
 
 def paired_devices_file(name):
-    """The Paired devices `watch` last saw in the VM's current start, which it compares the next
-    list with (pairings.watched)."""
+    """The Paired devices `watch` last saw in the VM, in this start or an earlier one, which it
+    compares the next list with (pairings.watched)."""
     return os.path.join(host_paths.STATE, f"paired-devices-{name}.json")
 
 

@@ -396,11 +396,13 @@ flowchart LR
   Revoking needs `--confirm <vm>`; the Control Room's pair action needs `confirm: true`.
   A device pairs inside Orca, so the Host learns of it from `agentbox watch`: every 15 s, with the
   agents, it reads the list of each running VM whose Orca answers and compares it with the one it
-  saw last in that VM's start (`/var/lib/agentbox/paired-devices-<vm>.json`, kept across a restart
-  of `watch`). A device that paired or is gone is recorded in Activity (see
-  [Activity](#activity)); the first look in a start only keeps what it sees, so a device that
-  pairs while the VM starts, before that look, has no entry. A look that fails records nothing
-  and keeps what was seen.
+  saw last (`/var/lib/agentbox/paired-devices-<vm>.json`, kept across restarts of `watch` and
+  starts of the VM). A device that paired or is gone is recorded in Activity (see
+  [Activity](#activity)), also one that paired or went while the VM was stopped or before the
+  first look in its start: a connection to Orca wakes the VM, so whoever has a Pairing code can
+  start it and pair at once, and Orca keeps its devices across starts. Only the first look at a
+  VM with no list seen yet (a new VM, or one `watch` has never looked at) keeps what it sees and
+  records nothing. A look that fails records nothing and keeps what was seen.
 - `agentbox import <vm> <folder> [<target>]` copies a folder of the Host into a VM, unpacked
   under `~/code` on its Data disk ([ADR
   0015](docs/adr/0015-folders-go-into-a-vm-as-a-read-only-tar-disk.md)). The Host packs it
@@ -2380,7 +2382,7 @@ laptops.
   layer here, and so does a Pairing code to whoever gets it ([VMs](#vms),
   [Pairing Orca](README.md#pairing-orca)); attacks on the laptops are outside the threat model.
   Mitigation: `agentbox watch` records a device that pairs in Activity, at most a round later
-  (not one that pairs before its first look in the VM's start); `agentbox revoke-pairings` gives
+  (not one that pairs before its first look at the VM); `agentbox revoke-pairings` gives
   the VM's Orca a new identity, and every device must pair again. The list `watch` compares
   comes from the VM (`orca-devices.json`, which anything in the VM can rewrite), so a process
   in the VM can hide a device's entry, or delay it: `watch` records at most ten changes per
