@@ -525,6 +525,11 @@ class DeleteTest(VmsTest):
         self.ok("delete", "lab", "--confirm", "lab")
         self.assertFalse(self.exists("var/lib/agentbox/wakes-lab.json"))
 
+    def test_the_paired_devices_watch_saw_go_with_the_vm(self):
+        self.write("var/lib/agentbox/paired-devices-lab.json", '{"start": null, "devices": {}}\n')
+        self.ok("delete", "lab", "--confirm", "lab")
+        self.assertFalse(self.exists("var/lib/agentbox/paired-devices-lab.json"))
+
     def test_the_last_container_image_cleanup_outcome_goes_with_the_vm(self):
         self.write("var/lib/agentbox/container-image-cleanup-lab.json", '{"error": "guest_agent_unavailable"}\n')
         self.write("var/lib/agentbox/container-image-cleanup-priv.json", '{"error": "guest_agent_unavailable"}\n')

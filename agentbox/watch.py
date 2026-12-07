@@ -1,8 +1,9 @@
 """`agentbox watch`: what happens on the Host, as one JSON line per event on stdout.
 
 The Control Room's backend runs it once through sudo and feeds every connected
-browser from it (Server-Sent Events). It changes nothing but a VM's wakes file, and
-records Activity only for a VM it finds not responding (responding.py).
+browser from it (Server-Sent Events). It changes nothing but a VM's wakes file and the
+Paired devices it saw last, and records Activity only for a VM it finds not responding
+(responding.py) and for a device that paired with a VM's Orca or is gone (pairings.py).
 Each line is {"event": <name>, "time": <ISO time>, "data": {...}}:
 
   vms          every VM as `agentbox describe --json` shows it, and broken records;
@@ -29,9 +30,13 @@ that) goes into the VM's wakes file for its start, where describe, a watch start
 and the wakes find it, so `starting` and `not_responding` (responding.py) follow the time
 limit, not a single failed look. The first to find a VM not responding, watch or a wake,
 records the incident's Activity entry (actor `watch` for watch); a VM that starts is asked
-at once. Activity, Alerts, held destinations and GitHub tokens come from following
-the journald namespace agentbox, Build lines from following the agentbox-build@ units'
-journal; after a follower restarts it continues after the last entry it saw.
+at once. In the same round, for a running VM whose Orca answers, watch reads its Paired
+devices through the guest agent and compares them with those it saw last in that start
+(pairings.watched): a device that paired or is gone gets an Activity entry (actor `watch`),
+at most a round after it happened. Activity, Alerts, held destinations and GitHub tokens
+come from following the journald namespace agentbox, Build lines from following the
+agentbox-build@ units' journal; after a follower restarts it continues after the last entry
+it saw.
 
 Nothing secret leaves: the entries are cleaned like `agentbox activity` and
 `agentbox build-log` clean them, and every string of every line passes through the
@@ -50,7 +55,7 @@ import threading
 import time
 
 from . import activity, build_record, describe, footprint, host_units, hostfacts, images, journal_follow, lifecycle
-from . import maintenance, paths, registry, responding, times
+from . import maintenance, pairings, paths, registry, responding, times
 from .commands import declare, json_line
 from .errors import Fail
 from .sanitize import PAIR_ANY, SECRET, entry as journal_entry, field
@@ -64,7 +69,7 @@ MAX_BATCH = 200                      # Build lines per build-log event; more: tr
 BUILD_UNIT = re.compile(host_units.instance_pattern(host_units.BUILD, "([a-z0-9-]{1,32})"))
 BUILD_UNITS = host_units.instance(host_units.BUILD, "*")     # journalctl --unit= of every Build
 GITHUB_ACTIONS = {"github.token": "issued", "github.refused": "refused", "github.error": "error"}
-ACTOR = "watch"                      # of the entry of a VM watch found not responding
+ACTOR = "watch"                      # of the entries watch records
 
 _lock = threading.Lock()             # stdout (never in a signal handler: _stop)
 
@@ -146,6 +151,7 @@ class Poller:
         self.agents = {}             # name -> {state: count} or None
         self.answers = {}            # name -> its last look (responding.look), at which start, first failure
         self.unkept = {}             # name -> why its last look is not in its wakes file
+        self.devices_unknown = {}    # name -> why its last look at its Paired devices failed
         self.backing = describe.Backing()
         self.triggers = describe.Triggers()
         self.wake = threading.Event()
@@ -203,7 +209,8 @@ class Poller:
         """Whether Orca answers and the agent states it reports (slow, so apart from the
         poll), for the VMs libvirt reports as running; when Orca does not answer, whether
         the guest agent does. What is news goes into the VM's wakes file, with the
-        incident's Activity entry when the VM does not respond (responding.py)."""
+        incident's Activity entry when the VM does not respond (responding.py). Then the
+        Paired devices of each VM whose Orca answered (look_at_devices), one after the other."""
         while True:
             with self.lock:
                 running = [n for n, st in self.states.items() if st in responding.STATES]
@@ -214,6 +221,7 @@ class Poller:
             # the poll)
             starts = responding.starts()
             changed = False
+            answering = []                      # (name, start) of the VMs whose Orca answered
             for name in running:
                 start = starts.get(name)
                 try:
@@ -246,14 +254,35 @@ class Poller:
                         if kept or before is None or any(before.get(k) != after[k]
                                                          for k in ("start", "orca", "guest_agent")):
                             changed = True
+                if seen and seen["orca"] and start is not None:
+                    answering.append((name, start))
             if changed:
                 self.wake.set()
+            # the Paired devices after every VM's look: they are news for Activity only, and the
+            # objects go out without waiting for them
+            for name, start in answering:
+                self.look_at_devices(name, start)
             # a start whose time limit runs out before the next round is looked at right
             # after it: until a look after the limit fails, it stays `starting` (judge)
             limit, now = responding.wake_seconds(), responding.clock()
             due = [s.at + limit + 0.5 - now for n, s in starts.items() if n in running and s.at + limit > now]
             self.look.wait(min([AGENTS, *due]))
             self.look.clear()
+
+    def look_at_devices(self, name, start):
+        """The Paired devices of the VM's start against those seen last: a device that paired or
+        is gone gets its Activity entry (pairings.watched). A look that fails records nothing and
+        keeps what was seen; watch says why once, until a look succeeds or fails otherwise."""
+        try:
+            pairings.watched(name, start, ACTOR)
+            problem = None
+        except Fail as f:
+            problem = f.message.strip().removeprefix(f"{name}: ")
+        except Exception as e:                  # one VM must not stop the others
+            problem = type(e).__name__
+        if problem is not None and problem != self.devices_unknown.get(name):
+            warn(f"{name}: Paired devices unknown ({problem})")
+        self.devices_unknown[name] = problem
 
     def keep(self, name, start, seen):
         """A look at the VM's start into its wakes file, with the incident's entry when the

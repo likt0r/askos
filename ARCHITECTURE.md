@@ -394,6 +394,13 @@ flowchart LR
   stops Orca, deletes both files and starts it: a new identity, every device must pair again;
   the Host then re-pairs as Observer with the new Pairing code, which it never prints or logs.
   Revoking needs `--confirm <vm>`; the Control Room's pair action needs `confirm: true`.
+  A device pairs inside Orca, so the Host learns of it from `agentbox watch`: every 15 s, with the
+  agents, it reads the list of each running VM whose Orca answers and compares it with the one it
+  saw last in that VM's start (`/var/lib/agentbox/paired-devices-<vm>.json`, kept across a restart
+  of `watch`). A device that paired or is gone is recorded in Activity (see
+  [Activity](#activity)); the first look in a start only keeps what it sees, so a device that
+  pairs while the VM starts, before that look, has no entry. A look that fails records nothing
+  and keeps what was seen.
 - `agentbox import <vm> <folder> [<target>]` copies a folder of the Host into a VM, unpacked
   under `~/code` on its Data disk ([ADR
   0015](docs/adr/0015-folders-go-into-a-vm-as-a-read-only-tar-disk.md)). The Host packs it
@@ -1708,8 +1715,9 @@ run at once.
 Everything the unprivileged backend cannot see comes from one root helper, `agentbox watch`,
 which the backend starts once through sudo for all clients and starts again when it ends (1 s
 to 60 s apart). It writes one JSON line per event, and changes nothing but what it learns
-about a VM's answers (the VM's wakes file) and records Activity only for a VM it finds not
-responding (see Activity): VM objects
+about a VM's answers (the VM's wakes file) and the Paired devices it saw last, and records
+Activity only for a VM it finds not responding and for a device that paired with a VM's Orca or
+is gone (see Activity): VM objects
 (`agentbox describe --json`: state, agents, whether the VM answers and its failed wakes,
 System disk and its Build, Image and pin, SSH access, devices on the Orca port and the SSH
 port from the `agentbox-gui-<vm>@` and `agentbox-ssh-<vm>@` instances, by address and kind)
@@ -1905,6 +1913,16 @@ One timeline of what happened on the Host and who caused it, kept in journald
   while it waited), its own entry says who caused the start. So is every wake that gives up
   while the wakes file cannot be written, as before it existed; `watch` then records no
   entry, since it could not tell that it recorded one already.
+- A device that paired with a VM's Orca or is gone from its Paired devices
+  (`pairing.device-added`, `pairing.device-removed`, kind `pairing`, actor `watch`) is recorded
+  by `watch`, at most one round (15 s) after it happened, with the device's id, name and
+  scope, never a Pairing code or token: one entry per device, at most ten per VM and look, the
+  rest with the next look. The Observer has none (`observe` is its entry), also when it pairs
+  again under a new id. A Revoke pairings records no device gone (its own entry says that every
+  device is): the revoke and `observe` hold a lock while they change the devices, `watch` does
+  not look at that VM meanwhile, and after a revoke it compares with no device, so a device that
+  pairs right after it is recorded. The set seen is written before the entries, so a device is
+  recorded once, and none while that file cannot be written.
 - `agentbox activity` merges those entries with Alerts from the proxy log, GitHub tokens
   issued or refused from the token service's log and the requests of the Anthropic route (kind
   `claude`), filtered by kind, VM, time and text. The route logs one line per request, never
@@ -2361,8 +2379,9 @@ laptops.
 - **A paired device has the VM.** Orca gives a Paired device full access to its VM, past every
   layer here, and so does a Pairing code to whoever gets it ([VMs](#vms),
   [Pairing Orca](README.md#pairing-orca)); attacks on the laptops are outside the threat model.
-  Mitigation: `agentbox revoke-pairings` gives the VM's Orca a new identity, and every device
-  must pair again.
+  Mitigation: `agentbox watch` records a device that pairs in Activity, at most a round later
+  (not one that pairs before its first look in the VM's start); `agentbox revoke-pairings` gives
+  the VM's Orca a new identity, and every device must pair again.
 - **Activity is only as trustworthy as its writers** ([Activity](#activity)). Root and members
   of `agentbox-journal` (the members of `libvirt`, Host admins in effect) can write any command
   entry. A compromised proxy or token service can still write false lines for its own VM, and

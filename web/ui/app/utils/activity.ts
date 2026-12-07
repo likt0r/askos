@@ -178,6 +178,14 @@ const flagged = (name: string, key: string, other: string): Sentence => (p, tr) 
 /** A step of the Maintenance window: done, or failed (the failure's own words follow). */
 const step = (key: string): Sentence => (_p, tr, e) => say(tr, e.outcome === 'failed' ? `${key}Failed` : key)
 
+/** A device that paired with a VM's Orca or is gone (`agentbox watch`): by its name, or without one,
+ * with its scope and ID. */
+const device = (key: string): Sentence => (p, tr) => {
+  if (!has(p, 'id')) return null
+  const values = { id: p.id, name: p.name, scope: tr.t(p.scope === 'runtime' ? 'vm.pair.scopeRuntime' : 'vm.pair.scopeMobile') }
+  return say(tr, has(p, 'name') ? key : `${key}Unnamed`, values)
+}
+
 const NOT_RESPONDING: Record<string, string> = { 'system-not-booted': 'notRespondingSystem', 'orca-not-answering': 'notRespondingOrca' }
 
 export const SENTENCES: Record<string, Sentence> = {
@@ -250,6 +258,9 @@ export const SENTENCES: Record<string, Sentence> = {
   'observe': plain('observe'),
   'unpair': plain('unpair'),
   'revoke-pairings': plain('revokePairings'),
+  // `agentbox watch` compares a VM's Paired devices with those it saw last
+  'pairing.device-added': device('deviceAdded'),
+  'pairing.device-removed': device('deviceRemoved'),
   'regenerate': plain('regenerate'),
   'setup': plain('setup'),
   'set-settings': either('settings', 'setSettings', 'setSettingsAny'),

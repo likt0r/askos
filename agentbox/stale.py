@@ -61,6 +61,7 @@ ACTIONS = {
     "set-claude-token": (), "remove-claude-token": (), "sign-in-link": (),
     # a VM's Paired devices
     "observe": ("pairings",), "unpair": ("pairings",), "revoke-pairings": ("pairings",), "pair": (),
+    "pairing.device-added": ("pairings",), "pairing.device-removed": ("pairings",),
     # the Settings
     "set-settings": ("settings",),
     # the Host

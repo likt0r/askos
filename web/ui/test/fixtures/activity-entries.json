@@ -3377,6 +3377,56 @@
   "vm": "priv"
  },
  {
+  "action": "pairing.device-added",
+  "actor": "test",
+  "code": "pairing.device-added",
+  "description": "Device paired with Orca: ThinkPad (laptop-1, mobile)",
+  "kind": "pairing",
+  "outcome": "ok",
+  "params": {
+   "id": "laptop-1",
+   "name": "ThinkPad",
+   "scope": "mobile"
+  },
+  "stale": [
+   "pairings"
+  ],
+  "vm": "work"
+ },
+ {
+  "action": "pairing.device-added",
+  "actor": "test",
+  "code": "pairing.device-added",
+  "description": "Device paired with Orca: no name (tablet-1, runtime)",
+  "kind": "pairing",
+  "outcome": "ok",
+  "params": {
+   "id": "tablet-1",
+   "scope": "runtime"
+  },
+  "stale": [
+   "pairings"
+  ],
+  "vm": "work"
+ },
+ {
+  "action": "pairing.device-removed",
+  "actor": "test",
+  "code": "pairing.device-removed",
+  "description": "Paired device gone from Orca: Pixel (phone-1, mobile)",
+  "kind": "pairing",
+  "outcome": "ok",
+  "params": {
+   "id": "phone-1",
+   "name": "Pixel",
+   "scope": "mobile"
+  },
+  "stale": [
+   "pairings"
+  ],
+  "vm": "work"
+ },
+ {
   "action": "pause",
   "actor": "test",
   "code": "pause",

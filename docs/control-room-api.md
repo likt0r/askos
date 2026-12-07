@@ -606,6 +606,7 @@ first:
 | `claude.refused` | `reason` (a stable code, below), `method` and `path` (`path-not-allowed`), `message` (the route's text, English) |
 | `claude.error` | `message` (the route's own error, English) |
 | `wake.not-responding` | `reason` |
+| `pairing.device-added`, `pairing.device-removed` | `id`, `name` (when the device has one), `scope` (`mobile`, `runtime`) of a device that paired with the VM's Orca or is gone from its Paired devices, as `GET /vms/<vm>/pairings` lists it; recorded by `agentbox watch` (kind `pairing`, actor `watch`), one entry per device, at most ten per VM and look (the rest with its next look, 15 s later); none for the Observer, and none for the devices a Revoke pairings removes (its own entry says so) |
 | `reset.automatic`, `reset.postponed`, `reset.failed` | `reason`; onto a newer Build also `image`, `build` |
 | `reset.update` | `image`; done: `build`, `started`; failed: `running`; never begun: `skipped`, `failed_builds` |
 | `build.ok` | `image`, `build`, `release`, `recipe_sha256` (for a Recipe Build), `removed` (old Builds), `reason` |

@@ -371,6 +371,12 @@
     "pairings"
    ],
    "pair": [],
+   "pairing.device-added": [
+    "pairings"
+   ],
+   "pairing.device-removed": [
+    "pairings"
+   ],
    "pause": [],
    "recipe.remove": [
     "images",
