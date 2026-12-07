@@ -329,7 +329,8 @@ Signals are strong is unknown then, and the proxy lets nothing through until it 
 Control Room never passes `--force`. A destination that is not allowed is not refused at
 once: the proxy holds the connection for up to `hold_seconds` (30 s by default, or the VM's own,
 `agentbox set-hold-time <vm> <seconds>`, also on the VM's page), the Control Room notifies you
-(“<vm> wants <domain>”), and “Allow…” in the VM's blocked list, or `agentbox allow`, lets the waiting connection
+(“<vm> wants <domain>”), and “Allow…” in the VM's blocked list, which a click on the notification
+opens with the destination's Allow dialog, or `agentbox allow`, lets the waiting connection
 through; `agentbox blocked <vm>` marks it `HELD until …`.
 A program with a shorter timeout of its own gives up earlier and gets through when it tries
 again. Destinations with strong Signals or on the Watchlist are never held, and in Open web

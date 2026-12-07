@@ -66,11 +66,23 @@ export function useNotificationText() {
 }
 
 /** Shows the browser notification for each `notification` event (once per event, whatever
- * the preferences say about its kind). Call once, from the app shell. */
+ * the preferences say about its kind), and goes where one leads when it is clicked, also when the
+ * service worker focuses this window for it. Call once, from the app shell. */
 export function useNotificationListener() {
   ensureLoaded()
   const live = useLive()
+  const router = useRouter()
   const words = useNotificationText()
+  const go = (url: string) => { void router.push(url) }
+  const fromWorker = (event: MessageEvent) => {
+    const path = openedPath(event.data)
+    if (path) go(path)
+  }
+  const workers = typeof navigator !== 'undefined' && typeof navigator.serviceWorker?.addEventListener === 'function'
+    ? navigator.serviceWorker
+    : null
+  workers?.addEventListener('message', fromWorker)
+  onScopeDispose(() => workers?.removeEventListener('message', fromWorker))
   const off = live.on('notification', (data: unknown) => {
     if (!isNotificationEvent(data) || !isKnownKind(data.kind) || !prefs.value[data.kind]) return
     if (notificationPermission() !== 'granted') return      // not remembered: allowing it later shows the next one
@@ -79,7 +91,7 @@ export function useNotificationListener() {
     shown.push(key)
     if (shown.length > 200) shown.shift()
     const { title, body } = words(data)
-    void showBrowserNotification({ title, body, tag: key, url: notificationUrl(data) })
+    void showBrowserNotification({ title, body, tag: key, url: notificationUrl(data) }, go)
       .then((done) => {
         if (!done) forget(key)
       })

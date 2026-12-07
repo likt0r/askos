@@ -844,12 +844,22 @@ translation. Which kinds a browser shows is a per-browser preference kept by the
 | `kind` | `severity` | Extra fields | When |
 |---|---|---|---|
 | `alert` | critical | `domain`, `signals`; `paused: true` when the Alert paused the VM | every Alert, and again when it paused its VM (`alert_action`) |
-| `held` | warning | `domain`, `seconds` | the proxy holds a connection to a destination that is not allowed (`held` event); once a minute per VM and destination, at most 3 a minute per VM. The VM's blocked list has its "Allow…" |
+| `held` | warning | `domain`, `seconds` | the proxy holds a connection to a destination that is not allowed (`held` event); once a minute per VM and destination, at most 3 a minute per VM. A click opens the VM's blocked list with the destination's Allow dialog open (`/vms/<vm>/web?allow=<domain>`): the owner picks the duration and confirms; the notification itself has no action that allows anything |
 | `github-refused` | warning | `request`, `detail` (the token service's reason, English) | a GitHub token request was refused |
 | `build-failed` | warning | `image`, `build`, `detail` | a Build failed; the previous one stays in use |
 | `build-rejected` | critical | `image`, `build`, `detail` | a Build was discarded because a Safeguard was missing or weakened |
 | `host-reboot` | warning | `packages` | updates started to need a Host reboot (the disk passphrase must be entered at boot) |
 | `temperature` | warning | `reading`, `device`, `value`, `threshold` | a CPU, GPU or NVMe temperature reached its threshold (again after it was below) |
+
+A click on a notification focuses the Control Room window that showed it, or the one the service
+worker finds open, and takes it to the notification's page; without an open window the service
+worker opens one there. Only paths inside the Control Room are followed. The `domain` of a `held`
+notification comes from the VM's proxy line, so the UI trusts neither it nor the `allow` query of
+any link: the query takes only a domain in the form the proxy logs one (lowercase labels, at most
+253 characters), and that domain only picks a row of the VM's blocked list, read afresh. The Allow
+dialog opens as that row's "Allow…" opens it, with the dialog's own checks and the backend's; a
+domain that is not in the list, has no "Allow…" there (allowed by now, or the VM's own address) or
+is no domain, or a list that cannot be read, opens nothing, and the page says why. The query is dropped once handled.
 
 ## Serving the UI
 
