@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 import sys
+import unicodedata
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -265,15 +266,28 @@ class StatusTest(LifecycleTest):
         for ctx in ("work", "priv"):
             self.assertEqual((data[ctx]["agents"], data[ctx]["agents_unknown"]), ({}, True))
 
-    def test_json_agent_states_utf8_cannot_write_stay_escaped(self):
-        # the VM names its agents' states; a lone surrogate or a bidi mark ends neither command
-        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": "\ud800"}, {"state": "\u202eok"}]}]}})
+    def test_agent_states_are_cleaned(self):
+        # the VM names its agents' states: a lone surrogate or a bidi mark ends no command and
+        # reaches no terminal; a name that is empty once cleaned counts as "?"
+        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": "\ud800"}, {"state": "\u202eok"},
+                                                              {"state": "ok"}, {}]}]}})
         self.observer("work")
-        code, out, err = self.run_agentbox("status", "--json")
+        self.assertEqual(self.status()["work"]["agents"], {"?": "2", "ok": "2"})
+        code, out, err = self.run_agentbox("status")
         self.assertEqual((code, err), (0, ""))
-        self.assertNotIn("\u202e", out)
-        self.assertIn("\\u202e", out)
-        self.assertEqual(json.loads(out)["work"]["agents"], {"\ud800": "1", "\u202eok": "1"})
+        self.assertIn("?=2 ok=2", out)
+        self.assertEqual([c for c in out.replace("\n", "") if unicodedata.category(c) in ("Cc", "Cs", "Cf")], [])
+
+    def test_agent_state_names_are_one_short_line(self):
+        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": " \u2028 "}, {"state": " a\u2029\n b "},
+                                                              {"state": "w" * 300}]}]}})
+        self.observer("work")
+        self.assertEqual(self.status()["work"]["agents"], {"?": "1", "a b": "1", "w" * 256: "1"})
+
+    def test_agent_state_that_is_a_number(self):
+        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": 3}]}]}})
+        self.observer("work")
+        self.assertEqual(self.status()["work"]["agents"], {"3": "1"})
 
     def test_json_agent_without_state(self):
         self.scenario(orca={"work": {"worktrees": [{"agents": [{}]}]}})

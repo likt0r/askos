@@ -15,8 +15,8 @@ import subprocess
 import sys
 import time
 
-from . import activity, footprint, guest, hostfacts, images, paths, programs, registry, responding, settings, ssh_access
-from . import state_files, states, virsh
+from . import activity, footprint, guest, hostfacts, images, paths, programs, registry, responding, sanitize, settings
+from . import ssh_access, state_files, states, virsh
 from .commands import Result, declare, outcome
 from .registry import check
 from .errors import Fail, die
@@ -98,7 +98,10 @@ def orca_cli(ctx, *args, stdout=subprocess.PIPE, stderr=subprocess.PIPE):
 def agent_states(ctx):
     """Agent states according to Orca (its hooks in Claude, Codex, OpenCode) as
     {state: count} sorted by state, e.g. {"waiting": 2, "working": 1}; empty
-    when no agent runs; None when unknown (no Observer, Orca not answering)."""
+    when no agent runs; None when unknown (no Observer, Orca not answering).
+    The VM names the states, so each name is cleaned like all text from a VM, on
+    one line without leading or trailing blanks and at most sanitize.MAX_FIELD
+    characters; one that is empty then counts as "?"."""
     if not os.path.isdir(footprint.observer_dir(ctx)):
         return None
     r = orca_cli(ctx, "worktree", "ps", "--json", "--environment", ctx, stderr=subprocess.DEVNULL)
@@ -108,10 +111,14 @@ def agent_states(ctx):
         return None
     try:
         wts = json.loads(r.stdout)["result"]["worktrees"]
-        c = collections.Counter(a.get("state", "?") for w in wts for a in w.get("agents") or [])
-        return {str(k): v for k, v in sorted(c.items())}
+        c = collections.Counter(_state_name(a.get("state", "?")) for w in wts for a in w.get("agents") or [])
+        return dict(sorted(c.items()))
     except Exception:
         return None
+
+
+def _state_name(state):
+    return " ".join(sanitize.clean(str(state), False).split())[:sanitize.MAX_FIELD] or "?"
 
 
 def agents_json(states):
