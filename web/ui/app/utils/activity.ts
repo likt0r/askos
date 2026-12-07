@@ -197,6 +197,8 @@ export const SENTENCES: Record<string, Sentence> = {
     if (has(p, 'enabled')) return say(tr, on ? 'cleanupOn' : 'cleanupOff')
     return has(p, 'days') ? say(tr, 'cleanupDays', { days: p.days }) : say(tr, 'cleanupAny')
   },
+  'set-hold-time': either('seconds', 'setHoldTime', 'setHoldTimeAny'),
+  'unset-hold-time': plain('unsetHoldTime'),
   // the variables as NAME=value (not secret), all of them with replace (none: all removed)
   'set-env': (p, tr) => (flag(p, 'replace') ? (has(p, 'env') ? say(tr, 'replaceEnv', { env: p.env }) : say(tr, 'clearEnv'))
     : has(p, 'env') ? say(tr, 'setEnv', { env: p.env }) : null),

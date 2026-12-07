@@ -28,6 +28,12 @@ on again keeps the days. Whatever state the VM is in: nothing of the VM is touch
 it takes effect the next time the cleanup runs. A record without the two fields means
 on and 7 days, and only the field a call changes is written.
 
+`agentbox set-hold-time` gives a VM its own hold time (0 to list_records.MAX_HOLD_SECONDS
+seconds; 0 refuses at once), which wins over the Setting hold_seconds for that VM, and
+`unset-hold-time` removes it, so the Setting applies again. Both write only the record: the VM's
+proxy reads the field itself when the record changes, without a restart, whatever state the VM
+is in, for connections it holds from then on.
+
 `agentbox set-env`, `unset-env` and `env` change and show a VM's VM variables (vmenv.py):
 the record, then the file QEMU passes into the VM at its next start. The domain names that
 file and is not defined again, so a paused VM is not refused: it resumes with the variables
@@ -47,8 +53,8 @@ import sys
 import termios
 import time
 
-from . import activity, allowlist, footprint, generate, images, lifecycle, paths, registry, settings, state_files
-from . import options, ssh_access, states, times, virsh, vm_change, vmenv
+from . import activity, allowlist, footprint, generate, images, lifecycle, list_records, paths, registry, settings
+from . import options, ssh_access, state_files, states, times, virsh, vm_change, vmenv
 from .commands import Result, declare, outcome
 from .credentials import OWNER
 from .errors import Fail, die
@@ -339,6 +345,48 @@ def set_container_cleanup(parsed):
                    changed=changed)
 
 
+# --- set-hold-time, unset-hold-time --------------------------------------------
+
+def _hold_text(seconds):
+    """A VM's own hold time as people read it, None meaning none (the Setting applies)."""
+    if seconds is None:
+        return f"the Setting {list_records.HOLD_KEY}"
+    return "0 s (refused at once)" if seconds == 0 else f"{seconds} s"
+
+
+def _change_hold(name, seconds):
+    """Write the VM's own hold time (None: remove it); the outcome of set- and unset-hold-time."""
+    with vm_change.changing(name, registry_lock=True) as change:     # no regenerate reads a half-changed registry
+        before = registry.hold_seconds(change.before)
+        if seconds == before:
+            activity.unchanged()
+        else:
+            rec = {k: v for k, v in change.before.items() if k != list_records.HOLD_KEY}
+            change.save(rec if seconds is None else {**rec, list_records.HOLD_KEY: seconds})
+    changed = seconds != before
+    message = (f"{name}: hold time stays {_hold_text(seconds)}" if not changed else
+               f"{name}: hold time {_hold_text(seconds)} (was {_hold_text(before)}), "
+               f"for connections the proxy holds from now on")
+    return outcome(message, vm=name, hold_seconds=seconds, previous=before, changed=changed)
+
+
+def set_hold_time(parsed):
+    """agentbox set-hold-time <vm> <seconds> [--json]: the VM's own hold time, 0 to
+    list_records.MAX_HOLD_SECONDS seconds (0 refuses at once), in place of the Setting
+    hold_seconds. Whatever state the VM is in; its proxy picks it up without a restart. A call
+    that changes nothing records nothing."""
+    name = registry.check(parsed.positional[0])
+    seconds = _whole(parsed.positional[1], "hold time (seconds)", 0, list_records.MAX_HOLD_SECONDS,
+                     "invalid_hold_seconds")
+    return _change_hold(name, seconds)
+
+
+def unset_hold_time(parsed):
+    """agentbox unset-hold-time <vm> [--json]: removes the VM's own hold time, so the Setting
+    hold_seconds applies to it again. A VM without one changes nothing and records nothing."""
+    return _change_hold(registry.check(parsed.positional[0]), None)
+
+
 # --- VM variables ------------------------------------------------------------
 
 def _change_env(name, edit):
@@ -610,6 +658,21 @@ DECLARATIONS = {
               "whatever state the VM is in"),
         help_column=53,
         arguments={"--days": ("<vm>", "[on|off]"), None: ("<vm>", "on|off")}),
+    "set-hold-time": declare(
+        set_hold_time, "agentbox set-hold-time <vm> <seconds> [--json]", options={"json": False},
+        control_room=True, option_exit=1,
+        describe=lambda a: activity.said(f"Hold time {a.positional[1]} s", seconds=a.positional[1])
+        if len(a.positional) > 1 and re.fullmatch(r"[0-9]{1,9}", a.positional[1])
+        else activity.said("Set the hold time"),
+        help=("\n"
+              "the VM's own hold time (0 to 120 seconds, 0 refuses at once) in place of the\n"
+              "Setting hold_seconds; its proxy picks it up without a restart"),
+        arguments=("<vm>", "<seconds>")),
+    "unset-hold-time": declare(
+        unset_hold_time, "agentbox unset-hold-time <vm> [--json]", options={"json": False},
+        control_room=True, option_exit=1, describe=lambda a: activity.said("Hold time from the Settings"),
+        help="remove the VM's own hold time; the Setting\nhold_seconds applies",
+        arguments=("<vm>",)),
     "set-env": declare(set_env, "agentbox set-env <vm> NAME=VALUE [NAME=VALUE ...] [--replace] [--json]",
                        options={"replace": False, "json": False}, control_room=True, option_exit=1,
                        describe=activity.describe_set_env,

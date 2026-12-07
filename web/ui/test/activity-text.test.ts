@@ -67,6 +67,11 @@ const ENTRIES: ActivityEntry[] = [
     { outcome: 'failed', error: 'ssh_pending', error_params: { vm: 'work' } }),
   coded(26, 'ssh.disabled', {}, 'Turn SSH access off: work: the change is saved, but not applied',
     { outcome: 'failed', error: 'ssh_not_applied', error_params: { vm: 'work', finish: 'agentbox set-ssh work off' } }),
+  // the VM's own hold time (#39), set, refused and removed
+  coded(27, 'set-hold-time', { seconds: '10' }, 'Hold time 10 s'),
+  coded(28, 'set-hold-time', { seconds: '121' }, 'Hold time 121 s: hold time (seconds) must be a whole number from 0 to 120',
+    { outcome: 'failed', error: 'invalid_hold_seconds', error_params: { low: '0', high: '120' } }),
+  coded(29, 'unset-hold-time', {}, 'Hold time from the Settings'),
 ]
 
 const STORED = ['Frobnicate x', 'Freigabe example.org', 'Pause: something new', 'Allow : No such VM: x',
@@ -106,6 +111,9 @@ const EN = [
   + 'connection to its SSH port hands it over first and is refused until the VM takes it.',
   'Turn SSH access off: The change is saved, but a step on the Host that applies it failed. agentbox set-ssh work '
   + 'off on the Host finishes it.',
+  'Hold for an entry: 10 s',
+  'Hold for an entry: 121 s: The hold time must be a whole number of seconds from 0 to 120.',
+  'Hold for an entry from the Settings',
 ]
 
 const DE = [
@@ -134,6 +142,9 @@ const DE = [
   + 'übernommen. Jede Verbindung zu ihrem SSH-Port übergibt sie zuerst und wird abgewiesen, bis die VM sie übernimmt.',
   'SSH-Zugang ausschalten: Die Änderung ist gespeichert, aber ein Schritt auf dem Host, der sie anwendet, ist '
   + 'fehlgeschlagen. agentbox set-ssh work off auf dem Host holt das nach.',
+  'Auf einen Eintrag warten: 10 s',
+  'Auf einen Eintrag warten: 121 s: Die Wartezeit muss eine ganze Zahl von Sekunden von 0 bis 120 sein.',
+  'Auf einen Eintrag warten aus den Einstellungen',
 ]
 
 async function list(entries: ActivityEntry[]) {

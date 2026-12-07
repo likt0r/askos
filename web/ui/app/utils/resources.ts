@@ -361,6 +361,9 @@ const CHANGES = {
   removeSecret: declareChange((a: { vm: string, name: string }) => ({ method: 'DELETE', path: `/vms/${a.vm}/secrets/${a.name}` })),
   setContainerImageCleanup: declareChange((a: { vm: string, enabled?: boolean, days?: number }) =>
     ({ method: 'PUT', path: `/vms/${a.vm}/container-image-cleanup`, body: { enabled: a.enabled, days: a.days } })),
+  // the VM's own hold time, in place of the Setting hold_seconds; its proxy takes it without a restart
+  setHoldTime: declareChange((a: { vm: string, seconds: number }) => ({ method: 'PUT', path: `/vms/${a.vm}/hold-time`, body: { seconds: a.seconds } })),
+  removeHoldTime: declareChange((vm: string) => ({ method: 'DELETE', path: `/vms/${vm}/hold-time` })),
   // a VM's access: GitHub owners, its Claude token (it stays on the Host), SSH access and keys
   // these change the VM's record, which no `vm` event may report at once (owners, the token's
   // presence, SSH access and keys): the VM list is read again, also after a failure that saved

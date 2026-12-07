@@ -197,7 +197,8 @@ flowchart LR
   kernel exploit inside a VM does not reach the Host.
 - Each VM is one record in the **VM registry** (`/etc/agentbox/vms/<name>.json`, root-owned);
   it holds, among others, the VM's memory limit, Data disk size, Container image cleanup
-  (on or off, and its days), and its SSH access with its SSH keys.
+  (on or off, and its days), its own hold time ([Network](#network)), and its SSH access with its
+  SSH keys.
   `agentbox regenerate` derives everything else from it: the libvirt network and the domain
   (through virt-install), the proxy, token-service and Orca-port units, the SSH port's units
   while the VM has SSH access, the nftables rules, the storage pool of the disks, the Data
@@ -686,8 +687,9 @@ flowchart LR
 - A **Hold** gives the owner a moment to allow a destination while the program waits
   ([#39](https://github.com/likt0r/askos/issues/39)): a connection to a destination that
   nothing allows, with no strong Signal and not on the Watchlist (no Signal of a Watchlist
-  category, a weak `payload` hit included), is held for up to `hold_seconds` (a Setting,
-  default 30 s; 0 refuses at once) instead of being refused at once. The proxy decides again
+  category, a weak `payload` hit included), is held for up to the VM's hold time instead of being
+  refused at once: its own (`agentbox set-hold-time`, in its record of the VM registry), else the
+  Setting `hold_seconds` (default 30 s); 0 refuses at once. The proxy decides again
   at every check (once a second): an Allowlist entry added meanwhile, or Open web, lets the
   held connection through (`ALLOWED`). It logs `HELD <host> (up to <seconds> s)` once per host
   while connections to it are held, at most 10 new lines a minute per VM (a VM trying endless
@@ -706,8 +708,10 @@ flowchart LR
   the destination is allowed. In Open web nothing is held: everything without a strong Signal or a
   Forbid passes. At most 32 connections of a VM are held at once, and more are refused at once; a held
   connection costs the proxy's event loop nothing, it sleeps between its checks. The proxy reads
-  `hold_seconds` itself from `settings.json` when the file changes, so a change applies without
-  a restart, and a file it cannot use leaves the hold time it had.
+  the hold time itself, the VM's own from its record (`/etc/agentbox/vms/<vm>.json`, which its
+  user may read, as the token service reads its VM's) and `hold_seconds` from `settings.json`,
+  each when the file changes, so a change applies without a restart, and a file it cannot use
+  leaves the hold time it had. `agentbox unset-hold-time` removes the VM's own, and the Setting applies again.
 - A **Forbid** settles a destination the owner does not want for one VM
   ([ADR 0024](docs/adr/0024-the-more-specific-of-an-allowlist-entry-and-a-forbid-wins.md)): it
   covers its domain and the subdomains, and where it wins (below) the proxy refuses the destination
@@ -1829,7 +1833,8 @@ other readers take the file at the moment they need it: `create` (defaults for n
 `agentbox alert-watch` (`alert_action`, at every Alert with a strong Signal; a file agentbox
 refuses counts as `pause`, the stricter choice),
 `open-web` (longest Open web), the proxies (`hold_seconds`, read again when the file changes,
-with `agentbox/list_records.py`; a file they cannot use leaves the hold time they had), the
+with `agentbox/list_records.py`, for a VM without a hold time of its own; a file they cannot use
+leaves the hold time they had), the
 Maintenance window (`rebuild_day`; its Reset check
 `reset_age_days`, `auto_update`), `check-versions` (`auto_update`) and the Control Room
 (`session_hours`, read at every sign-in, 12 hours without the file or the key;

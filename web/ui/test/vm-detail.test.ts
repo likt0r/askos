@@ -575,6 +575,98 @@ describe('Container image cleanup', () => {
   })
 })
 
+describe('hold time (#39)', () => {
+  const SET = (seconds: number | null, previous: number | null) => OK({ vm: 'work', hold_seconds: seconds, previous, changed: true, message: 'deutsch' })
+  const shown = () => text('overview-hold-time').replace(/\s+/g, ' ')
+  const flip = async () => { await byTestId('hold-time-dialog').find('[role="switch"]').trigger('click'); await flushPromises() }
+  const isOn = () => byTestId('hold-time-dialog').find('[role="switch"]').attributes('aria-checked')
+  const BY_SETTING = { ...WORK, reset_due: false, hold_seconds: null, hold_seconds_effective: 30 }
+  const OWN = { ...WORK, reset_due: false, hold_seconds: 10, hold_seconds_effective: 10 }
+
+  it('shows the Setting\'s or the VM\'s own, follows vm events, and in German', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const { es } = await openApp('/vms/work/web', [BY_SETTING])
+    expect(shown()).toBe('Hold for an entry: 30 s (from the Settings)')
+    es.emit('vm', OWN)
+    await flushPromises()
+    expect(shown()).toBe('Hold for an entry: 10 s (this VM\'s own)')
+    es.emit('vm', { ...OWN, hold_seconds: 0, hold_seconds_effective: 0 })
+    await flushPromises()
+    expect(shown()).toBe('Hold for an entry: none, refused at once (this VM\'s own)')
+    await useNuxtApp().$i18n.setLocale('de')
+    await flushPromises()
+    expect(shown()).toBe('Auf einen Eintrag warten: nicht, sofort abgelehnt (eigener Wert der VM)')
+    es.emit('vm', { ...WORK, reset_due: false })      // a backend that does not say
+    await flushPromises()
+    expect(shown()).toBe('Auf einen Eintrag warten: —')
+  })
+
+  it('gives the VM its own, checks the range first and sends the seconds', async () => {
+    const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/hold-time': SET(10, null) })
+    await openApp('/vms/work/web', [BY_SETTING])
+    await click('hold-time-change')
+    expect(isOn()).toBe('false')
+    expect(text('hold-time-setting')).toBe('The Setting “Hold for an entry” applies: 30 s.')
+    expect(byTestId('hold-time-save').attributes('disabled')).toBeDefined()    // nothing changed yet
+    await flip()
+    expect((byTestId('hold-time-seconds').element as HTMLInputElement).value).toBe('30')
+    for (const bad of ['121', '-1', 'x', '1.5', '']) {
+      await type('hold-time-seconds', bad)
+      expect(text('hold-time-dialog')).toContain('A whole number of seconds from 0 to 120.')
+      expect(byTestId('hold-time-save').attributes('disabled')).toBeDefined()
+    }
+    await type('hold-time-seconds', '10')
+    await submit('hold-time-dialog')
+    const put = api.calls.find(c => c.method === 'PUT')!
+    expect(put.path).toBe('/vms/work/hold-time')
+    expect(put.headers['x-agentbox']).toBe('1')
+    expect(put.body).toEqual({ seconds: 10 })
+    expect(exists('hold-time-dialog')).toBe(false)
+    expect(document.body.textContent).toContain('Hold time of work saved')
+  })
+
+  it('takes 0, which refuses at once', async () => {
+    const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/hold-time': SET(0, 10) })
+    await openApp('/vms/work/web', [OWN])
+    await click('hold-time-change')
+    expect(isOn()).toBe('true')
+    expect((byTestId('hold-time-seconds').element as HTMLInputElement).value).toBe('10')
+    expect(byTestId('hold-time-save').attributes('disabled')).toBeDefined()    // its own value again
+    await type('hold-time-seconds', '0')
+    await submit('hold-time-dialog')
+    expect(api.calls.find(c => c.method === 'PUT')!.body).toEqual({ seconds: 0 })
+  })
+
+  it('removes the VM\'s own, so the Setting applies', async () => {
+    const api = fakeApi({ 'GET /session': SIGNED_IN, 'DELETE /vms/work/hold-time': SET(null, 10) })
+    await openApp('/vms/work/web', [OWN])
+    await click('hold-time-change')
+    await flip()
+    expect(text('hold-time-setting')).toBe('The Setting “Hold for an entry” applies.')
+    await submit('hold-time-dialog')
+    const call = api.calls.find(c => c.method === 'DELETE')!
+    expect(call.path).toBe('/vms/work/hold-time')
+    expect(call.headers['x-agentbox']).toBe('1')
+    expect(api.calls.some(c => c.method === 'PUT')).toBe(false)
+    expect(exists('hold-time-dialog')).toBe(false)
+  })
+
+  it('shows the refusal by its code and stays open', async () => {
+    fakeApi({
+      'GET /session': SIGNED_IN,
+      'PUT /vms/work/hold-time': { status: 400, body: { error: { code: 'invalid_hold_seconds', message: 'x', field: 'seconds', detail: 'Sekunden' } } },
+    })
+    await openApp('/vms/work/web', [BY_SETTING])
+    await click('hold-time-change')
+    await flip()
+    await type('hold-time-seconds', '20')
+    await submit('hold-time-dialog')
+    expect(text('failure-text')).toMatch(/^The hold time must be a whole number of seconds from 0 to 120\./)
+    expect(text('fault-message')).toBe('invalid_hold_seconds: x')
+    expect(exists('hold-time-dialog')).toBe(true)
+  })
+})
+
 describe('VM variables', () => {
   const SET = (env: Record<string, string>, applies: string | null) => OK({ vm: 'work', env, changed: applies !== null,
     state: applies === 'next_start' ? 'shut off' : 'running', applies, message: 'deutsch' })

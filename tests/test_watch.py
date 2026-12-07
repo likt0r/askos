@@ -781,6 +781,23 @@ class DescribeTest(WatchTest):
         self.assertIn("  Container image cleanup: after 7 days\n", out)
         self.assertIn("  Container image cleanup: off (30 days)\n", out)
 
+    def test_the_hold_time_the_vms_own_else_the_setting(self):
+        with open(self.path("etc/agentbox/vms/priv.json")) as f:
+            rec = json.load(f)
+        with open(self.path("etc/agentbox/vms/priv.json"), "w") as f:
+            json.dump({**rec, "hold_seconds": 0}, f)
+        os.makedirs(self.path("etc/agentbox"), exist_ok=True)
+        with open(self.path("etc/agentbox/settings.json"), "w") as f:
+            f.write('{"hold_seconds": 45}')
+        code, out, err = self.run_agentbox("describe", "--json")
+        self.assertEqual(code, 0, err)
+        vms = {v["name"]: v for v in json.loads(out)["vms"]}
+        self.assertEqual([(vms[n]["hold_seconds"], vms[n]["hold_seconds_effective"]) for n in ("work", "priv")],
+                         [(None, 45), (0, 0)])
+        code, out, err = self.run_agentbox("describe")
+        self.assertIn("  Hold time:    45 s (the Setting hold_seconds)\n", out)
+        self.assertIn("  Hold time:    0 s (the VM's own)\n", out)
+
     def test_unknown_vm(self):
         self.assertEqual(self.run_agentbox("describe", "nope"), (1, "", "agentbox: No such VM: nope\n"))
         code, out, err = self.run_agentbox("describe", "nope", "--json")

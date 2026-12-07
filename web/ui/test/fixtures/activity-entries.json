@@ -4314,6 +4314,53 @@
   "vm": null
  },
  {
+  "action": "set-hold-time",
+  "actor": "test",
+  "code": "set-hold-time",
+  "description": "Hold time 121 s: hold time (seconds) must be a whole number from 0 to 120",
+  "error": "invalid_hold_seconds",
+  "error_params": {
+   "high": "120",
+   "low": "0"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {
+   "seconds": "121"
+  },
+  "stale": [],
+  "vm": "work"
+ },
+ {
+  "action": "set-hold-time",
+  "actor": "test",
+  "code": "set-hold-time",
+  "description": "Set the hold time: hold time (seconds) must be a whole number from 0 to 120",
+  "error": "invalid_hold_seconds",
+  "error_params": {
+   "high": "120",
+   "low": "0"
+  },
+  "kind": "action",
+  "outcome": "failed",
+  "params": {},
+  "stale": [],
+  "vm": "work"
+ },
+ {
+  "action": "set-hold-time",
+  "actor": "test",
+  "code": "set-hold-time",
+  "description": "Hold time 10 s",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {
+   "seconds": "10"
+  },
+  "stale": [],
+  "vm": "work"
+ },
+ {
   "action": "set-image",
   "actor": "test",
   "code": "set-image",
@@ -5419,6 +5466,17 @@
   "params": {
    "names": "C"
   },
+  "stale": [],
+  "vm": "work"
+ },
+ {
+  "action": "unset-hold-time",
+  "actor": "test",
+  "code": "unset-hold-time",
+  "description": "Hold time from the Settings",
+  "kind": "action",
+  "outcome": "ok",
+  "params": {},
   "stale": [],
   "vm": "work"
  },

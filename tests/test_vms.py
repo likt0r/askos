@@ -480,6 +480,81 @@ class SetContainerImageCleanupTest(VmsTest):
             self.assertEqual(self.run_agentbox("regenerate")[0], 0)
 
 
+class HoldTimeTest(VmsTest):
+    """set-hold-time gives a VM its own hold time (0 to 120 s) in its record, unset-hold-time
+    removes it so the Setting applies; only the record changes, in any state of the VM."""
+
+    def own(self, vm):
+        return vm_records.read(self.root, vm).get("hold_seconds", "none")
+
+    def test_set_and_unset(self):
+        before = vm_records.read(self.root, "work")
+        result = self.json("set-hold-time", "work", "10")
+        self.assertEqual(result, {"vm": "work", "hold_seconds": 10, "previous": None, "changed": True,
+                                  "message": "work: hold time 10 s (was the Setting hold_seconds), "
+                                             "for connections the proxy holds from now on"})
+        self.assertEqual(vm_records.read(self.root, "work"), {**before, "hold_seconds": 10})   # only the field
+        self.assertEqual(self.own("priv"), "none")
+        self.assertEqual(self.ok("set-hold-time", "work", "0"),
+                         "work: hold time 0 s (refused at once) (was 10 s), for connections the proxy holds from now on\n")
+        self.assertEqual(self.own("work"), 0)
+        self.assertEqual(self.ok("set-hold-time", "work", "120"),
+                         "work: hold time 120 s (was 0 s (refused at once)), for connections the proxy holds from now on\n")
+        result = self.json("unset-hold-time", "work")
+        self.assertEqual(result, {"vm": "work", "hold_seconds": None, "previous": 120, "changed": True,
+                                  "message": "work: hold time the Setting hold_seconds (was 120 s), "
+                                             "for connections the proxy holds from now on"})
+        self.assertEqual(vm_records.read(self.root, "work"), before)
+
+    def test_no_change(self):
+        self.ok("set-hold-time", "work", "5")
+        self.assertEqual(self.ok("set-hold-time", "work", "5"), "work: hold time stays 5 s\n")
+        self.ok("unset-hold-time", "work")
+        result = self.json("unset-hold-time", "work")
+        self.assertEqual((result["changed"], result["message"]), (False, "work: hold time stays the Setting hold_seconds"))
+
+    def test_whatever_state_the_vm_is_in_nothing_but_the_record(self):
+        for state in ("shut off", "paused", "running"):
+            with self.subTest(state=state):
+                self.scenario(vms={"work": {"state": state}})
+                self.assertTrue(self.json("set-hold-time", "work", "3")["changed"])
+                self.assertTrue(self.json("unset-hold-time", "work")["changed"])
+        self.assertEqual(self.virsh("define", "shutdown", "destroy", "start", "managedsave"), [])
+
+    def test_refusals(self):
+        usage = "agentbox: usage: agentbox set-hold-time <vm> <seconds> [--json]\n"
+        cases = {(): usage, ("work",): usage, ("work", "5", "6"): usage,
+                 ("work", "5", "--force"): "agentbox: unknown option: --force\n",
+                 ("nope", "5"): "agentbox: No such VM: nope\n"}
+        for args, message in cases.items():
+            with self.subTest(args=args):
+                self.assertEqual(self.refused("set-hold-time", *args), message)
+        bad = "agentbox: hold time (seconds) must be a whole number from 0 to 120\n"
+        for value in ("121", "x", "1.5", "-1", "", "true", "1e2", " 5"):
+            with self.subTest(seconds=value):
+                self.assertEqual(self.refused("set-hold-time", "work", value), bad)
+        self.assertEqual(self.own("work"), "none")
+        code, out, err = self.run_agentbox("set-hold-time", "work", "121", "--json")
+        self.assertEqual(json.loads(err)["error"], "invalid_hold_seconds")
+        code, out, err = self.run_agentbox("set-hold-time", "nope", "5", "--json")
+        self.assertEqual(json.loads(err)["error"], "vm_not_found")
+        unset = "agentbox: usage: agentbox unset-hold-time <vm> [--json]\n"
+        self.assertEqual(self.refused("unset-hold-time"), unset)
+        self.assertEqual(self.refused("unset-hold-time", "work", "5"), unset)
+        self.assertEqual(self.refused("unset-hold-time", "nope"), "agentbox: No such VM: nope\n")
+
+    def test_a_broken_hold_time_in_the_record_stops_every_command(self):
+        for value in (121, -1, True, "5", None, 1.5):
+            with self.subTest(value=value):
+                vm_records.write(self.root, record("work", 1, hold_seconds=value), record("priv", 2))
+                code, out, err = self.run_agentbox("describe", "work", "--json")
+                self.assertEqual(code, 1, out)
+                self.assertIn("hold_seconds", err)
+        for value in (0, 120):
+            vm_records.write(self.root, record("work", 1, hold_seconds=value), record("priv", 2))
+            self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+
+
 class DeleteTest(VmsTest):
     def setUp(self):
         super().setUp()

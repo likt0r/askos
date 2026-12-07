@@ -54,9 +54,10 @@ without agentbox-suspicious, which tells them, neither:
   [<vm>] BLOCKED <host> (Watchlist unreadable)
 
 Hold: a connection to a destination that nothing allows and no Forbid wins for, that has no strong
-Signal and is not on the Watchlist (no Signal of a Watchlist category) waits up to the hold time (the Setting
-hold_seconds in /etc/agentbox/settings.json, read again when it changes; 0 refuses at once), so
-the owner can allow it meanwhile. The proxy logs it once per host while connections to it are
+Signal and is not on the Watchlist (no Signal of a Watchlist category) waits up to the hold time (the VM's
+own, hold_seconds in its record /etc/agentbox/vms/<vm>.json, else the Setting hold_seconds in
+/etc/agentbox/settings.json, each read again when it changes; 0 refuses at once), so the owner
+can allow it meanwhile. The proxy logs it once per host while connections to it are
 held (at most MAX_ANNOUNCED new lines in HELD_WINDOW seconds: a VM trying endless names must not
 drown the Control Room; further holds still hold, they only stay unannounced), the Control Room
 notifies about it:
@@ -451,35 +452,57 @@ LOWEST = (-1,)
 FORBIDDING = (lines.FORBIDDEN, lines.FORBIDS_UNREADABLE)
 
 
-class HoldTime:
-    """The hold time in seconds (records.hold_seconds), read again when settings.json changes. A
-    broken file changes nothing: the last good value stays, the default when there was none."""
+class _HoldFile:
+    """One file the hold time comes from, read again when it changes (inode, times, size): its value
+    as read(text) gives it (ValueError for a file that cannot be used, which changes nothing: the
+    last good value stays, else missing, the value of a missing file)."""
 
-    def __init__(self, ctx):
-        self.ctx = ctx
+    def __init__(self, path, read, missing):
+        self.path, self.read, self.missing = path, read, missing
         self.key = None
-        self.seconds = records.HOLD_SECONDS
+        self.value = missing
 
-    def current(self):
-        path = os.path.join(CONF_DIR, records.SETTINGS)
+    def current(self, failed):
+        """The value now; failed(path, why) for a file that changed and cannot be used."""
         try:
-            st = os.stat(path)
+            st = os.stat(self.path)
         except FileNotFoundError:
-            self.key, self.seconds = None, records.HOLD_SECONDS
-            return self.seconds
+            self.key, self.value = None, self.missing
+            return self.value
         except OSError:
-            return self.seconds
+            return self.value
         key = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
         if key != self.key:
             self.key = key
             try:
-                with open(path, encoding="utf-8") as f:
-                    self.seconds = records.hold_seconds(f.read())
+                with open(self.path, encoding="utf-8") as f:
+                    self.value = self.read(f.read())
             except (OSError, ValueError) as e:
-                why = records.printable(str(e), 200) if isinstance(e, ValueError) and str(e) else type(e).__name__
-                log(lines.message(self.ctx, f"ERROR {path} unreadable ({why}), the hold time stays "
-                                            f"{self.seconds} s"))
-        return self.seconds
+                failed(self.path, records.printable(str(e), 200) if isinstance(e, ValueError) and str(e)
+                       else type(e).__name__)
+        return self.value
+
+
+class HoldTime:
+    """The hold time in seconds: the VM's own (records.vm_hold_seconds, its record in the VM
+    registry), else the Setting (records.hold_seconds, settings.json), each file read again when it
+    changes. A file that cannot be used changes nothing: its last good value stays, the default
+    (the Setting's) or none (the VM's) when there was none."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.setting = _HoldFile(os.path.join(CONF_DIR, records.SETTINGS), records.hold_seconds,
+                                 records.HOLD_SECONDS)
+        self.own = _HoldFile(os.path.join(CONF_DIR, records.REGISTRY, f"{ctx}.json"), records.vm_hold_seconds, None)
+
+    def current(self):
+        broken = []
+        setting = self.setting.current(lambda path, why: broken.append((path, why)))
+        own = self.own.current(lambda path, why: broken.append((path, why)))
+        seconds = setting if own is None else own
+        for path, why in broken:
+            log(lines.message(self.ctx, f"ERROR {path} unreadable ({why}), the hold time stays {seconds} s"))
+        return seconds
 
 
 def refusal(tags):
@@ -927,7 +950,7 @@ async def main():
     forbids = Forbids(ctx)
     forbids.current()       # a broken forbids.json is logged at the start already
     hold_time = HoldTime(ctx)
-    hold_time.current()     # a broken settings.json is logged at the start already
+    hold_time.current()     # a broken settings.json or record is logged at the start already
     if os.environ.get("LISTEN_FDS") == "1":
         sock = socket.socket(fileno=3)
     else:  # for testing without systemd: agentbox-proxy <vm> <socket-path>
