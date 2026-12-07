@@ -278,6 +278,12 @@ class StatusTest(LifecycleTest):
         self.assertIn("?=2 ok=2", out)
         self.assertEqual([c for c in out.replace("\n", "") if unicodedata.category(c) in ("Cc", "Cs", "Cf")], [])
 
+    def test_agent_state_names_are_one_short_line(self):
+        self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": " \u2028 "}, {"state": " a\u2029\n b "},
+                                                              {"state": "w" * 300}]}]}})
+        self.observer("work")
+        self.assertEqual(self.status()["work"]["agents"], {"?": "1", "a b": "1", "w" * 256: "1"})
+
     def test_agent_state_that_is_a_number(self):
         self.scenario(orca={"work": {"worktrees": [{"agents": [{"state": 3}]}]}})
         self.observer("work")
