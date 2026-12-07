@@ -1775,6 +1775,7 @@ class PairedDevicesTest(WatchTest):
 
     qemu, observer, looks, more_looks, actions = (RespondingTest.qemu, RespondingTest.observer, RespondingTest.looks,
                                                   RespondingTest.more_looks, RespondingTest.actions)
+    hold, in_background = RespondingTest.hold, RespondingTest.in_background
 
     def setUp(self):
         super().setUp()
@@ -1935,6 +1936,107 @@ class PairedDevicesTest(WatchTest):
         self.paired(*self.registry()["work"], TABLET)
         self.looked()
         self.assertEqual(self.changes(), [("pairing.device-added", "work", "tablet-1")])
+
+    def test_watch_does_not_look_while_observe_pairs_the_host(self):
+        """Orca has the Host's new device before the Host's data names it the Observer
+        (fake_orca.py): `observe` holds the lock in between, so watch never takes it for a
+        device that paired."""
+        self.observer()
+        self.observer_names("obs-1")
+        self.paired(device("obs-1", "titan", "runtime"), PHONE)
+        self.start()
+        self.looked()
+        self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
+                      responses=[orca_journal(f"Pairing: {OLD_CODE}")])
+        hold = self.hold("devices")
+        observing = self.in_background("observe", "work", **hold.env)
+        self.until(lambda: hold.reached(1), "observe does not pair the Host")
+        self.more_looks(3)
+        hold.go()
+        self.assertEqual(observing(), (0, ""))
+        self.looked()
+        self.assertEqual(len(self.seen()["devices"]), 3)
+        self.assertEqual(self.changes(), [])
+        self.assertEqual(self.actions(), ["observe"])
+
+    def test_watch_does_not_look_while_a_revoke_changes_the_devices(self):
+        """A revoke holds the lock from emptying the list (every device gone) to naming the
+        Host's new device the Observer: watch looks at neither."""
+        self.observer()
+        self.observer_names("obs-1")
+        self.paired(device("obs-1", "titan", "runtime"), PHONE, LAPTOP)
+        self.start()
+        self.looked()
+        self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
+                      responses=[orca_journal(f"Pairing: {OLD_CODE}"),
+                                 orca_journal(f"Pairing: {OLD_CODE}", f"Pairing: {NEW_CODE}")])
+        hold = self.hold("devices")
+        revoking = self.in_background("revoke-pairings", "work", "--confirm", "work", **hold.env)
+        for n, where in ((1, "the revoke does not empty the list"), (2, "the revoke does not pair the Host again")):
+            self.until(lambda: hold.reached(n), where)
+            self.more_looks(3)
+            hold.go(n)
+        self.assertEqual(revoking(), (0, ""))
+        self.looked()
+        self.assertEqual(self.changes(), [])
+        self.assertEqual(self.actions(), ["revoke-pairings"])
+
+    def test_the_observer_gone_from_the_list_has_no_entry(self):
+        """The Host's own device gone from Orca's list (removed in Orca's settings) is no device
+        gone: `observe` is its entry."""
+        self.observer()
+        self.observer_names("obs-1")
+        self.paired(device("obs-1", "titan", "runtime"), PHONE)
+        self.start()
+        self.looked()
+        self.paired(PHONE)
+        self.looked()
+        self.assertEqual(self.changes(), [])
+        self.assertEqual(list(self.seen()["devices"]), ["phone-1"])
+
+    def test_a_revoke_that_cannot_write_the_set_leaves_the_old_observer_without_an_entry(self):
+        """A revoke that cannot leave watch an empty set says so on stderr and goes on; the next
+        look compares with the set from before the revoke: the other devices are gone (which is
+        true), the Host's old device is no device gone, its new one no device that paired."""
+        self.observer()
+        self.observer_names("obs-1")
+        self.paired(device("obs-1", "titan", "runtime"), PHONE)
+        self.start()
+        self.looked()
+        self.stop()
+        with open(self.seen_file()) as f:
+            before = f.read()
+        os.remove(self.seen_file())
+        os.makedirs(os.path.join(self.seen_file(), "x"))
+        self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
+                      responses=[orca_journal(f"Pairing: {OLD_CODE}"),
+                                 orca_journal(f"Pairing: {OLD_CODE}", f"Pairing: {NEW_CODE}")])
+        code, out, err = self.run_agentbox("revoke-pairings", "work", "--confirm", "work", "--json")
+        self.assertEqual((code, json.loads(out)["observer_repaired"]), (0, True), err)
+        self.assertIn("paired-devices-work.json: Is a directory", err)
+        shutil.rmtree(self.seen_file())
+        with open(self.seen_file(), "w") as f:
+            f.write(before)
+        self.start()
+        self.looked()
+        self.assertEqual(self.changes(), [("pairing.device-removed", "work", "phone-1")])
+
+    def test_nothing_is_recorded_while_the_set_cannot_be_written(self):
+        """The set is written before the entries: while its file cannot be written, no look
+        records the device that paired; the first look after it can be records it, once."""
+        self.paired(PHONE)
+        self.start()
+        self.looked()
+        state = self.path("var/lib/agentbox")
+        os.chmod(state, 0o555)
+        self.addCleanup(os.chmod, state, 0o755)
+        self.paired(PHONE, LAPTOP)
+        self.looked(4)
+        self.assertEqual(self.changes(), [])
+        os.chmod(state, 0o755)
+        self.looked(3)
+        self.assertEqual(self.changes(), [("pairing.device-added", "work", "laptop-1")])
+        self.assertEqual(self.stderr().count("paired-devices-work.json: Permission denied"), 1, self.stderr())
 
     def test_a_failed_look_records_nothing_keeps_the_set_and_is_said_once(self):
         """An answer that is no list, or a list that took too long: nothing recorded, the set

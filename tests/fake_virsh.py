@@ -5,7 +5,10 @@ Environment:
   FAKE_VIRSH_DIR   directory holding scenario.json; calls are recorded in calls.jsonl,
                    the VMs' changing state in domains.json
   FAKE_VIRSH_HOLD  "<command>:<directory>", set for one program (a wake, a Restart, watch;
-                   the command `guest-ping` is the guest agent's guest-ping only):
+                   the command `guest-ping` is the guest agent's guest-ping only, `devices` a
+                   change of the Paired devices: agentbox-devices `revoke-all` once it emptied
+                   them, fake_orca.py's `environment add` once it paired the Host's device,
+                   before it names it):
                    each of its calls of that command takes the next number n (from 1, the
                    file <directory>/<n>) and goes on once <directory>/<n>.go or
                    <directory>/go exists. So a test sees that the program has come to that
@@ -788,6 +791,7 @@ def run_devices(scenario, domain, argv):
             registry = load(GUEST_DEVICES, {})
             registry[vm] = []
             save(GUEST_DEVICES, registry)
+        hold("devices")
         return {"stdout": json.dumps({"removed": ["orca-devices.json", "orca-e2ee-keypair.json"], "started": True})}
     return {"stdout": "", "stderr": "agentbox-devices: list | revoke-all", "exitcode": 2}
 

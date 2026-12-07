@@ -14,7 +14,8 @@ scenario.json:
 
 While FAKE_DIR/guest-devices.json exists (the VMs' Paired devices, fake_virsh.py), `environment add`
 pairs as a new device there, then names it in orca-environments.json of the data directory, as
-Orca does: the VM knows the device before the Host names it as its Observer.
+Orca does: the VM knows the device before the Host names it as its Observer (FAKE_VIRSH_HOLD
+`devices` holds the call in between, fake_virsh.py).
 
   orca-ide worktree ps --json --environment <vm>
   orca-ide environment rm --environment <vm>
@@ -41,6 +42,7 @@ def pair(vm):
         devices.setdefault(vm, []).append({"id": device, "name": "titan", "scope": "runtime",
                                            "paired_ms": time.time_ns() // 10**6, "last_seen_ms": 0})
         fake_virsh.save("guest-devices.json", devices, DIR)
+    fake_virsh.hold("devices")
     with open(os.path.join(os.environ["ORCA_USER_DATA_PATH"], "orca-environments.json"), "w") as f:
         json.dump({"environments": [{"id": "e1", "name": vm, "pairedDeviceId": device}]}, f)
 

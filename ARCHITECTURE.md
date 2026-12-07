@@ -2381,7 +2381,10 @@ laptops.
   [Pairing Orca](README.md#pairing-orca)); attacks on the laptops are outside the threat model.
   Mitigation: `agentbox watch` records a device that pairs in Activity, at most a round later
   (not one that pairs before its first look in the VM's start); `agentbox revoke-pairings` gives
-  the VM's Orca a new identity, and every device must pair again.
+  the VM's Orca a new identity, and every device must pair again. The list `watch` compares
+  comes from the VM (`orca-devices.json`, which anything in the VM can rewrite), so a process
+  in the VM can hide a device's entry, or delay it: `watch` records at most ten changes per
+  look, newest pairing first by the time the VM gives.
 - **Activity is only as trustworthy as its writers** ([Activity](#activity)). Root and members
   of `agentbox-journal` (the members of `libvirt`, Host admins in effect) can write any command
   entry. A compromised proxy or token service can still write false lines for its own VM, and
