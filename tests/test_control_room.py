@@ -122,8 +122,11 @@ class ControlRoomTest(unittest.TestCase):
 
     def stop_server(self, server=None):
         """The server and every process it started end before the test's directory goes: a
-        child still starting (watch) would write into it while it is removed."""
+        child still starting (watch) would write into it while it is removed. Once per server: its
+        group's id may belong to another test's server later."""
         server = server or self.server
+        if getattr(server, "group_ended", False):
+            return
         if server.poll() is None:
             server.terminate()
             try:
@@ -136,6 +139,7 @@ class ControlRoomTest(unittest.TestCase):
             try:
                 os.killpg(server.pid, signal.SIGKILL)
             except ProcessLookupError:
+                server.group_ended = True
                 return
             if time.monotonic() > deadline:
                 raise AssertionError(f"processes of the server's group {server.pid} do not end")
@@ -515,6 +519,20 @@ class ActorTest(RealCliTest):
         self.assertEqual(self.actions(), [("pause", "ok", ACTOR)])
         # the server's own journal entries: the sign-in only
         self.assertEqual([e["AGENTBOX_ACTION"] for e in self.journald.entries()], ["signin"])
+
+
+class StopTest(ControlRoomTest):
+    """#297: a test's directory goes only after the server and what it started have ended."""
+
+    def lay_out(self):
+        with open(os.path.join(self.dir, "watch.json"), "w") as f:
+            json.dump({"start_seconds": 1}, f)       # the server's watch is still starting
+
+    def test_a_watch_still_starting_ends_with_the_server(self):
+        time.sleep(0.3)                             # the server has started its watch
+        self.stop_server()
+        time.sleep(1.5)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "watch-starts.jsonl")))
 
 
 class SignInActivityTest(ControlRoomTest):
