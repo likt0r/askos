@@ -25,6 +25,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 import http.client
 import json
 import os
+import signal
 import ssl
 import subprocess
 import sys
@@ -110,14 +111,18 @@ class ControlRoomTest(unittest.TestCase):
         """The server, its stderr in a new server.err; it may stop at once (wait_for_server)."""
         with open(self.stderr_path, "w") as err:
             # stdin /dev/null, as systemd gives the service: a call of agentbox without input gets it
+            # its own process group: stopping it also ends the agentbox watch it starts at once
             self.server = subprocess.Popen([sys.executable, "-I", SERVER], env=self.server_env(),
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                           start_new_session=True)
         self.addCleanup(self.stop_server, self.server)
 
     def tearDown(self):
         self.stop_server()
 
     def stop_server(self, server=None):
+        """The server and every process it started end before the test's directory goes: a
+        child still starting (watch) would write into it while it is removed."""
         server = server or self.server
         if server.poll() is None:
             server.terminate()
@@ -126,6 +131,15 @@ class ControlRoomTest(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                os.killpg(server.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+            if time.monotonic() > deadline:
+                raise AssertionError(f"processes of the server's group {server.pid} do not end")
+            time.sleep(0.02)
 
     def wait_for_server(self):
         deadline = time.monotonic() + 15
