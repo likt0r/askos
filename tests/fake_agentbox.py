@@ -9,7 +9,8 @@ Environment:
 `agentbox watch` (the backend starts it once, with its own stdin pipe): each start is counted in
 watch-starts.jsonl. It prints the lines of watch.jsonl that exist (and those added later) and
 then waits until the server closes its stdin; watch.json may say {"exit": N} to end at once after
-printing (a watch that dies), and {"stderr": "..."} to print on stderr first.
+printing (a watch that dies), {"stderr": "..."} to print on stderr first, and {"start_seconds": S}
+to take that long to start, before it counts its start (a watch still starting).
 
 Any other call gets the answer injected in response.json (RealCliTest.respond: a crash, an
 answer that is no JSON, a code the real CLI cannot give here, a secret echoed by mistake):
@@ -29,13 +30,14 @@ DIR = os.environ["FAKE_AGENTBOX_DIR"]
 
 
 def watch():
-    with open(os.path.join(DIR, "watch-starts.jsonl"), "a") as f:
-        f.write(json.dumps({"time": time.time()}) + "\n")
     try:
         with open(os.path.join(DIR, "watch.json")) as f:
             conf = json.load(f)
     except FileNotFoundError:
         conf = {}
+    time.sleep(conf.get("start_seconds", 0))
+    with open(os.path.join(DIR, "watch-starts.jsonl"), "a") as f:
+        f.write(json.dumps({"time": time.time()}) + "\n")
     if conf.get("stderr"):
         print(conf["stderr"], file=sys.stderr, flush=True)
     path, sent = os.path.join(DIR, "watch.jsonl"), 0
