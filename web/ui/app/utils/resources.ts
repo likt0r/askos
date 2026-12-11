@@ -99,8 +99,9 @@ const RESOURCES = {
   // (`updating` comes with the `services` event only: a read keeps it)
   system: declare<SystemState>('/system', { pushed: true, merge: (held, answer: SystemState) => ({ ...answer, updating: held?.updating }) }),
   images: declare<ImagesOverview>('/images'),
-  // a device pairs inside Orca with the code: nothing on the Host records it
-  pairings: declare<Pairings, { vm: string }>(p => `/vms/${p.vm}/pairings`, { fresh: true, ofEntry: entryVm }),
+  // a VM's Paired devices: the Activity entries of its VM that change them name them, those of
+  // `agentbox watch` for a device that paired inside Orca or is gone among them
+  pairings: declare<Pairings, { vm: string }>(p => `/vms/${p.vm}/pairings`, { ofEntry: entryVm }),
   // the tokens a VM got and the requests refused, for a period
   githubTokens: declare<GithubTokens, { vm: string, since: string }>(p => `/vms/${p.vm}/github-tokens?since=${encodeURIComponent(p.since)}`,
     { ofEntry: entryVm }),

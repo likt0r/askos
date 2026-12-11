@@ -191,6 +191,25 @@ class PairingsTest(ActivityTest):
         self.assertIn("every device must pair again", out)
         self.assertEqual(self.calls("orca"), [])
 
+    def test_a_revoke_leaves_watch_no_device_to_compare_with(self):
+        """Every device is gone, which the revoke's own entry says: watch's next look compares with
+        none (pairings.watched), so it records no device gone, and a device that pairs then is
+        new. A revoke the VM refuses leaves what watch saw."""
+        seen = self.path("var/lib/agentbox/paired-devices-work.json")
+        with open(seen, "w") as f:
+            json.dump({"devices": {"phone-1": {"name": "Pixel", "scope": "mobile", "observer": False}}}, f)
+        self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"exitcode": 1, "stderr": "boom"}])
+        self.assertEqual(self.run_agentbox("revoke-pairings", "work", "--confirm=work")[0], 6)
+        with open(seen) as f:
+            self.assertEqual(list(json.load(f)["devices"]), ["phone-1"])
+        if os.path.exists(os.path.join(self.dir, "calls.jsonl")):
+            os.remove(os.path.join(self.dir, "calls.jsonl"))    # the guest's answers start again
+        self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"stdout": json.dumps(REVOKED)}])
+        code, _, err = self.run_agentbox("revoke-pairings", "work", "--confirm=work")
+        self.assertEqual((code, err), (0, ""))
+        with open(seen) as f:
+            self.assertEqual(json.load(f), {"devices": {}})
+
     def test_revoke_all_fails_when_the_vm_cannot(self):
         self.scenario(responses=[{"stdout": lines(f"Pairing: {OLD}")}, {"exitcode": 1, "stderr": "boom"}])
         self.assertEqual(self.run_agentbox("revoke-pairings", "work", "--confirm=work")[0], 6)

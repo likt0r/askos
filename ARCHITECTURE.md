@@ -375,7 +375,9 @@ flowchart LR
 - The Host never mounts a VM's disks. It reads a VM's journal (`agentbox logs`, and the
   Pairing code for `agentbox pair`) by having the VM's guest agent run `journalctl` inside
   the VM, without a shell and under a time limit, through a wrapper in the Image that starts
-  nothing else. SELinux lets the guest agent run it only from its unconfined-hook directory
+  nothing else. The Host's limit covers the whole run, starting the wrapper and every question
+  whether it has ended, so a guest agent that answers slowly cannot make it longer. SELinux
+  lets the guest agent run it only from its unconfined-hook directory
   with `virt_qemu_ga_run_unconfined` on, which `guest-setup` sets at boot; this widens
   nothing beyond the VM. Only fixed, validated filters reach the
   VM; everything that comes back is treated as untrusted: control characters are removed
@@ -394,6 +396,16 @@ flowchart LR
   stops Orca, deletes both files and starts it: a new identity, every device must pair again;
   the Host then re-pairs as Observer with the new Pairing code, which it never prints or logs.
   Revoking needs `--confirm <vm>`; the Control Room's pair action needs `confirm: true`.
+  A device pairs inside Orca, so the Host learns of it from `agentbox watch`: every 15 s, with the
+  agents, it reads the list of each running VM whose Orca answers and compares it with the one it
+  saw last (`/var/lib/agentbox/paired-devices-<vm>.json`, kept across restarts of `watch` and
+  starts of the VM). A device that paired or is gone is recorded in Activity (see
+  [Activity](#activity)), also one that paired or went while the VM was stopped or before the
+  first look in its start: a connection to Orca wakes the VM, so whoever has a Pairing code can
+  start it and pair at once, and Orca keeps its devices across starts. Only the first look at a
+  VM with no list seen yet (a new VM, or one `watch` has never looked at) keeps what it sees and
+  records nothing. A look that fails records nothing and keeps what was seen. A look waits at
+  most 30 s for the guest agent (the wrapper's 20 s and 10 s more), however slowly it answers.
 - `agentbox import <vm> <folder> [<target>]` copies a folder of the Host into a VM, unpacked
   under `~/code` on its Data disk ([ADR
   0015](docs/adr/0015-folders-go-into-a-vm-as-a-read-only-tar-disk.md)). The Host packs it
@@ -1708,8 +1720,9 @@ run at once.
 Everything the unprivileged backend cannot see comes from one root helper, `agentbox watch`,
 which the backend starts once through sudo for all clients and starts again when it ends (1 s
 to 60 s apart). It writes one JSON line per event, and changes nothing but what it learns
-about a VM's answers (the VM's wakes file) and records Activity only for a VM it finds not
-responding (see Activity): VM objects
+about a VM's answers (the VM's wakes file) and the Paired devices it saw last, and records
+Activity only for a VM it finds not responding and for a device that paired with a VM's Orca or
+is gone (see Activity): VM objects
 (`agentbox describe --json`: state, agents, whether the VM answers and its failed wakes,
 System disk and its Build, Image and pin, SSH access, devices on the Orca port and the SSH
 port from the `agentbox-gui-<vm>@` and `agentbox-ssh-<vm>@` instances, by address and kind)
@@ -1905,6 +1918,17 @@ One timeline of what happened on the Host and who caused it, kept in journald
   while it waited), its own entry says who caused the start. So is every wake that gives up
   while the wakes file cannot be written, as before it existed; `watch` then records no
   entry, since it could not tell that it recorded one already.
+- A device that paired with a VM's Orca or is gone from its Paired devices
+  (`pairing.device-added`, `pairing.device-removed`, kind `pairing`, actor `watch`) is recorded
+  by `watch`, at most one round (15 s) after it happened, with the device's id, name and
+  scope, never a Pairing code or token: one entry per device, at most ten per VM and look, the
+  rest with the next look. The Observer has none (`observe` is its entry), also when it pairs
+  again under a new id. A Revoke pairings records no device gone (its own entry says that every
+  device is): the revoke and `observe` hold a lock while they change the devices, `watch` does
+  not look at that VM meanwhile, and after a revoke it compares with no device, so a device that
+  pairs right after it is recorded. The set seen is written before the entries, so a device is
+  recorded once, and none while that file cannot be written; a device whose entry the journal
+  does not take is written back as before, so the next look records it.
 - `agentbox activity` merges those entries with Alerts from the proxy log, GitHub tokens
   issued or refused from the token service's log and the requests of the Anthropic route (kind
   `claude`), filtered by kind, VM, time and text. The route logs one line per request, never
@@ -2361,8 +2385,12 @@ laptops.
 - **A paired device has the VM.** Orca gives a Paired device full access to its VM, past every
   layer here, and so does a Pairing code to whoever gets it ([VMs](#vms),
   [Pairing Orca](README.md#pairing-orca)); attacks on the laptops are outside the threat model.
-  Mitigation: `agentbox revoke-pairings` gives the VM's Orca a new identity, and every device
-  must pair again.
+  Mitigation: `agentbox watch` records a device that pairs in Activity, at most a round later
+  (not one that pairs before its first look at the VM); `agentbox revoke-pairings` gives
+  the VM's Orca a new identity, and every device must pair again. The list `watch` compares
+  comes from the VM (`orca-devices.json`, which anything in the VM can rewrite), so a process
+  in the VM can hide a device's entry, or delay it: `watch` records at most ten changes per
+  look, newest pairing first by the time the VM gives.
 - **Activity is only as trustworthy as its writers** ([Activity](#activity)). Root and members
   of `agentbox-journal` (the members of `libvirt`, Host admins in effect) can write any command
   entry. A compromised proxy or token service can still write false lines for its own VM, and

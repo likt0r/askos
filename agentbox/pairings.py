@@ -16,6 +16,16 @@ orca-e2ee-keypair.json next to it. So:
   key and starts it again, so Orca has a new identity and every device must
   pair again. The Host re-pairs itself as Observer when it was one.
 
+`agentbox watch` compares the list with the one it saw last (watched()), for each running VM
+whose Orca answers, and records a device that paired or is gone in Activity. What it saw is kept
+per VM (footprint.paired_devices_file), across restarts of watch and starts of the VM: a VM
+wakes on a connection to Orca, so a device that pairs before watch's first look in a start is
+recorded all the same. Only the first look at a VM, with no set yet, records nothing. The
+Observer is compared by its id like any device but has no entry, also under an id it had
+before: it has its own (`observe`). A revoke and `observe` hold the file's lock while they
+change the devices, and watch skips a VM whose lock is held; a revoke leaves the set empty, so
+its devices gone have no entries of their own and a device that pairs after it has one.
+
 Pairing codes never leave this module: the new code is only used to re-pair the
 Observer, and every message passes through sanitize.clean.
 
@@ -25,8 +35,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 
-from . import activity, footprint, guest, lifecycle, state_files, times
+from . import activity, footprint, guest, journal, lifecycle, state_files, times
 from .commands import Result, declare
 from .errors import Fail, die
 from .registry import check
@@ -36,6 +47,9 @@ DEVICES = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-devices"
 LIST_LIMIT = 20
 REVOKE_LIMIT = 45                    # two systemctl calls of 20 s in the wrapper
 DEVICE_ID = r"[A-Za-z0-9_-]{1,64}"
+# entries per VM and look of watch: the registry is a file of the agent user in the VM, which
+# anything in the VM can rewrite; changes beyond these are compared again in the next look
+MAX_ENTRIES = 10
 
 
 def _iso(ms):
@@ -70,7 +84,8 @@ def observer_ids(ctx):
 
 
 def devices(ctx):
-    """The VM's Paired devices as public dicts, newest pairing first."""
+    """The VM's Paired devices as public dicts, newest pairing first. The guest agent has
+    LIST_LIMIT + 10 s for the whole list, however slowly it answers (guest.execute)."""
     out, _ = guest.run_in_vm(ctx, ["list"], DEVICES, LIST_LIMIT)
     try:
         rows = json.loads(out)["devices"]
@@ -94,6 +109,88 @@ def devices(ctx):
         })
     result.sort(key=lambda d: d["paired_at"] or "", reverse=True)
     return result, observer
+
+
+# --- what watch saw ---------------------------------------------------------------------
+
+def _seen(rec):
+    """The devices of the file's record {id: {"name", "scope", "observer"}}, or None (no set to
+    compare with)."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("devices"), dict):
+        return None
+    out = {}
+    for i, d in rec["devices"].items():
+        if not (isinstance(d, dict) and isinstance(d.get("name"), str) and d.get("scope") in ("mobile", "runtime")):
+            return None
+        out[i] = {"name": d["name"], "scope": d["scope"], "observer": d.get("observer") is True}
+    return out
+
+
+def _keep(ctx, seen):
+    state_files.write_json(footprint.paired_devices_file(ctx), {"devices": seen}, indent=None)
+
+
+def watched(ctx, actor):
+    """watch's look at the Paired devices of the running VM: a device that paired since its last
+    look, also in an earlier start of the VM, or is gone, gets an Activity entry (kind
+    `pairing`), at most MAX_ENTRIES per look, the Observer none. The first look at the VM (no
+    set yet) only keeps what it saw. The set is written before the entries, so a device is
+    recorded once, and none while the file cannot be written; a device whose entry the journal
+    did not take is written back as the set had it, so the next look records it. Nothing when a
+    revoke or `observe` holds the file's lock; a list that cannot be read raises, and the set
+    stays."""
+    path = footprint.paired_devices_file(ctx)
+    with state_files.locked_unless_held(path) as free:
+        if not free:
+            return
+        rows, _ = devices(ctx)
+        before = _seen(state_files.json_object(path))
+        was = before or {}
+        # an id that was the Observer stays one: the Host pairs again under a new id (observe),
+        # and its old one may stay in Orca's list
+        now = {d["id"]: {"name": d["name"], "scope": d["scope"],
+                         "observer": d["observer"] or was.get(d["id"], {}).get("observer", False)} for d in rows}
+        if before is None:
+            _keep(ctx, now)
+            return
+        changes = ([("added", i) for i, d in now.items() if i not in before and not d["observer"]]
+                   + [("removed", i) for i, d in before.items() if i not in now and not d["observer"]])
+        kept = dict(now)
+        for change, i in changes[MAX_ENTRIES:]:        # left for the next look
+            if change == "added":
+                del kept[i]
+            else:
+                kept[i] = before[i]
+        if kept != before:
+            _keep(ctx, kept)
+        missed = []
+        for change, i in changes[:MAX_ENTRIES]:
+            if change == "added":
+                sent = activity.record("pairing", "pairing.device-added", "Device paired with Orca: "
+                                       f"{now[i]['name'] or 'no name'} ({i}, {now[i]['scope']})", ctx, actor=actor,
+                                       params={"id": i, "name": now[i]["name"], "scope": now[i]["scope"]})
+            else:
+                sent = activity.record("pairing", "pairing.device-removed", "Paired device gone from Orca: "
+                                       f"{before[i]['name'] or 'no name'} ({i}, {before[i]['scope']})", ctx,
+                                       actor=actor,
+                                       params={"id": i, "name": before[i]["name"], "scope": before[i]["scope"]})
+            if sent != journal.SENT:
+                missed.append((change, i))
+        # an entry the journal did not take: that device goes back to how the set had it, so the
+        # next look records it
+        for change, i in missed:
+            if change == "added":
+                del kept[i]
+            else:
+                kept[i] = before[i]
+        if missed:
+            _keep(ctx, kept)
+
+
+def changing(ctx):
+    """The lock of the VM's Paired devices for a command that changes them (a revoke, `observe`):
+    watch compares nothing while it is held."""
+    return state_files.locked(footprint.paired_devices_file(ctx))
 
 
 def pairings(parsed):
@@ -138,25 +235,33 @@ def revoke_all(parsed, say):
         die(f"revoking only with --confirm {ctx}", 2, error="confirmation_required", vm=ctx)
     observer = footprint.observer_dir(ctx)
     was_observer = os.path.isdir(observer)
-    old = guest.boot_codes(ctx)            # codes of the old identity are no use afterwards
-    out, _ = guest.run_in_vm(ctx, ["revoke-all"], DEVICES, REVOKE_LIMIT)
-    try:
-        removed = json.loads(out)["removed"]
-    except (ValueError, KeyError, TypeError):
-        die(f"{ctx}: unexpected answer to revoking in the VM", 6, error="action_failed", vm=ctx)
-    if not removed:
-        die(f"{ctx}: Orca has no pairing data (nothing revoked); Orca was restarted", 6, error="no_pairings", vm=ctx)
-    say(f"{ctx}: all pairings revoked, Orca has a new identity; every device must pair again")
-    repaired = None
-    if was_observer:
-        code = guest.find_code(ctx, exclude=old)
-        lifecycle.orca_cli(ctx, "environment", "rm", "--environment", ctx,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        r = lifecycle.orca_cli(ctx, "environment", "add", "--name", ctx, "--pairing-code", code,
+    with changing(ctx):
+        old = guest.boot_codes(ctx)            # codes of the old identity are no use afterwards
+        out, _ = guest.run_in_vm(ctx, ["revoke-all"], DEVICES, REVOKE_LIMIT)
+        try:
+            removed = json.loads(out)["removed"]
+        except (ValueError, KeyError, TypeError):
+            die(f"{ctx}: unexpected answer to revoking in the VM", 6, error="action_failed", vm=ctx)
+        if not removed:
+            die(f"{ctx}: Orca has no pairing data (nothing revoked); Orca was restarted", 6, error="no_pairings",
+                vm=ctx)
+        # every device is gone, which this command's entry says: watch compares the next list with
+        # none. Bookkeeping only: a file that cannot be written is reported, the revoke goes on
+        try:
+            _keep(ctx, {})
+        except Fail as f:
+            print(f"agentbox: {f.message.strip()}", file=sys.stderr, flush=True)
+        say(f"{ctx}: all pairings revoked, Orca has a new identity; every device must pair again")
+        repaired = None
+        if was_observer:
+            code = guest.find_code(ctx, exclude=old)
+            lifecycle.orca_cli(ctx, "environment", "rm", "--environment", ctx,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        repaired = r.returncode == 0
-        say(f"{ctx}: the Host is Observer again" if repaired
-            else f"{ctx}: the Host could not pair again, repeat agentbox observe {ctx}")
+            r = lifecycle.orca_cli(ctx, "environment", "add", "--name", ctx, "--pairing-code", code,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            repaired = r.returncode == 0
+            say(f"{ctx}: the Host is Observer again" if repaired
+                else f"{ctx}: the Host could not pair again, repeat agentbox observe {ctx}")
     failure = Fail("Observer not paired again", 8, error="action_failed", vm=ctx) if repaired is False else None
     return Result({"vm": ctx, "observer_repaired": repaired}, failure=failure)
 

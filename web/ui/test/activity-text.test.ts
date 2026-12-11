@@ -67,6 +67,11 @@ const ENTRIES: ActivityEntry[] = [
     { outcome: 'failed', error: 'ssh_pending', error_params: { vm: 'work' } }),
   coded(26, 'ssh.disabled', {}, 'Turn SSH access off: work: the change is saved, but not applied',
     { outcome: 'failed', error: 'ssh_not_applied', error_params: { vm: 'work', finish: 'agentbox set-ssh work off' } }),
+  // a device that paired with Orca or is gone, as `agentbox watch` found
+  coded(27, 'pairing.device-added', { id: 'laptop-1', name: 'ThinkPad', scope: 'mobile' },
+    'Device paired with Orca: ThinkPad (laptop-1, mobile)', { kind: 'pairing', actor: 'watch' }),
+  coded(28, 'pairing.device-removed', { id: 'tablet-1', scope: 'runtime' },
+    'Paired device gone from Orca: no name (tablet-1, runtime)', { kind: 'pairing', actor: 'watch' }),
 ]
 
 const STORED = ['Frobnicate x', 'Freigabe example.org', 'Pause: something new', 'Allow : No such VM: x',
@@ -106,6 +111,8 @@ const EN = [
   + 'connection to its SSH port hands it over first and is refused until the VM takes it.',
   'Turn SSH access off: The change is saved, but a step on the Host that applies it failed. agentbox set-ssh work '
   + 'off on the Host finishes it.',
+  'Device ThinkPad paired with Orca (mobile, ID laptop-1)',
+  'A Paired device without a name is gone from Orca (runtime, ID tablet-1)',
 ]
 
 const DE = [
@@ -134,6 +141,8 @@ const DE = [
   + 'übernommen. Jede Verbindung zu ihrem SSH-Port übergibt sie zuerst und wird abgewiesen, bis die VM sie übernimmt.',
   'SSH-Zugang ausschalten: Die Änderung ist gespeichert, aber ein Schritt auf dem Host, der sie anwendet, ist '
   + 'fehlgeschlagen. agentbox set-ssh work off auf dem Host holt das nach.',
+  'Gerät ThinkPad mit Orca gekoppelt (mobil, ID laptop-1)',
+  'Gekoppeltes Gerät ohne Namen ist nicht mehr in Orca (Runtime, ID tablet-1)',
 ]
 
 async function list(entries: ActivityEntry[]) {
@@ -244,7 +253,7 @@ describe('Activity in the UI language', () => {
       app_id: '1', settings: 'maintenance_time', reason: 'idle', signals: 'young', images: 'base', release: '0.3.0',
       repository: 'a/b', request: 'a/b', folder: '/home/a/foo', files: '3', bytes: '120', env: 'A=1', names: 'A',
       enabled: 'true', days: '7', removed: '2', freed_bytes: '2048', time: '02:00',
-      name: 'dms', sha256: 'a1b2c3', version: '20261116-120000', created: 'true',
+      name: 'dms', sha256: 'a1b2c3', version: '20261116-120000', created: 'true', id: 'dev-1',
       method: 'POST', path: '/v1/messages', status: '200', model: 'claude-x', seconds: '1.20',
     }
     // a reason the sentence knows, where it is a code of its own
@@ -389,6 +398,21 @@ describe('Activity text (unit)', () => {
       // what failed, in agentbox's words (the generic code)
       expect(activityText({ ...failed, error: 'action_failed' }, tr)).toBe('Maintenance window: x failed: disk full')
     }
+  })
+
+  it('words a device that paired with Orca or is gone, by its name or without one, never without its ID', () => {
+    const say = (key: string, values: Record<string, string | undefined>) => `activity.actions.${key} ${JSON.stringify(values)}`
+    const added = (params: Record<string, string>) => activityText(coded(0, 'pairing.device-added', params, 'stored',
+      { kind: 'pairing', actor: 'watch' }), tr)
+    const removed = (params: Record<string, string>) => activityText(coded(0, 'pairing.device-removed', params, 'stored',
+      { kind: 'pairing', actor: 'watch' }), tr)
+    expect(added({ id: 'laptop-1', name: 'ThinkPad', scope: 'mobile' }))
+      .toBe(say('deviceAdded', { id: 'laptop-1', name: 'ThinkPad', scope: 'vm.pair.scopeMobile' }))
+    expect(added({ id: 'tablet-1', scope: 'runtime' })).toBe(say('deviceAddedUnnamed', { id: 'tablet-1', scope: 'vm.pair.scopeRuntime' }))
+    expect(removed({ id: 'phone-1', name: 'Pixel', scope: 'mobile' }))
+      .toBe(say('deviceRemoved', { id: 'phone-1', name: 'Pixel', scope: 'vm.pair.scopeMobile' }))
+    expect(removed({ id: 'phone-1', scope: 'mobile' })).toBe(say('deviceRemovedUnnamed', { id: 'phone-1', scope: 'vm.pair.scopeMobile' }))
+    expect(added({ name: 'ThinkPad', scope: 'mobile' })).toBe('stored')
   })
 
   it('words a window that ran already in its turn', () => {

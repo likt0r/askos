@@ -525,6 +525,46 @@ class DeleteTest(VmsTest):
         self.ok("delete", "lab", "--confirm", "lab")
         self.assertFalse(self.exists("var/lib/agentbox/wakes-lab.json"))
 
+    def test_the_paired_devices_watch_saw_go_with_the_vm(self):
+        self.write("var/lib/agentbox/paired-devices-lab.json", '{"devices": {}}\n')
+        self.ok("delete", "lab", "--confirm", "lab")
+        self.assertFalse(self.exists("var/lib/agentbox/paired-devices-lab.json"))
+
+    def test_a_look_of_watch_that_ends_during_the_delete_leaves_no_paired_devices(self):
+        """watch writes the Paired devices it saw under the file's lock (pairings.watched), and
+        delete removes the file under it: a look that ends while the VM goes does not leave its
+        set behind for a later VM of the same name to compare with. The test holds the lock as
+        that look would, and writes the file when delete waits for it."""
+        seen = "var/lib/agentbox/paired-devices-lab.json"
+        self.write(seen, '{"devices": {}}\n')
+        lock = self.path(f"var/lib/agentbox/locks/{seen}.lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        inode = str(os.fstat(fd).st_ino)
+
+        def waits():
+            """Whether a process waits for the lock (/proc/locks: a blocked one has "->")."""
+            with open("/proc/locks") as f:
+                return any("->" in line.split() and line.split()[-3].rsplit(":", 1)[-1] == inode for line in f)
+
+        env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
+               "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC"}
+        p = subprocess.Popen([AGENTBOX, "delete", "lab", "--confirm", "lab"], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        try:
+            deadline = time.monotonic() + 60
+            while p.poll() is None and not waits():
+                self.assertLess(time.monotonic(), deadline, "delete neither waits for the lock nor ends")
+                time.sleep(0.05)
+            self.write(seen, '{"devices": {"phone-1": {"name": "Pixel", "scope": "mobile", "observer": false}}}\n')
+        finally:
+            os.close(fd)
+        _, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertFalse(self.exists(seen))
+
     def test_the_last_container_image_cleanup_outcome_goes_with_the_vm(self):
         self.write("var/lib/agentbox/container-image-cleanup-lab.json", '{"error": "guest_agent_unavailable"}\n')
         self.write("var/lib/agentbox/container-image-cleanup-priv.json", '{"error": "guest_agent_unavailable"}\n')
