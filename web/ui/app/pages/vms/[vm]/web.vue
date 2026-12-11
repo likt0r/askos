@@ -17,13 +17,15 @@ const entries = computed<AllowlistEntry[]>(() => (Array.isArray(entriesList.data
 const forbids = computed<ForbidEntry[]>(() => (Array.isArray(forbidsList.data.value) ? forbidsList.data.value : []))
 const entriesLoaded = computed(() => entriesList.data.value !== undefined)
 const forbidsLoaded = computed(() => forbidsList.data.value !== undefined)
+// what the blocked list's "Allow…" depends on, read or failed (a link that opens its dialog waits for it)
+const listsRead = computed(() => (entriesLoaded.value || !!entriesList.error.value) && (forbidsLoaded.value || !!forbidsList.error.value))
 </script>
 
 <template>
   <div v-if="vm" class="space-y-6" data-testid="web-tab">
     <AllowlistOpenWeb :vm="vm" />
 
-    <AllowlistBlockedList :vm="vm.name" :entries="entries" :forbids="forbids" />
+    <AllowlistBlockedList :vm="vm.name" :entries="entries" :forbids="forbids" :lists-read="listsRead" />
 
     <section class="space-y-2" data-testid="vm-entries">
       <div class="flex flex-wrap items-center gap-2">

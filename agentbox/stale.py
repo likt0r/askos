@@ -38,6 +38,7 @@ ACTIONS = {
     "start": (), "wake": (), "pause": (), "restart": (), "focus": (), "import": (),
     "set-memory": (), "set-env": (), "unset-env": (), "set-secret": (), "unset-secret": (),
     "set-container-image-cleanup": (), "container-image-cleanup.removed": (), "container-image-cleanup.failed": (),
+    "set-hold-time": (), "unset-hold-time": (),
     "ssh.enabled": (), "ssh.disabled": (), "ssh.key-added": (), "ssh.key-removed": (),
     "wake.not-responding": (),
     # Resets: the System disk's Build (`used_by`, `pinned_by` of the Images)

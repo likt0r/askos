@@ -1,8 +1,8 @@
 """The list records (GLOSSARY: List record): the Allowlist, the Forbids, the Watchlist, the
 Legitimate domains, the Harmless marks and Open web as files on the Host, and the rules for their
 entries, in one place for agentbox, the proxy (agentbox-proxy) and the classifier
-(agentbox-suspicious), which import this module (ADR 0013). Also the one Setting the proxy
-reads, the hold time (hold_seconds).
+(agentbox-suspicious), which import this module (ADR 0013). Also the hold time the proxy reads
+(hold_seconds): the Setting, and a VM's own in its record of the VM registry.
 
 A record is the file {"entries": [...]}; an entry names a domain or, as a Regex entry, a
 pattern ("regex") in place of the domain, with fields of its own besides. A broken or
@@ -524,21 +524,43 @@ def open_until(path):
 
 # the Setting hold_seconds (settings.py, in /etc/agentbox/settings.json): how long the proxy
 # holds a connection to a destination that is not allowed, so the owner can allow it meanwhile;
-# 0 refuses it at once. The proxy reads the one key itself, as it changes, without the rest of
-# the Settings
+# 0 refuses it at once. A VM may have its own under the same key in its record of the VM registry
+# (/etc/agentbox/vms/<vm>.json, registry.py), which wins over the Setting for that VM. The proxy
+# reads the one key of each file itself, as they change, without the rest of them
 SETTINGS = "settings.json"
+REGISTRY = "vms"
 HOLD_KEY = "hold_seconds"
 HOLD_SECONDS = 30
 MAX_HOLD_SECONDS = 120
 
 
-def hold_seconds(text):
-    """The hold time in the text of settings.json: its hold_seconds, the default without one.
-    ValueError for a file that is no JSON object or holds an invalid hold_seconds."""
+def hold_problem(value):
+    """What is wrong with value as a hold time (a whole number from 0 to MAX_HOLD_SECONDS), or None."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_HOLD_SECONDS:
+        return f"{HOLD_KEY}: invalid value (allowed: whole number from 0 to {MAX_HOLD_SECONDS})"
+    return None
+
+
+def _hold(text, default):
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("a JSON object expected")
-    value = data.get(HOLD_KEY, HOLD_SECONDS)
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_HOLD_SECONDS:
-        raise ValueError(f"{HOLD_KEY}: invalid value (allowed: whole number from 0 to {MAX_HOLD_SECONDS})")
-    return value
+    if HOLD_KEY not in data:
+        return default
+    why = hold_problem(data[HOLD_KEY])
+    if why:
+        raise ValueError(why)
+    return data[HOLD_KEY]
+
+
+def hold_seconds(text):
+    """The hold time in the text of settings.json: its hold_seconds, the default without one.
+    ValueError for a file that is no JSON object or holds an invalid hold_seconds."""
+    return _hold(text, HOLD_SECONDS)
+
+
+def vm_hold_seconds(text):
+    """A VM's own hold time in the text of its record: its hold_seconds, None without one (the
+    Setting applies). ValueError for a record that is no JSON object or holds an invalid
+    hold_seconds; the rest of the record is registry.py's to check."""
+    return _hold(text, None)

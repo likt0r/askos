@@ -144,6 +144,13 @@ export default {
       allow: 'Allow…',
       forbid: 'Forbid…',
       forbiddenNow: 'forbidden',
+      // a link (a held destination's notification) that opens no Allow dialog
+      asked: {
+        invalid: 'The link names no destination: nothing to allow.',
+        notBlocked: '{domain} is not in this VM\'s blocked list: nothing to allow.',
+        allowedNow: '{domain} is allowed by now.',
+        unread: 'The blocked list could not be read: nothing to allow.',
+      },
       // why the proxy blocked it, by its code (utils/access.ts blockedReason)
       reasons: {
         'not-allowed': 'not on the Allowlist',

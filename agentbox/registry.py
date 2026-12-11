@@ -31,10 +31,11 @@ FIELDS = {"name": str, "network": int, "orca_port": int, "image": str, "build": 
           "memory_mib": int, "data_disk_gib": int, "github_owners": list, "created": str}
 # Fields a record may lack: the VM variables (vmenv.py) and the names of the secrets (their
 # values live only in footprint.vm_secrets_file), none when missing, the Container image
-# cleanup (CLEANUP_DEFAULT when missing), and SSH access and its SSH keys (sshkeys.py), off and
-# none when missing
+# cleanup (CLEANUP_DEFAULT when missing), SSH access and its SSH keys (sshkeys.py), off and
+# none when missing, and the VM's own hold time (list_records.HOLD_KEY, which its proxy reads
+# from the record itself), the Setting hold_seconds when missing
 OPTIONAL = {"env": dict, "secrets": list, "container_image_cleanup": bool, "container_image_cleanup_days": int,
-            "ssh_access": bool, "ssh_keys": list}
+            "ssh_access": bool, "ssh_keys": list, list_records.HOLD_KEY: int}
 
 
 reserved = list_records.reserved_name
@@ -67,6 +68,8 @@ def problem(rec, name):
     days = rec.get("container_image_cleanup_days", CLEANUP_DEFAULT[1])
     if not CLEANUP_DAYS[0] <= days <= CLEANUP_DAYS[1]:
         return f"container_image_cleanup_days must be {CLEANUP_DAYS[0]} to {CLEANUP_DAYS[1]}"
+    if list_records.HOLD_KEY in rec and list_records.hold_problem(rec[list_records.HOLD_KEY]):
+        return list_records.hold_problem(rec[list_records.HOLD_KEY])
     why = vmenv.problem(rec["env"]) if "env" in rec else None
     if why:
         return f"env: {why}"
@@ -162,6 +165,12 @@ def cleanup(rec):
     defaults of a record without them (on, 7 days)."""
     return (rec.get("container_image_cleanup", CLEANUP_DEFAULT[0]),
             rec.get("container_image_cleanup_days", CLEANUP_DEFAULT[1]))
+
+
+def hold_seconds(rec):
+    """The VM's own hold time (0 to list_records.MAX_HOLD_SECONDS), None without one: the
+    Setting hold_seconds applies."""
+    return rec.get(list_records.HOLD_KEY)
 
 
 def ssh_access(rec):

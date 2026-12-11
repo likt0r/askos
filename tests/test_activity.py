@@ -383,6 +383,21 @@ class RecordTest(ActivityTest):
             ("set-container-image-cleanup", "work", FIREFOX, "failed", None, None),
         ])
 
+    def test_hold_time(self):
+        """set-hold-time with the seconds asked for, unset-hold-time without; a call that changes
+        nothing records nothing, a refused one is a failed entry."""
+        for args, code in ((("set-hold-time", "work", "10"), 0), (("set-hold-time", "work", "10"), 0),
+                           (("set-hold-time", "work", "121"), 1), (("unset-hold-time", "work"), 0),
+                           (("unset-hold-time", "work"), 0)):
+            self.assertEqual(self.run_agentbox("--actor", FIREFOX, *args)[0], code, args)
+        self.assertEqual([(e["AGENTBOX_ACTION"], e["AGENTBOX_VM"], e["AGENTBOX_ACTOR"], e["AGENTBOX_OUTCOME"],
+                           e.get("AGENTBOX_PARAM_SECONDS"), e["AGENTBOX_DESCRIPTION"]) for e in self.entries()], [
+            ("set-hold-time", "work", FIREFOX, "ok", "10", "Hold time 10 s"),
+            ("set-hold-time", "work", FIREFOX, "failed", "121",
+             "Hold time 121 s: hold time (seconds) must be a whole number from 0 to 120"),
+            ("unset-hold-time", "work", FIREFOX, "ok", None, "Hold time from the Settings"),
+        ])
+
     def test_vm_variables(self):
         """set-env with names and values (not secret), --replace as a flag, unset-env with the
         names; the same values again change nothing; a refused name is a failed entry."""

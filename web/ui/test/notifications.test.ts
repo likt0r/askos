@@ -106,8 +106,20 @@ describe('browser notifications', () => {
     expect(new Set(shown.map(s => s.options.tag)).size).toBe(4)
     expect(shown[0]!.options.data).toEqual({ url: '/activity' })
     expect(shown[2]!.options.data).toEqual({ url: '/system' })
-    // a held destination: its VM's blocked list, whose "Allow…" lets it through
-    expect(shown[3]!.options.data).toEqual({ url: '/vms/work/web' })
+    // a held destination: its VM's blocked list, with the destination's Allow dialog open there
+    expect(shown[3]!.options.data).toEqual({ url: '/vms/work/web?allow=new.example' })
+  })
+
+  it('names a held destination in the link only in the form of a domain: the rest of the event comes from the VM', async () => {
+    const shown = stubNotification()
+    const { es } = await openPage('/vms')
+    const odd = ['New.Example', 'new.example:443', 'a b.example', '../vms/priv', 'new.example/x?y', '<b>x</b>.example', 'x', `${'a'.repeat(250)}.example`, 7, null]
+    for (const [i, domain] of odd.entries()) es.emit('notification', { ...events.held, domain, time: `2026-11-03T12:00:${String(i).padStart(2, '0')}Z` })
+    es.emit('notification', { ...events.held, vm: '../system', time: '2026-11-03T12:01:00Z' })
+    es.emit('notification', { ...events.held, domain: 'pypi.org', time: '2026-11-03T12:02:00Z' })
+    await settle()
+    expect(shown.map(s => (s.options.data as { url: string }).url)).toEqual([
+      ...odd.map(() => '/vms/work/web'), '/activity', '/vms/work/web?allow=pypi.org'])
   })
 
   it('tells two events apart that differ in a field other than the text', async () => {
@@ -235,7 +247,7 @@ describe('browser notifications', () => {
     expect(shown).toHaveLength(1)
   })
 
-  it('closes the notification and focuses the window on a click', async () => {
+  it('closes the notification, focuses the window and goes where it leads on a click', async () => {
     const shown = stubNotification()
     const focus = vi.spyOn(window, 'focus').mockImplementation(() => {})
     const { es } = await openPage('/vms')
@@ -245,6 +257,7 @@ describe('browser notifications', () => {
     shown.instances[0]!.onclick!()
     expect(focus).toHaveBeenCalled()
     expect(shown.instances[0]!.close).toHaveBeenCalled()
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/activity'))
   })
 })
 
@@ -331,10 +344,17 @@ describe('service worker fallback', () => {
     }
     expect(await click({ url: '/system' })).toHaveBeenCalled()
     expect(opened).toEqual(['/system'])
-    scope.windows = [{ focus: async () => { focused.push('window') } }]
+    // only paths inside the app
+    for (const url of ['https://evil.example/', '//evil.example/x', '/\\evil.example', 7]) await click({ url })
+    expect(opened).toEqual(['/system', '/activity', '/activity', '/activity', '/activity'])
+    // a window that is open is focused and told where the notification leads
+    const told: unknown[] = []
+    scope.windows = [{ focus: async () => { focused.push('window') }, postMessage: (m: unknown) => { told.push(m) } }]
+    await click({ url: '/vms/work/web?allow=new.example' })
     await click(undefined)
-    expect(focused).toEqual(['window'])
-    expect(opened).toEqual(['/system'])
+    expect(focused).toEqual(['window', 'window'])
+    expect(told).toEqual([{ type: 'agentbox-open', url: '/vms/work/web?allow=new.example' }, { type: 'agentbox-open', url: '/activity' }])
+    expect(opened).toHaveLength(5)
   })
 })
 

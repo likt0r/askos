@@ -524,6 +524,23 @@ class VmSettingsRouteTest(RoutesTest):
         self.assertEqual(self.cleanup("priv"), {})
         self.assertEqual(self.actions(), [("set-container-image-cleanup", "ok", ACTOR)] * 3)
 
+    def test_hold_time_set_and_removed(self):
+        answer = self.ok("PUT", "/api/v1/vms/work/hold-time", {"seconds": 10})
+        self.assertEqual((answer["vm"], answer["hold_seconds"], answer["previous"], answer["changed"]),
+                         ("work", 10, None, True))
+        self.assertEqual((self.vm_record().get("hold_seconds"), self.vm_record("priv").get("hold_seconds")), (10, None))
+        shown = self.ok("GET", "/api/v1/vms/work")
+        self.assertEqual((shown["hold_seconds"], shown["hold_seconds_effective"]), (10, 10))
+        self.ok("PUT", "/api/v1/vms/work/hold-time", {"seconds": 0})
+        self.assertEqual(self.vm_record()["hold_seconds"], 0)
+        answer = self.ok("DELETE", "/api/v1/vms/work/hold-time")
+        self.assertEqual((answer["hold_seconds"], answer["previous"]), (None, 0))
+        self.assertNotIn("hold_seconds", self.vm_record())
+        shown = self.ok("GET", "/api/v1/vms/work")
+        self.assertEqual((shown["hold_seconds"], shown["hold_seconds_effective"]), (None, 30))
+        self.assertEqual(self.actions(), [("set-hold-time", "ok", ACTOR), ("set-hold-time", "ok", ACTOR),
+                                          ("unset-hold-time", "ok", ACTOR)])
+
     def test_vm_variables_are_the_whole_list(self):
         self.root_runs("set-env", "work", "OLD=1")
         # a value stays the value of its name, whatever it looks like
@@ -1266,6 +1283,31 @@ class RefusalTest(RoutesTest):
                 self.assertError(answer, status, error)
                 self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[error][1])
                 self.assertEqual(answer[1]["error"].get("field"), field)
+
+    def test_hold_time_refusals(self):
+        path = "/api/v1/vms/work/hold-time"
+        for vm, body, status, error, field in (
+                ("work", {"seconds": 121}, 400, "invalid_hold_seconds", "seconds"),
+                ("lab", {"seconds": 5}, 404, "vm_not_found", None)):
+            with self.subTest(body=body, vm=vm):
+                answer = self.refused("PUT", path.replace("work", vm), body)
+                self.assertError(answer, status, error)
+                self.assertEqual(answer[1]["error"]["message"], backend().AGENTBOX_ERRORS[error][1])
+                self.assertEqual(answer[1]["error"].get("field"), field)
+        answer = self.refused("DELETE", "/api/v1/vms/lab/hold-time")
+        self.assertError(answer, 404, "vm_not_found")
+        # checked before agentbox runs: a negative number would read as an option there
+        calls = len(self.cli_calls())
+        answer = self.request("PUT", path, {"seconds": -1})
+        self.assertError(answer, 400, "invalid_hold_seconds")
+        self.assertEqual(answer[1]["error"]["field"], "seconds")
+        for body in ({}, {"seconds": "5"}, {"seconds": True}, {"seconds": 5.5}, {"seconds": None}):
+            with self.subTest(body=body):
+                answer = self.request("PUT", path, body)
+                self.assertError(answer, 400, "invalid_field")
+                self.assertEqual(answer[1]["error"]["field"], "seconds")
+        self.assertEqual(len(self.cli_calls()), calls)
+        self.assertNotIn("hold_seconds", self.vm_record())
 
     def test_vm_variable_refusals_name_the_variable(self):
         # the UI says which variable a Safeguard or Agent Box needs, or which is too long

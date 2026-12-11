@@ -101,6 +101,7 @@ else `500 action_failed`, with the message in `detail`:
 | 409 | `vm_not_running` | the VM is not running (logs) |
 | 409 | `vm_paused` | the VM is paused: start it first (changing the memory limit) |
 | 400 | `invalid_cleanup_days` | the days of the Container image cleanup are not a whole number from 1 to 365 (`field`: `days`) |
+| 400 | `invalid_hold_seconds` | a VM's own hold time is not a whole number from 0 to 120 (`field`: `seconds`) |
 | 400 | `invalid_memory` | memory limit not a whole number from 1024 MiB to the Host's memory (`field`: `memory_mib`), when changing the limit or creating a VM |
 | 500 | `memory_not_applied` | the new memory limit is saved, but the VM could not be defined again; `agentbox regenerate` finishes it |
 | 500 | `env_not_applied` | the VM variables are saved, but the VM could not be defined again (a domain from before VM variables lacks their fw_cfg entry); `agentbox regenerate` finishes it |
@@ -261,6 +262,7 @@ the Actor); without it no link is made.
   "network": 1, "orca_port": 6801, "address": "10.77.1.2",
   "memory_mib": 26624, "data_disk_gib": 300,
   "container_image_cleanup": true, "container_image_cleanup_days": 7,
+  "hold_seconds": null, "hold_seconds_effective": 30,
   "github_owners": ["likt0r"], "created": "2026-11-03T12:00:00Z",
   "env": {"DATABASE_URL": "postgres://db.example/app"}, "env_refused": [],
   "secrets": ["STAGING_API_KEY"], "secrets_refused": [],
@@ -352,6 +354,9 @@ the Actor); without it no link is made.
   cleanup, on or off and its number of days (1 to 365), as `describe --json` gives them, two
   separate values (turning it off keeps the days); the Control Room takes a missing key as
   `true` and `7` (`PUT /vms/<vm>/container-image-cleanup`).
+- `hold_seconds`: the VM's own hold time in the registry record (0 to 120 seconds; 0 refuses at
+  once), `null` without one; `hold_seconds_effective`: the one its proxy uses, its own, else the
+  Setting `hold_seconds` (`PUT`/`DELETE /vms/<vm>/hold-time`).
 - `env`: the VM variables in the registry record, names and values (they are not secret);
   `{}` without any. A running or paused VM has the ones it started with until its next
   Restart or Reset (`PUT /vms/<vm>/env`).
@@ -382,6 +387,8 @@ the Actor); without it no link is made.
 | `POST /vms/<vm>/focus` | | `focus <vm>`: `{"focus", "others": [{"vm", "state"}], "message"}` |
 | `DELETE /focus` | | `focus off` |
 | `PUT /vms/<vm>/container-image-cleanup` | `{"enabled": true, "days": 14}` | `set-container-image-cleanup <vm> [on\|off] [--days N] --json`: `{"vm", "container_image_cleanup", "container_image_cleanup_days", "previous": {"container_image_cleanup", "container_image_cleanup_days"}, "changed", "message"}`; both keys optional, at least one (`enabled` a boolean, `days` a whole number, else `400 invalid_field` with `field` `enabled` or `days`); `400 invalid_cleanup_days` (`field` `days`), `404 vm_not_found`; works in every state of the VM and takes effect at the next hourly run |
+| `PUT /vms/<vm>/hold-time` | `{"seconds": 10}` | `set-hold-time <vm> <seconds> --json`: the VM's own hold time, in place of the Setting `hold_seconds`. `{"vm", "hold_seconds", "previous", "changed", "message"}` (`previous`: its own before, `null` without one). `seconds` not a whole number: `400 invalid_field` (`field` `seconds`); below 0 (checked before agentbox runs) or above 120: `400 invalid_hold_seconds` (`field` `seconds`); `404 vm_not_found`. Works in every state of the VM: its proxy reads it from the record when the record changes, without a restart, for connections it holds from then on |
+| `DELETE /vms/<vm>/hold-time` | | `unset-hold-time <vm> --json`: removes the VM's own hold time, so the Setting `hold_seconds` applies to it again; the same answer, `hold_seconds` `null` (a VM without one changes nothing: `changed: false`) |
 | `PUT /vms/<vm>/memory` | `{"memory_mib": 16384}` | `set-memory`: `{"vm", "memory_mib", "previous_mib", "changed", "state", "applies": "next_start"\|"next_restart"\|null, "message"}`; `next_start`: the VM is off and starts with it, `next_restart`: it keeps running with its memory until its next Restart or Reset; `null`: nothing changed. A paused VM is refused (`409 vm_paused`) |
 | `PUT /vms/<vm>/env` | `{"env": {"NAME": "value", ...}}` | `set-env --replace NAME=value ...`: the whole list in one step, `{}` removes every variable. `{"vm", "env", "changed", "state", "applies": "next_start"\|"next_restart"\|null, "message"}`; `next_start`: the VM is off and starts with them, `next_restart`: it runs or is paused and keeps the variables it started with until its next Restart or Reset; `null`: nothing changed. A domain defined before VM variables is defined again (a paused VM's once it has no Pause: the message says so); if that fails, the variables stay saved (`500 env_not_applied`). Names a Safeguard or Agent Box reads are refused (`400 env_name_reserved`, nothing changes). The body limit of 8 KiB applies (the UI says so before it sends a longer list); `agentbox set-env` on the Host takes the whole 64 variables of up to 4 KiB |
 | `PUT /vms/<vm>/secrets/<name>` | `{"value": "..."}` | `set-secret <vm> <name> --no-prompt` with the value on stdin, never as an argument: adds the secret or replaces its value. `{"vm", "secrets": [names], "changed": true, "state", "applies": "next_start"\|"next_restart", "message"}`, as `PUT /vms/<vm>/env`; setting a value always counts as a change, so no answer tells whether it was the stored one. The value never comes back, neither in the answer, an error, the backend's log nor Activity (`secret` field: should agentbox ever echo it, the backend hides it). `value` not text: `400 invalid_field`; with a NUL, a line break or no UTF-8 form: `400 invalid_secret_value` before agentbox; a name not of the form of one: `400 invalid_secret_name` before agentbox; a reserved name: `400 secret_name_reserved`; a VM variable's name: `409 secret_name_is_env`; more than 64 together with the VM variables: `400 secret_too_large`; saved but not applied: `500 secret_not_applied` |
@@ -571,6 +578,7 @@ first:
 | `delete` | `delete_data_disk` |
 | `set-memory` | `mib` |
 | `set-container-image-cleanup` | `enabled` (`true`/`false`), `days` (the values after the call) |
+| `set-hold-time` | `seconds` (as given, when a whole number); `unset-hold-time`: none |
 | `container-image-cleanup.removed` | `removed` (Container images), `freed_bytes`, `days`; recorded by the hourly run only when it removed something (actor `timer`) |
 | `container-image-cleanup.failed` | `days`; outcome `failed` with an error code (`guest_agent_unavailable`, `vm_query_timeout`, `container_image_cleanup_missing`, `container_image_cleanup_failed`); actor `timer` |
 | `set-env` | `env` (the variables as `NAME=value`, joined with `", "`; only those whose name has the form of one), `replace`. Like every parameter at most 500 characters: a longer list keeps the whole variables that fit and ends in `, … +<n>`, the number left out |
@@ -764,7 +772,8 @@ build_vm=false`). `agentbox setup` writes it off on a Host without KVM or 16 GiB
 it is off the `services` event's `warnings` carry `builds_on_host`.
 `hold_seconds` (0 to 120, default 30): how long the proxy holds a connection to a destination
 that is not allowed, so an entry added meanwhile lets it through; 0 refuses at once. Each proxy
-reads it when it changes, so it applies at once.
+reads it when it changes, so it applies at once. A VM's own hold time (`PUT /vms/<vm>/hold-time`)
+wins over it for that VM.
 `alert_action` (`pause`, the default, or `none`): whether an Alert with a strong Signal pauses
 its VM (`agentbox alert-watch`, [ADR 0022](adr/0022-a-root-watcher-pauses-a-vm-on-a-strong-alert.md)).
 `maintenance_time` (`HH:MM`, default `"02:00"`) is when the daily **Maintenance window** starts:
@@ -835,12 +844,22 @@ translation. Which kinds a browser shows is a per-browser preference kept by the
 | `kind` | `severity` | Extra fields | When |
 |---|---|---|---|
 | `alert` | critical | `domain`, `signals`; `paused: true` when the Alert paused the VM | every Alert, and again when it paused its VM (`alert_action`) |
-| `held` | warning | `domain`, `seconds` | the proxy holds a connection to a destination that is not allowed (`held` event); once a minute per VM and destination, at most 3 a minute per VM. The VM's blocked list has its "Allow…" |
+| `held` | warning | `domain`, `seconds` | the proxy holds a connection to a destination that is not allowed (`held` event); once a minute per VM and destination, at most 3 a minute per VM. A click opens the VM's blocked list with the destination's Allow dialog open (`/vms/<vm>/web?allow=<domain>`): the owner picks the duration and confirms; the notification itself has no action that allows anything |
 | `github-refused` | warning | `request`, `detail` (the token service's reason, English) | a GitHub token request was refused |
 | `build-failed` | warning | `image`, `build`, `detail` | a Build failed; the previous one stays in use |
 | `build-rejected` | critical | `image`, `build`, `detail` | a Build was discarded because a Safeguard was missing or weakened |
 | `host-reboot` | warning | `packages` | updates started to need a Host reboot (the disk passphrase must be entered at boot) |
 | `temperature` | warning | `reading`, `device`, `value`, `threshold` | a CPU, GPU or NVMe temperature reached its threshold (again after it was below) |
+
+A click on a notification focuses the Control Room window that showed it, or the one the service
+worker finds open, and takes it to the notification's page; without an open window the service
+worker opens one there. Only paths inside the Control Room are followed. The `domain` of a `held`
+notification comes from the VM's proxy line, so the UI trusts neither it nor the `allow` query of
+any link: the query takes only a domain in the form the proxy logs one (lowercase labels, at most
+253 characters), and that domain only picks a row of the VM's blocked list, read afresh. The Allow
+dialog opens as that row's "Allow…" opens it, with the dialog's own checks and the backend's; a
+domain that is not in the list, has no "Allow…" there (allowed by now, or the VM's own address) or
+is no domain, or a list that cannot be read, opens nothing, and the page says why. The query is dropped once handled.
 
 ## Serving the UI
 

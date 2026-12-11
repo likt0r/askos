@@ -188,6 +188,7 @@ def vm(rec, units, observed, backing, now=None, current=None, starts=None):
     values = settings.load()
     found = devices(units).get(name, []) if units is not None else None
     cleanup = registry.cleanup(rec)
+    hold = registry.hold_seconds(rec)
     return {
         "name": name,
         "state": state,
@@ -199,6 +200,9 @@ def vm(rec, units, observed, backing, now=None, current=None, starts=None):
         "data_disk_gib": rec["data_disk_gib"],
         "container_image_cleanup": cleanup[0],
         "container_image_cleanup_days": cleanup[1],
+        # the VM's own hold time, None without one; the one its proxy uses: that, else the Setting
+        "hold_seconds": hold,
+        "hold_seconds_effective": values["hold_seconds"] if hold is None else hold,
         "github_owners": list(rec["github_owners"]),
         # the VM variables in the record; the VM has them from its next start (not secret),
         # except those whose name is refused since they were set (never passed on)
@@ -285,6 +289,8 @@ def _text(result):
         cleanup = (f"after {v['container_image_cleanup_days']} days" if v["container_image_cleanup"]
                    else f"off ({v['container_image_cleanup_days']} days)")
         yield f"  Container image cleanup: {cleanup}"
+        yield (f"  Hold time:    {v['hold_seconds_effective']} s"
+               + (" (the Setting hold_seconds)" if v["hold_seconds"] is None else " (the VM's own)"))
         if v["env"]:
             yield (f"  VM variables: {', '.join(v['env'])} (agentbox env {v['name']})"
                    + (f"; {', '.join(v['env_refused'])} not passed on" if v["env_refused"] else ""))

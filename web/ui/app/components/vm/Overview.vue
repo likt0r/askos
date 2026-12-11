@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A VM at a glance: state, memory (its limit can be changed), Container image cleanup,
-// agents, connected devices and SSH sessions, its VM variables (changed in VmEnvDialog), the
+// A VM at a glance: state, memory (its limit can be changed), Container image cleanup, hold
+// time (its own or the Setting's, VmHoldTimeDialog), agents, connected devices and SSH sessions, its VM variables (changed in VmEnvDialog), the
 // names of its secrets (set, replaced or removed in VmSecretDialog, never shown),
 // System disk (age, Build, Reset due and why an automatic Reset was postponed), Image and
 // Build (pin, what the next Reset brings) with the versions of the tools in the VM (VmVersions,
@@ -13,6 +13,7 @@ const { t, te, locale } = useI18n()
 const imageOpen = ref(false)
 const memoryOpen = ref(false)
 const cleanupOpen = ref(false)
+const holdOpen = ref(false)
 const envOpen = ref(false)
 const env = computed(() => Object.entries(props.vm.env ?? {}).filter(([, v]) => typeof v === 'string'))
 const refused = computed(() => new Set(Array.isArray(props.vm.env_refused) ? props.vm.env_refused : []))
@@ -36,6 +37,12 @@ const { sample } = useHost()
 const used = computed(() => memoryInUse(sample.value, props.vm.name))
 const limit = computed(() => (typeof props.vm.memory_mib === 'number' ? mibAsGib(props.vm.memory_mib) : null))
 const cleanup = computed(() => containerImageCleanup(props.vm))
+const holdText = computed(() => {
+  const hold = holdTime(props.vm)
+  if (!hold) return '—'
+  const seconds = hold.seconds ? t('vm.overview.holdSeconds', { seconds: hold.seconds }) : t('vm.overview.holdNone')
+  return `${seconds} (${t(hold.own ? 'vm.overview.holdOwn' : 'vm.overview.holdSetting')})`
+})
 
 const agents = computed(() => {
   const counts = agentCounts(props.vm)
@@ -113,6 +120,22 @@ const postponedText = computed(() => {
           :aria-label="t('vm.containerImageCleanup.title', { name: props.vm.name })"
           data-testid="container-image-cleanup-change"
           @click="cleanupOpen = true"
+        />
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm" data-testid="overview-hold-time">
+          <span class="text-muted">{{ t('vm.overview.holdTime') }}:</span>
+          {{ holdText }}
+        </p>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-hourglass"
+          :label="t('vm.holdTime.change')"
+          :aria-label="t('vm.holdTime.title', { name: props.vm.name })"
+          data-testid="hold-time-change"
+          @click="holdOpen = true"
         />
       </div>
     </section>
@@ -343,6 +366,7 @@ const postponedText = computed(() => {
     <VmImageDialog v-model:open="imageOpen" :vm="props.vm" />
     <VmMemoryDialog v-model:open="memoryOpen" :vm="props.vm" />
     <VmContainerImageCleanupDialog v-model:open="cleanupOpen" :vm="props.vm" />
+    <VmHoldTimeDialog v-model:open="holdOpen" :vm="props.vm" />
     <VmEnvDialog v-model:open="envOpen" :vm="props.vm" />
     <VmSecretDialog v-model:open="secretOpen" :vm="props.vm" :secret="secretName" :mode="secretMode" />
   </div>
