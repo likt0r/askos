@@ -1920,7 +1920,7 @@ One timeline of what happened on the Host and who caused it, kept in journald
   entry, since it could not tell that it recorded one already.
 - A device that paired with a VM's Orca or is gone from its Paired devices
   (`pairing.device-added`, `pairing.device-removed`, kind `pairing`, actor `watch`) is recorded
-  by `watch`, at most one round (15 s) after it happened, with the device's id, name and
+  by `watch` with its next look at the VM, usually within a round (15 s), with the device's id, name and
   scope, never a Pairing code or token: one entry per device, at most ten per VM and look, the
   rest with the next look. The Observer has none (`observe` is its entry), also when it pairs
   again under a new id. A Revoke pairings records no device gone (its own entry says that every
@@ -1928,7 +1928,8 @@ One timeline of what happened on the Host and who caused it, kept in journald
   not look at that VM meanwhile, and after a revoke it compares with no device, so a device that
   pairs right after it is recorded. The set seen is written before the entries, so a device is
   recorded once, and none while that file cannot be written; a device whose entry the journal
-  does not take is written back as before, so the next look records it.
+  does not take is written back as before, so the next look records it (unless that write fails
+  too: `watch` then says the devices are unknown, and that entry is lost).
 - `agentbox activity` merges those entries with Alerts from the proxy log, GitHub tokens
   issued or refused from the token service's log and the requests of the Anthropic route (kind
   `claude`), filtered by kind, VM, time and text. The route logs one line per request, never
@@ -2385,7 +2386,7 @@ laptops.
 - **A paired device has the VM.** Orca gives a Paired device full access to its VM, past every
   layer here, and so does a Pairing code to whoever gets it ([VMs](#vms),
   [Pairing Orca](README.md#pairing-orca)); attacks on the laptops are outside the threat model.
-  Mitigation: `agentbox watch` records a device that pairs in Activity, at most a round later
+  Mitigation: `agentbox watch` records a device that pairs in Activity, usually within a round
   (not one that pairs before its first look at the VM); `agentbox revoke-pairings` gives
   the VM's Orca a new identity, and every device must pair again. The list `watch` compares
   comes from the VM (`orca-devices.json`, which anything in the VM can rewrite), so a process

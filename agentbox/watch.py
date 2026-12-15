@@ -33,7 +33,7 @@ records the incident's Activity entry (actor `watch` for watch); a VM that start
 at once. In the same round, for a running VM whose Orca answers, watch reads its Paired
 devices through the guest agent and compares them with those it saw last, also in an
 earlier start (pairings.watched): a device that paired or is gone gets an Activity entry
-(actor `watch`), at most a round after it happened. Activity, Alerts, held destinations and
+(actor `watch`), with its next look at the VM. Activity, Alerts, held destinations and
 GitHub tokens come from following the journald namespace agentbox, Build lines from
 following the agentbox-build@ units' journal; after a follower restarts it continues after
 the last entry it saw.
@@ -262,6 +262,8 @@ class Poller:
             # objects go out without waiting for them
             for name in answering:
                 self.look_at_devices(name)
+            # a VM that stopped, went or whose Orca does not answer: its next failure is said again
+            self.devices_unknown = {n: p for n, p in self.devices_unknown.items() if n in answering}
             # a start whose time limit runs out before the next round is looked at right
             # after it: until a look after the limit fails, it stays `starting` (judge)
             limit, now = responding.wake_seconds(), responding.clock()

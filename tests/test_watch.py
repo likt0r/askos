@@ -2107,6 +2107,22 @@ class PairedDevicesTest(WatchTest):
         self.assertEqual(self.changes(), [("pairing.device-added", "priv", "tablet-1"),
                                           ("pairing.device-added", "work", "laptop-1")])
 
+    def test_a_failed_look_is_said_again_after_orca_answered_again(self):
+        """The same failure after a time without an answer from Orca (the VM stopped, went or its
+        Orca was silent) is news again: watch forgets why a VM's look failed once it stops
+        looking at the VM."""
+        said = "agentbox watch: work: Paired devices unknown (unexpected answer from the device list in the VM)\n"
+        self.paired(PHONE)
+        self.scenario(vms={}, systemctl_units=UNITS, device_list_fails={"work": {"stdout": "no JSON"}})
+        self.start()
+        self.looked()
+        self.assertEqual(self.stderr().count(said), 1, self.stderr())
+        self.orca_silent()
+        self.more_looks(3)                      # a round in which Orca did not answer
+        self.orca_answers()
+        self.looked()
+        self.assertEqual(self.stderr().count(said), 2, self.stderr())
+
     def test_a_restarted_watch_records_a_device_that_paired_while_it_was_down(self):
         self.paired(PHONE)
         self.start()

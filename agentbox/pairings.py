@@ -136,7 +136,8 @@ def watched(ctx, actor):
     `pairing`), at most MAX_ENTRIES per look, the Observer none. The first look at the VM (no
     set yet) only keeps what it saw. The set is written before the entries, so a device is
     recorded once, and none while the file cannot be written; a device whose entry the journal
-    did not take is written back as the set had it, so the next look records it. Nothing when a
+    did not take is written back as the set had it, so the next look records it (unless that
+    write fails too: it raises, and the entry is lost). Nothing when a
     revoke or `observe` holds the file's lock; a list that cannot be read raises, and the set
     stays."""
     path = footprint.paired_devices_file(ctx)
