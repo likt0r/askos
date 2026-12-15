@@ -859,7 +859,8 @@ any link: the query takes only a domain in the form the proxy logs one (lowercas
 253 characters), and that domain only picks a row of the VM's blocked list, read afresh. The Allow
 dialog opens as that row's "Allow…" opens it, with the dialog's own checks and the backend's; a
 domain that is not in the list, has no "Allow…" there (allowed by now, or the VM's own address) or
-is no domain, or a list that cannot be read, opens nothing, and the page says why. The query is dropped once handled.
+is no domain, or a list that cannot be read, opens nothing, and the page says why. The query is
+dropped once handled.
 
 ## Serving the UI
 

@@ -6,11 +6,12 @@
 // (ADR 0024): marks destinations an active entry allows by now, those a Forbid wins for, and those
 // the proxy holds for an entry (#39), which appear the moment it holds them.
 // A link with `?allow=<domain>` (a click on a `held` notification) opens the Allow dialog of that
-// row, as a click on its "Allow…" would, once the list (read again if it was stale) and the VM's
-// entries and Forbids are read: the domain only picks a row, so a link can offer nothing the list
-// does not, and the owner still chooses the duration and confirms. A domain not in the list,
-// without "Allow…" there, or not in the form of one, or a list that cannot be read, opens nothing
-// and says so. The query is dropped once handled.
+// row, as a click on its "Allow…" would, once the list (read again if it was stale, and only the
+// fresh read decides) and the VM's entries and Forbids are read: the domain only picks a row, so a
+// link can offer nothing the list does not, and the owner still chooses the duration and confirms.
+// A domain not in the list, without "Allow…" there (allowed by now, or the VM's own address), or
+// not in the form of one, or a list that cannot be read, opens nothing and says so. The query is
+// dropped once handled.
 import type { AllowlistEntry, BlockedDestination, ForbidEntry } from '~/utils/access'
 
 const props = withDefaults(defineProps<{
@@ -62,16 +63,20 @@ const asked = computed(() => route.query[ALLOW_QUERY])
 watch([asked, loaded, () => blocked.fetching.value, () => props.listsRead, () => blocked.error.value], () => {
   const value = asked.value
   if (value === undefined) return
-  // the list as it is now: a destination held a moment ago may be missing from one read before
-  if (!blocked.error.value && (!loaded.value || blocked.fetching.value || !props.listsRead)) return
+  // the list as it is now: a destination held a moment ago may be missing from one read before.
+  // A read on the way is waited for also while an earlier one's failure still shows (it stays
+  // while the cache holds data): only the fresh read decides
+  if (blocked.fetching.value) return
+  if (!blocked.error.value && (!loaded.value || !props.listsRead)) return
   const domain = allowTarget(Array.isArray(value) ? value[0] : value)
-  const row = domain && !blocked.error.value ? rows.value.find(r => r.domain === domain && allowable(r)) : undefined
+  const shown = domain && !blocked.error.value ? rows.value.filter(r => r.domain === domain) : []
+  const row = shown.find(allowable)
   if (row && !allowedBy(row.domain)) {
     forbidding.value = null
     allowing.value = row.domain
   }
   else {
-    const why = !domain ? 'invalid' : blocked.error.value ? 'unread' : !row ? 'notBlocked' : 'allowedNow'
+    const why = !domain ? 'invalid' : blocked.error.value ? 'unread' : row ? 'allowedNow' : shown.length ? 'noAllow' : 'notBlocked'
     toast.add({ color: 'warning', icon: 'i-lucide-info', title: t(`webTab.blocked.asked.${why}`, { domain: domain ?? '' }) })
   }
   const { [ALLOW_QUERY]: _, ...rest } = route.query

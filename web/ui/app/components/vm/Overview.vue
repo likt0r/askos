@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // A VM at a glance: state, memory (its limit can be changed), Container image cleanup, hold
-// time (its own or the Setting's, VmHoldTimeDialog), agents, connected devices and SSH sessions, its VM variables (changed in VmEnvDialog), the
-// names of its secrets (set, replaced or removed in VmSecretDialog, never shown),
-// System disk (age, Build, Reset due and why an automatic Reset was postponed), Image and
-// Build (pin, what the next Reset brings) with the versions of the tools in the VM (VmVersions,
-// from GET /images). Everything else comes live from the `vm` and `host` events.
+// time (its own or the Setting's, VmHoldTimeDialog), agents, connected devices and SSH sessions,
+// its VM variables (changed in VmEnvDialog), the names of its secrets (set, replaced or removed
+// in VmSecretDialog, never shown), System disk (age, Build, Reset due and why an automatic Reset
+// was postponed), Image and Build (pin, what the next Reset brings) with the versions of the
+// tools in the VM (VmVersions, from GET /images). Everything else comes live from the `vm` and
+// `host` events.
 import type { Vm } from '~/utils/live'
 
 const props = defineProps<{ vm: Vm }>()

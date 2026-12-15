@@ -289,8 +289,10 @@ def _text(result):
         cleanup = (f"after {v['container_image_cleanup_days']} days" if v["container_image_cleanup"]
                    else f"off ({v['container_image_cleanup_days']} days)")
         yield f"  Container image cleanup: {cleanup}"
-        yield (f"  Hold time:    {v['hold_seconds_effective']} s"
-               + (" (the Setting hold_seconds)" if v["hold_seconds"] is None else " (the VM's own)"))
+        hold = v["hold_seconds_effective"]
+        yield (f"  Hold time:    {hold} s ("
+               + ("refused at once, " if hold == 0 else "")
+               + ("the Setting hold_seconds)" if v["hold_seconds"] is None else "the VM's own)"))
         if v["env"]:
             yield (f"  VM variables: {', '.join(v['env'])} (agentbox env {v['name']})"
                    + (f"; {', '.join(v['env_refused'])} not passed on" if v["env_refused"] else ""))

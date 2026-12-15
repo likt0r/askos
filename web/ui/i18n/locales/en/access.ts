@@ -149,6 +149,7 @@ export default {
         invalid: 'The link names no destination: nothing to allow.',
         notBlocked: '{domain} is not in this VM\'s blocked list: nothing to allow.',
         allowedNow: '{domain} is allowed by now.',
+        noAllow: '{domain} is the VM\'s own address, not a destination: nothing to allow.',
         unread: 'The blocked list could not be read: nothing to allow.',
       },
       // why the proxy blocked it, by its code (utils/access.ts blockedReason)

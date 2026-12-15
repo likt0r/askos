@@ -148,6 +148,7 @@ export default {
         invalid: 'Der Link nennt kein Ziel: nichts freizugeben.',
         notBlocked: '{domain} steht nicht unter den gesperrten Zielen dieser VM: nichts freizugeben.',
         allowedNow: '{domain} ist inzwischen freigegeben.',
+        noAllow: '{domain} ist die eigene Adresse der VM, kein Ziel: nichts freizugeben.',
         unread: 'Die gesperrten Ziele ließen sich nicht lesen: nichts freizugeben.',
       },
       reasons: {

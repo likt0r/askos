@@ -439,7 +439,7 @@ describe('Allow from a notification (#39)', () => {
   for (const [asked, says] of [
     ['evil.example', 'evil.example is not in this VM\'s blocked list: nothing to allow.'],
     ['static.docs.rs', 'static.docs.rs is allowed by now.'],
-    ['10.77.1.2', '10.77.1.2 is not in this VM\'s blocked list: nothing to allow.'],     // no destination
+    ['10.77.1.2', '10.77.1.2 is the VM\'s own address, not a destination: nothing to allow.'],     // shown, no "Allow…"
     ['PyPI.org', 'The link names no destination: nothing to allow.'],
     ['pypi.org%2F..%2Fx', 'The link names no destination: nothing to allow.'],
     ['%3Cb%3Epypi.org', 'The link names no destination: nothing to allow.'],
@@ -480,6 +480,49 @@ describe('Allow from a notification (#39)', () => {
     await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
     await waitFor(() => expect(query()).toEqual({}))
   })
+
+  // the cache keeps an earlier read's failure while it holds data and a new read is on the way:
+  // the link waits for that read, and its result alone decides
+  for (const [fresh, opens] of [['succeeds', true], ['fails', false]] as const) {
+    it(`after a failed read, waits for the fresh one, which ${fresh}: ${opens ? 'the dialog opens' : 'it says so'}`, async () => {
+      let reads = 0
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = [{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [] }, ...blocked()]
+      const toasts = useState<{ title?: string }[]>('toasts')
+      toasts.value = []
+      const { api } = await openApp('/vms/work/web', { ...ROUTES, 'GET /vms/work/blocked': async () => {
+        const read = ++reads
+        if (read === 1) return ok(blocked())
+        if (read === 2) return fail(502, 'action_failed')
+        await gate
+        return opens ? ok(held) : fail(502, 'action_failed')
+      } })
+      // the second read fails, with the list of the first still in the cache
+      await useRouter().push('/vms')
+      await settle()
+      await useRouter().push('/vms/work/web')
+      await waitFor(() => expect($('[data-testid="blocked-error"]')).not.toBeNull())
+      expect(reads).toBe(2)
+      await useRouter().push('/vms')
+      await settle()
+      await useRouter().push('/vms/work/web?allow=new.example')
+      await settle()
+      expect(reads).toBe(3)
+      expect(toasts.value).toEqual([])
+      expect($('[data-testid="allowlist-add"]')).toBeNull()
+      expect(query()).toEqual({ allow: 'new.example' })
+      release()
+      if (opens) await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+      else {
+        await waitFor(() => expect(toasts.value.map(t => t.title)).toEqual(['The blocked list could not be read: nothing to allow.']))
+        expect($('[data-testid="allowlist-add"]')).toBeNull()
+      }
+      await waitFor(() => expect(query()).toEqual({}))
+      if (opens) expect(toasts.value).toEqual([])
+      expect(changes(api.calls)).toEqual([])
+    })
+  }
 
   it('a click on a held notification opens the dialog in this window, also from another page', async () => {
     const shown = stubNotification()

@@ -699,8 +699,8 @@ flowchart LR
   "Allow…". A click on the notification opens that list with the destination's Allow dialog open,
   where the owner picks the duration and confirms; the notification itself allows nothing, and the
   domain its link names, which comes from the VM, only picks a row of the list (no row, no dialog).
-  The caps are per VM: a VM that tries many names in one minute uses up its own announcements, and its later holds of that minute show only in its blocked list, once refused.
-  Destinations
+  The caps are per VM: a VM that tries many names in one minute uses up its own announcements,
+  and its later holds of that minute show only in its blocked list, once refused. Destinations
   with strong Signals or on the Watchlist are never held and are refused at once, so a phishing
   domain never invites a click; a strong Signal gained during the hold, or a Watchlist that
   becomes unreadable, refuses the held connection at once. When the time runs out, the client
@@ -713,7 +713,8 @@ flowchart LR
   the hold time itself, the VM's own from its record (`/etc/agentbox/vms/<vm>.json`, which its
   user may read, as the token service reads its VM's) and `hold_seconds` from `settings.json`,
   each when the file changes, so a change applies without a restart, and a file it cannot use
-  leaves the hold time it had. `agentbox unset-hold-time` removes the VM's own, and the Setting applies again.
+  leaves the hold time it had. `agentbox unset-hold-time` removes the VM's own, and the Setting
+  applies again.
 - A **Forbid** settles a destination the owner does not want for one VM
   ([ADR 0024](docs/adr/0024-the-more-specific-of-an-allowlist-entry-and-a-forbid-wins.md)): it
   covers its domain and the subdomains, and where it wins (below) the proxy refuses the destination

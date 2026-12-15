@@ -796,7 +796,13 @@ class DescribeTest(WatchTest):
                          [(None, 45), (0, 0)])
         code, out, err = self.run_agentbox("describe")
         self.assertIn("  Hold time:    45 s (the Setting hold_seconds)\n", out)
-        self.assertIn("  Hold time:    0 s (the VM's own)\n", out)
+        # 0 is worded as everywhere else: refused at once, the VM's own or the Setting
+        self.assertIn("  Hold time:    0 s (refused at once, the VM's own)\n", out)
+        with open(self.path("etc/agentbox/settings.json"), "w") as f:
+            f.write('{"hold_seconds": 0}')
+        code, out, err = self.run_agentbox("describe")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  Hold time:    0 s (refused at once, the Setting hold_seconds)\n", out)
 
     def test_unknown_vm(self):
         self.assertEqual(self.run_agentbox("describe", "nope"), (1, "", "agentbox: No such VM: nope\n"))
