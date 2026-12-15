@@ -613,11 +613,14 @@ def observe(parsed):
         state_files.directory(d, 0o700)
     except OSError as e:
         die(f"{d}: {e.strerror}", error="action_failed", vm=ctx)
-    orca_cli(ctx, "environment", "rm", "--environment", ctx,
-             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    code = guest.find_code(ctx)
-    r = orca_cli(ctx, "environment", "add", "--name", ctx, "--pairing-code", code,
-                 stdout=subprocess.DEVNULL, stderr=None)
+    # the Host's device is in the VM's list before its own data directory names it the Observer:
+    # watch compares nothing meanwhile (pairings.watched)
+    with state_files.locked(footprint.paired_devices_file(ctx)):
+        orca_cli(ctx, "environment", "rm", "--environment", ctx,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        code = guest.find_code(ctx)
+        r = orca_cli(ctx, "environment", "add", "--name", ctx, "--pairing-code", code,
+                     stdout=subprocess.DEVNULL, stderr=None)
     exit_on_failure(r)
     found = agent_states(ctx)
     return outcome(f"{ctx}: the Host observes Orca in the VM. Agents: {agents_text(found)}", vm=ctx,

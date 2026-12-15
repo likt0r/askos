@@ -19,7 +19,7 @@ The timeline of what happened on the Host and who caused it: sign-ins, actions, 
 _Avoid_: audit log, history, event log
 
 **Actor**:
-Who caused an Activity entry: a device and address in the Control Room, a timer, a connection to a VM's Orca port, `watch` for a VM it found Not responding, `alert-watch` for a VM an Alert paused, or the user at the terminal.
+Who caused an Activity entry: a device and address in the Control Room, a timer, a connection to a VM's Orca port, `watch` for a VM it found Not responding and for a device that paired with a VM's Orca or is gone, `alert-watch` for a VM an Alert paused, or the user at the terminal.
 _Avoid_: user, initiator, source
 
 ## Machines
