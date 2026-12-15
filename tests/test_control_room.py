@@ -25,6 +25,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 import http.client
 import json
 import os
+import signal
 import ssl
 import subprocess
 import sys
@@ -110,15 +111,22 @@ class ControlRoomTest(unittest.TestCase):
         """The server, its stderr in a new server.err; it may stop at once (wait_for_server)."""
         with open(self.stderr_path, "w") as err:
             # stdin /dev/null, as systemd gives the service: a call of agentbox without input gets it
+            # its own process group: stopping it also ends the agentbox watch it starts at once
             self.server = subprocess.Popen([sys.executable, "-I", SERVER], env=self.server_env(),
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                           start_new_session=True)
         self.addCleanup(self.stop_server, self.server)
 
     def tearDown(self):
         self.stop_server()
 
     def stop_server(self, server=None):
+        """The server and every process it started end before the test's directory goes: a
+        child still starting (watch) would write into it while it is removed. Once per server: its
+        group's id may belong to another test's server later."""
         server = server or self.server
+        if getattr(server, "group_ended", False):
+            return
         if server.poll() is None:
             server.terminate()
             try:
@@ -126,6 +134,16 @@ class ControlRoomTest(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                os.killpg(server.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                server.group_ended = True
+                return
+            if time.monotonic() > deadline:
+                raise AssertionError(f"processes of the server's group {server.pid} do not end")
+            time.sleep(0.02)
 
     def wait_for_server(self):
         deadline = time.monotonic() + 15
@@ -501,6 +519,20 @@ class ActorTest(RealCliTest):
         self.assertEqual(self.actions(), [("pause", "ok", ACTOR)])
         # the server's own journal entries: the sign-in only
         self.assertEqual([e["AGENTBOX_ACTION"] for e in self.journald.entries()], ["signin"])
+
+
+class StopTest(ControlRoomTest):
+    """#297: a test's directory goes only after the server and what it started have ended."""
+
+    def lay_out(self):
+        with open(os.path.join(self.dir, "watch.json"), "w") as f:
+            json.dump({"start_seconds": 1}, f)       # the server's watch is still starting
+
+    def test_a_watch_still_starting_ends_with_the_server(self):
+        time.sleep(0.3)                             # the server has started its watch
+        self.stop_server()
+        time.sleep(1.5)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "watch-starts.jsonl")))
 
 
 class SignInActivityTest(ControlRoomTest):
