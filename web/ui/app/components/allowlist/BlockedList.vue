@@ -6,9 +6,10 @@
 // (ADR 0024): marks destinations an active entry allows by now, those a Forbid wins for, and those
 // the proxy holds for an entry (#39), which appear the moment it holds them.
 // A link with `?allow=<domain>` (a click on a `held` notification) opens the Allow dialog of that
-// row, as a click on its "Allow…" would, once the list (read again if it was stale, and only the
-// fresh read decides) and the VM's entries and Forbids are read: the domain only picks a row, so a
-// link can offer nothing the list does not, and the owner still chooses the duration and confirms.
+// row, as a click on its "Allow…" would, once the list (a read that started after the link came,
+// also on a page already open: only the fresh read decides) and the VM's entries and Forbids are
+// read: the domain only picks a row, so a link can offer nothing the list does not, and the owner
+// still chooses the duration and confirms.
 // A domain not in the list, without "Allow…" there (allowed by now, or the VM's own address), or
 // not in the form of one, or a list that cannot be read, opens nothing and says so. The query is
 // dropped once handled.
@@ -60,9 +61,26 @@ function allowedBy(domain: string) {
 
 // the row a link asks to allow (ALLOW_QUERY): what its "Allow…" button would open, else nothing
 const asked = computed(() => route.query[ALLOW_QUERY])
-watch([asked, loaded, () => blocked.fetching.value, () => props.listsRead, () => blocked.error.value], () => {
+// it decides on a read of the list that started after the link came: the page opening reads the
+// list (a `fresh` resource), and a link that comes to the open page (a notification's click only
+// changes the query) asks for a read of its own, which keeps to the list's spacing (a `held` event
+// a moment before may have marked it stale already: that read is the one waited for)
+const askedKey = (value: unknown) => (value === undefined ? undefined : JSON.stringify(value))
+let came = askedKey(asked.value)
+const readSince = ref(true)
+watch([asked, loaded, () => blocked.fetching.value, () => props.listsRead, () => blocked.error.value, readSince], () => {
   const value = asked.value
-  if (value === undefined) return
+  const key = askedKey(value)
+  if (key !== came) {
+    came = key
+    if (key !== undefined) {
+      readSince.value = false
+      void blocked.readAfter().then(() => {
+        if (came === key) readSince.value = true
+      })
+    }
+  }
+  if (value === undefined || !readSince.value) return
   // the list as it is now: a destination held a moment ago may be missing from one read before.
   // A read on the way is waited for also while an earlier one's failure still shows (it stays
   // while the cache holds data): only the fresh read decides

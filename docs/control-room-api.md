@@ -854,14 +854,16 @@ translation. Which kinds a browser shows is a per-browser preference kept by the
 
 A click on a notification focuses the Control Room window that showed it, or the one the service
 worker finds open, and takes it to the notification's page; without an open window the service
-worker opens one there. Only paths inside the Control Room are followed. The `domain` of a `held`
+worker opens one there. Only paths inside the Control Room are followed. A window on the sign-in
+page (the session ended) keeps the page as where to go after signing in. The `domain` of a `held`
 notification comes from the VM's proxy line, so the UI trusts neither it nor the `allow` query of
 any link: the query takes only a domain in the form the proxy logs one (lowercase labels, at most
-253 characters), and that domain only picks a row of the VM's blocked list, read afresh. The Allow
-dialog opens as that row's "Allow…" opens it, with the dialog's own checks and the backend's; a
-domain that is not in the list, has no "Allow…" there (allowed by now, or the VM's own address) or
-is no domain, or a list that cannot be read, opens nothing, and the page says why. The query is
-dropped once handled.
+253 characters), and that domain only picks a row of the VM's blocked list, read afresh: by a read
+that started after the link came, also on a page already open (at most one read a second, as for
+events). The Allow dialog opens as that row's "Allow…" opens it, with the dialog's own checks and
+the backend's; a domain that is not in the list, has no "Allow…" there (allowed by now, or the VM's
+own address) or is no domain, or a list that cannot be read, opens nothing, and the page says why.
+The query is dropped once handled.
 
 ## Serving the UI
 

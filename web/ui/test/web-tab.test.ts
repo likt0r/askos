@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resetSessionForTests } from '~/composables/useSession'
 import { resetLiveForTests } from '~/composables/useLive'
-import { FakeEventSource } from './fakes'
+import { FakeEventSource, SIGNED_IN, SIGNED_OUT } from './fakes'
 import { $, $$, changes, click, fail, must, ok, openApp, settle, type, unmountAll, vm, waitFor } from './access-helpers'
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -538,7 +538,38 @@ describe('Allow from a notification (#39)', () => {
     expect(changes(api.calls)).toEqual([])
   })
 
-  it('goes where the service worker says when it focuses this window, only inside the app', async () => {
+  // the tab is open and the list was just read: the `held` event marks it stale, but its next
+  // read waits for its second; a click meanwhile decides on that read, not on the list before
+  for (const delay of [0, 300]) {
+    it(`a click ${delay} ms after the held event on the open tab waits for the list read after it`, async () => {
+      const shown = stubNotification()
+      vi.spyOn(window, 'focus').mockImplementation(() => {})
+      const toasts = useState<{ title?: string }[]>('toasts')
+      toasts.value = []
+      let reads = 0
+      const held = [{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [], held_until: now() + 30 }, ...blocked()]
+      const { api, es } = await openApp('/vms/work/web', { ...ROUTES, 'GET /vms/work/blocked': () => (++reads === 1 ? ok(blocked()) : ok(held)) })
+      expect(reads).toBe(1)
+      es.emit('held', { time: 't', vm: 'work', domain: 'new.example', seconds: 30 })
+      es.emit('notification', { ...HELD, time: `t+${delay}` })     // a notification of its own
+      await settle()
+      if (delay) await new Promise(r => setTimeout(r, delay))
+      expect(reads).toBe(1)                 // the read the event asked for waits for its second
+      shown[0]!.onclick!()
+      await settle()
+      expect($('[data-testid="allowlist-add"]')).toBeNull()
+      expect(query()).toEqual({ allow: 'new.example' })
+      expect(reads).toBe(1)                 // the click keeps to the spacing: no read of its own now
+      await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+      expect(reads).toBe(2)                 // one read: the click waited for the event's, as spaced
+      expect(toasts.value).toEqual([])
+      await waitFor(() => expect(query()).toEqual({}))
+      expect(changes(api.calls)).toEqual([])
+    })
+  }
+
+  /** A stand-in for navigator.serviceWorker: dispatch a MessageEvent on it as the worker's message. */
+  function stubWorker() {
     const worker = new EventTarget()
     const had = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
     Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true })
@@ -546,6 +577,11 @@ describe('Allow from a notification (#39)', () => {
       if (had) Object.defineProperty(navigator, 'serviceWorker', had)
       else delete (navigator as unknown as Record<string, unknown>).serviceWorker
     })
+    return worker
+  }
+
+  it('goes where the service worker says when it focuses this window, only inside the app', async () => {
+    const worker = stubWorker()
     await openApp('/vms', WITH_HELD)
     for (const url of ['https://evil.example/vms/work/web?allow=new.example', '//evil.example/x', '/\\evil.example']) {
       worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url } }))
@@ -557,5 +593,36 @@ describe('Allow from a notification (#39)', () => {
     expect(useRouter().currentRoute.value.path).toBe('/vms')
     worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url: '/vms/work/web?allow=new.example' } }))
     await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+  })
+
+  it('keeps where the service worker says through a sign-in, when the session has ended meanwhile', async () => {
+    const worker = stubWorker()
+    let signedIn = true
+    const { es } = await openApp('/vms', { ...WITH_HELD, 'GET /session': () => (signedIn ? SIGNED_IN : SIGNED_OUT),
+      'POST /session': () => {
+        signedIn = true
+        return SIGNED_IN
+      } })
+    signedIn = false
+    es.fail()                                // 401: the session ended
+    await waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/sign-in'))
+    expect(query()).toEqual({ redirect: '/vms', expired: '1' })
+    // only a path inside the app, and only the worker's message
+    for (const data of [{ type: 'agentbox-open', url: 'https://evil.example/x' }, { type: 'agentbox-open', url: '/sign-in' },
+      { type: 'other', url: '/vms/work/web?allow=new.example' }]) {
+      worker.dispatchEvent(new MessageEvent('message', { data }))
+      await settle()
+      expect(query()).toEqual({ redirect: '/vms', expired: '1' })
+    }
+    worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url: '/vms/work/web?allow=new.example' } }))
+    await waitFor(() => expect(query()).toEqual({ redirect: '/vms/work/web?allow=new.example', expired: '1' }))
+    expect($('[data-testid="sign-in-form"]')).not.toBeNull()       // still signing in
+    await type('[data-testid="password"]', 'pw')
+    await click('[data-testid="sign-in-submit"]')
+    await waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/work/web'))
+    FakeEventSource.last.emit('hello', { stream: 'y', resumed: false })
+    FakeEventSource.last.emit('state', { vms: [vm('work')], problems: [] })
+    await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+    await waitFor(() => expect(query()).toEqual({}))
   })
 })

@@ -9,12 +9,14 @@
 // Data is read again only for a reason the stream or the owner gives: a row of the table below
 // (an event), the resources an Activity entry names (`stale`: the Host's table, agentbox/stale.py),
 // a change made in this browser, a `hello` with `resumed: false`
-// that is not the first, or "Retry"; and a resource the Host sends no event about (`fresh`) when a
-// view of it opens. Never by the module's clock (a view may choose its own: `every`), never on
-// window focus, never as an automatic retry; a read that failed because the Control Room could
-// not be reached is read again with the next `hello`.
+// that is not the first, or "Retry"; a resource the Host sends no event about (`fresh`) when a
+// view of it opens; and a view that must decide on a read newer than what the owner just did
+// (`readAfter`: a link followed on an open page, read as a stale mark would be). Never by the
+// module's clock (a view may choose its own: `every`), never on window focus, never as an
+// automatic retry; a read that failed because the Control Room could not be reached is read again
+// with the next `hello`.
 import { hashKey, keepPreviousData, notifyManager, QueryClient, useMutation, useQueries, useQuery } from '@tanstack/vue-query'
-import { computed, type ComputedRef, type MaybeRefOrGetter, type Ref, ref, toValue } from 'vue'
+import { computed, type ComputedRef, getCurrentScope, type MaybeRefOrGetter, onScopeDispose, type Ref, ref, toValue } from 'vue'
 import { api, ApiError } from './api'
 import { type AlertGroup, allowlistEntryPath, type AllowlistEntry, type BlockedDestination, type DomainCheck, entryPath, forbidPath, type ForbidEntry,
   type GithubAppOverview, type GithubTokens, type HarmlessMark, type LegitimateDomain, type RegexCheck, regexCheckPath, type RegexList, type SshConfig,
@@ -536,6 +538,28 @@ export function createResources(live: Pick<Live, 'on' | 'state'>, context: Conte
     return Promise.all(marks).then(() => {})
   }
 
+  /** A read of one copy that starts after this call: the copy is marked stale (markStale, so it
+   * is read when its rules allow, after its spacing too). A read on the way does not count; one
+   * an earlier stale mark waits for counts once it starts. `done` resolves once such a read ended,
+   * however it ended; `cancel` stops waiting for it. */
+  function readAfter(name: ResourceName, params?: unknown): { done: Promise<void>, cancel: () => void } {
+    const hash = hashKey(keyOf(name, params))
+    let started = false
+    let stop = () => {}
+    const done = new Promise<void>((resolve) => {
+      stop = client.getQueryCache().subscribe((event) => {
+        if (event.type !== 'updated' || event.query.queryHash !== hash) return
+        if (event.action.type === 'fetch') started = true
+        else if (started && (event.action.type === 'success' || event.action.type === 'error')) {
+          stop()
+          resolve()
+        }
+      })
+    })
+    void markStale(name, params)
+    return { done, cancel: () => stop() }
+  }
+
   function markStaleNow(queryKey: readonly unknown[]): Promise<void> {
     for (const query of client.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching' })) again.add(query.queryHash)
     // a pushed resource no view reads by itself: read its copy now
@@ -658,6 +682,7 @@ export function createResources(live: Pick<Live, 'on' | 'state'>, context: Conte
     client,
     read,
     markStale,
+    readAfter,
     stop() {
       for (const off of offs) off()
       for (const timer of waiting.values()) clearTimeout(timer)
@@ -734,6 +759,20 @@ export interface Resource<T> {
   extra: boolean
   /** read it again now ("Retry") */
   retry: () => Promise<void>
+  /** read it again when the module's rules allow (a stale mark: after its spacing, after a read on
+   * the way): resolves once a read that started after the call ended, however it ended */
+  readAfter: () => Promise<void>
+}
+
+/** readAfter() of a view: what it still waits for ends with the view. */
+function readAfterOf(r: Resources, name: ResourceName): (params: unknown) => Promise<void> {
+  const cancels = new Set<() => void>()
+  if (getCurrentScope()) onScopeDispose(() => { for (const cancel of cancels) cancel() })
+  return (params) => {
+    const { done, cancel } = r.readAfter(name, params)
+    cancels.add(cancel)
+    return done.finally(() => cancels.delete(cancel))
+  }
 }
 
 /** The options of a resource: with its parameters when it has them. */
@@ -746,6 +785,7 @@ type OptionsOf<N extends ResourceName> = ResourceParams<N> extends undefined
 export function useResource<N extends ResourceName>(name: N, ...[options = {}]: OptionsOf<N>): Resource<ResourceData<N>> {
   const r = useResources()
   const params = () => toValue(options.params)
+  const after = readAfterOf(r, name)
   const query = useQuery({
     // one copy per resource, and per set of parameters for one that has them
     queryKey: computed(() => keyOf(name, params())),
@@ -772,6 +812,7 @@ export function useResource<N extends ResourceName>(name: N, ...[options = {}]: 
     error: query.error,
     extra: !!options.extra,
     retry: async () => { await query.refetch() },
+    readAfter: () => after(params()),
   }
 }
 
@@ -782,6 +823,7 @@ export function useResourceEach<N extends ResourceName>(name: N,
   const r = useResources()
   const list = () => toValue(options.params)
   const declaration = RESOURCES[name] as Declaration<unknown, unknown>
+  const after = readAfterOf(r, name)
   const results = useQueries({
     queries: computed(() => list().map(params => ({
       queryKey: keyOf(name, params),
@@ -802,6 +844,7 @@ export function useResourceEach<N extends ResourceName>(name: N,
       error: computed(() => result.error),
       extra: false,
       retry: async () => { await result.refetch() },
+      readAfter: () => after(all[i]),
     }))
   })
 }

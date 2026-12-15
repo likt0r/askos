@@ -1,8 +1,9 @@
 // Only shows notifications and, when one is clicked, takes the Control Room where it leads
 // (Android's Chrome allows notifications through a service worker only): a Control Room window
 // that is open is focused and asked to go there (the message agentbox-open, which the page
-// checks again, utils/notifications.ts openedPath), else a new window opens there. Only paths
-// inside the app. No caching, no fetch handler.
+// checks again, utils/notifications.ts openedPath; the sign-in page keeps it as where to go after
+// signing in), else a new window opens there. Only paths inside the app. No caching, no fetch
+// handler.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
 self.addEventListener('notificationclick', (event) => {
