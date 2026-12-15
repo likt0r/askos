@@ -4,7 +4,11 @@
 Environment:
   FAKE_VIRSH_DIR   directory holding scenario.json; calls are recorded in calls.jsonl,
                    the VMs' changing state in domains.json
-  FAKE_VIRSH_HOLD  "<command>:<directory>", set for one program (a wake, a Restart, watch):
+  FAKE_VIRSH_HOLD  "<command>:<directory>", set for one program (a wake, a Restart, watch;
+                   the command `guest-ping` is the guest agent's guest-ping only, `devices` a
+                   change of the Paired devices: agentbox-devices `revoke-all` once it emptied
+                   them, fake_orca.py's `environment add` once it paired the Host's device,
+                   before it names it):
                    each of its calls of that command takes the next number n (from 1, the
                    file <directory>/<n>) and goes on once <directory>/<n>.go or
                    <directory>/go exists. So a test sees that the program has come to that
@@ -40,6 +44,7 @@ scenario.json:
               {"vms": {"path": "/var/lib/agentbox/vms", "active": true, "autostart": true}}
   agent_down  guest agent never answers (default false)
   agent_hangs seconds every guest-agent call blocks before answering (default 0)
+  status_hangs  seconds every guest-exec-status blocks on top of that (default 0)
   responses   one per guest-exec call, the last one repeats:
               {"entries": [...]} or {"stdout": "..."}, plus optional
               "exitcode" (0), "stderr" (""), "truncated" (false),
@@ -56,12 +61,19 @@ scenario.json:
               systemctl.log; it says guest-setup is not active while the file starting
               exists there and failed while the file setup-failed exists, and fails while sshd-fails
               exists.
+  device_list_fails  per VM, the answer of agentbox-devices `list` in place of its registry
+              (below), as one of responses: {"stdout": "no JSON"}, {"exitcode": 124}
   still_running  guest-exec-status never says the program ended (default false)
   missing_wrappers  paths guest-exec cannot run: the guest agent fails as qemu-ga does
               for a program the Image lacks
   attach_fails, detach_fails  attach-disk or detach-disk fails with libvirt's error
   net_info_fails  net-info fails as when libvirt cannot be reached
   attach_signals_parent  a successful attach-disk sends SIGTERM to the program that called virsh
+
+While FAKE_VIRSH_DIR/guest-devices.json exists ({vm: [device, ...]}, each as agentbox-devices
+`list` prints it), guest-exec of agentbox-devices answers from it, apart from responses (which
+count only the other calls): `list` prints the VM's devices, `revoke-all` empties them. fake_orca.py
+adds the Observer's device there when it pairs.
 
 `attach-disk <domain> <file> <target> ... --serial S` and `detach-disk <domain> <target>`
 change a running VM's disks (domains.json), recorded with their arguments; a copy of each
@@ -123,6 +135,8 @@ INBOX = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-inbox"
 INBOX_DEVICE = "/dev/disk/by-id/virtio-agentbox-inbox"
 CONTAINER_IMAGES = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-container-images"
 SSH = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-ssh"
+DEVICES = "/usr/libexec/qemu-ga/fsfreeze-hook.d/agentbox-devices"
+GUEST_DEVICES = "guest-devices.json"
 
 
 def process_started(domain):
@@ -764,6 +778,25 @@ def run_container_images(domain, argv):
     return {"stdout": r.stdout, "stderr": r.stderr, "exitcode": r.returncode}
 
 
+def run_devices(scenario, domain, argv):
+    """agentbox-devices in the VM, against the VMs' registries in guest-devices.json."""
+    vm = domain.removeprefix("agentbox-")
+    if argv == ["list"]:
+        fails = (scenario.get("device_list_fails") or {}).get(vm)
+        if fails:
+            return fails
+        with changing():
+            return {"stdout": json.dumps({"devices": load(GUEST_DEVICES, {}).get(vm, [])})}
+    if argv == ["revoke-all"]:
+        with changing():
+            registry = load(GUEST_DEVICES, {})
+            registry[vm] = []
+            save(GUEST_DEVICES, registry)
+        hold("devices")
+        return {"stdout": json.dumps({"removed": ["orca-devices.json", "orca-e2ee-keypair.json"], "started": True})}
+    return {"stdout": "", "stderr": "agentbox-devices: list | revoke-all", "exitcode": 2}
+
+
 def run_ssh(domain, argv, stdin):
     """The real agentbox-ssh in the VM's own root, with the real fwcfg-ssh and a fake systemctl."""
     import subprocess
@@ -793,6 +826,7 @@ def run_ssh(domain, argv, stdin):
 def guest_agent(scenario, rest):
     request = json.loads(rest[1])
     if request["execute"] == "guest-ping":
+        hold("guest-ping")
         # "domain", not "dom": not a change to the VM
         record({"cmd": "guest-ping", "domain": rest[0], "argv": rest[2:], "time": time.time()})
     time.sleep(scenario.get("agent_hangs", 0))
@@ -804,16 +838,23 @@ def guest_agent(scenario, rest):
         return 0
     if request["execute"] == "guest-exec":
         import base64
-        calls = [c for c in load_calls() if c["cmd"] == "guest-exec"]
+        calls = [c for c in load_calls() if c["cmd"] == "guest-exec" and not c.get("registry")]
         path, argv = request["arguments"]["path"], request["arguments"]["arg"]
         given = request["arguments"].get("input-data")
+        registry = path == DEVICES and os.path.exists(os.path.join(DIR, GUEST_DEVICES))
         record({"cmd": "guest-exec", "path": path, "arg": argv,
-                **({"input": base64.b64decode(given).decode("utf-8", "replace")} if given is not None else {})})
+                **({"input": base64.b64decode(given).decode("utf-8", "replace")} if given is not None else {}),
+                **({"registry": True, "domain": rest[0].removeprefix("agentbox-")} if registry else {})})
         if path in (scenario.get("missing_wrappers") or ()):
             print("error: internal error: unable to execute QEMU agent command 'guest-exec': Failed to execute "
                   f"child process \u201c{path}\u201d (No such file or directory)", file=sys.stderr)
             return 1
         pid = 4000 + len(calls)
+        if registry:
+            # apart from the responses: a number no other call has at the same time
+            pid = 100000 + os.getpid()
+            with open(os.path.join(DIR, f"exec-{pid}.json"), "w") as f:
+                json.dump(run_devices(scenario, rest[0], argv), f)
         if path == INBOX and not scenario.get("responses"):
             with open(os.path.join(DIR, f"exec-{pid}.json"), "w") as f:
                 json.dump(run_inbox(scenario, rest[0], argv), f)
@@ -827,6 +868,7 @@ def guest_agent(scenario, rest):
         return 0
     if request["execute"] == "guest-exec-status":
         import base64
+        time.sleep(scenario.get("status_hangs", 0))
         if scenario.get("still_running"):
             print(json.dumps({"return": {"exited": False}}))
             return 0

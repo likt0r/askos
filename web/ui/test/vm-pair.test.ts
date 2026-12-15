@@ -103,7 +103,7 @@ describe('Pair tab', () => {
     expect(byTestId('pair-devices').findAll('[data-testid="pair-device"]').map(r => r.attributes('data-device'))).toEqual(['dev-titan'])
   })
 
-  it('reads the devices again whenever the tab opens: the Host hears nothing of a device that pairs', async () => {
+  it('keeps the devices when the tab opens again: an Activity entry says when they change', async () => {
     const api = fakeApi({
       'GET /session': SIGNED_IN,
       'GET /vms/work/pairings': { status: 200, body: DEVICES },
@@ -116,7 +116,8 @@ describe('Pair tab', () => {
     await flushPromises()
     await useRouter().push('/vms/work/pair')
     await flushPromises()
-    expect(reads()).toBe(2)
+    expect(reads()).toBe(1)
+    expect(byTestId('pair-devices').findAll('[data-testid="pair-device"]')).toHaveLength(2)
   })
 
   it('reads the devices again on Refresh', async () => {
@@ -211,7 +212,7 @@ describe('Pair tab follows the Activity', () => {
     return { ...opened, loads: () => api.calls.filter(c => c.path === '/vms/work/pairings').length }
   }
 
-  it.each(['observe', 'unpair', 'revoke-pairings'])('%s of this VM loads the devices again', async (code) => {
+  it.each(['observe', 'unpair', 'revoke-pairings', 'pairing.device-added', 'pairing.device-removed'])('%s of this VM loads the devices again', async (code) => {
     const { es, loads } = await open()
     expect(loads()).toBe(1)
     es.emit('activity', entry(code))
@@ -222,6 +223,8 @@ describe('Pair tab follows the Activity', () => {
     const { es, loads } = await open()
     es.emit('activity', entry('start'))
     es.emit('activity', entry('observe', 'priv'))
+    es.emit('activity', entry('pairing.device-added', 'priv'))
+    es.emit('activity', entry('pairing.device-removed', 'priv'))
     await quiet()
     expect(loads()).toBe(1)
   })

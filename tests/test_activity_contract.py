@@ -223,6 +223,7 @@ HARVESTED = {
         "UpdateNowTest.test_what_cannot_be_updated_is_refused",
     ),
     "test_watch": (
+        "PairedDevicesTest.test_a_device_that_pairs_and_one_that_goes_are_recorded_once",
         "RespondingTest.test_a_clock_step_changes_neither_the_start_nor_the_state",
     ),
 }

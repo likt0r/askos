@@ -293,7 +293,7 @@ describe('a resource with parameters (a VM\'s)', () => {
 
   const stale = (vm: string) => r.client.getQueryState(['pairings', { vm }])!.isInvalidated
 
-  it.each(['observe', 'unpair', 'revoke-pairings'])('%s marks only the entry\'s VM\'s pairings stale', (code) => {
+  it.each(['observe', 'unpair', 'revoke-pairings', 'pairing.device-added', 'pairing.device-removed', 'create', 'delete'])('%s marks only the entry\'s VM\'s pairings stale', (code) => {
     live.emit('activity', { ...entry(code), vm: 'work' })
     expect([stale('work'), stale('priv')]).toEqual([true, false])
   })
