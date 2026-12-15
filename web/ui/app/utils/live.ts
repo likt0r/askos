@@ -25,6 +25,10 @@ export interface Vm {
   data_disk_gib?: number
   container_image_cleanup?: boolean
   container_image_cleanup_days?: number
+  /** the VM's own hold time in seconds (0: refused at once); null without one, the Setting hold_seconds applies */
+  hold_seconds?: number | null
+  /** the hold time its proxy uses: its own, else the Setting's */
+  hold_seconds_effective?: number
   github_owners?: string[]
   /** the VM variables of the record (names and values, not secret); the VM has them from its next start */
   env?: Record<string, string>

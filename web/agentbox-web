@@ -991,6 +991,7 @@ AGENTBOX_ERRORS = {
     "vm_paused": (409, "The VM is paused; start it first, then try again"),
     "invalid_memory": (400, "Memory limit out of range (at least 1024 MiB, at most the Host's memory)"),
     "invalid_cleanup_days": (400, "Days for the Container image cleanup out of range (1 to 365)"),
+    "invalid_hold_seconds": (400, "Hold time out of range (0 to 120 seconds)"),
     "memory_not_applied": (500, "The memory limit is saved, but the VM was not defined again; "
                                 "agentbox regenerate finishes it"),
     "env_not_applied": (500, "The VM variables are saved, but the VM was not defined again; "
@@ -1182,8 +1183,8 @@ def error_params(error, params):
 
 def error_field(error, params):
     """The request field a refusal is about: the setting an invalid_setting names (only a
-    known key), memory_mib for invalid_memory, days for invalid_cleanup_days, env for a refused
-    VM variable, name or value for a refused secret."""
+    known key), memory_mib for invalid_memory, days for invalid_cleanup_days, seconds for
+    invalid_hold_seconds, env for a refused VM variable, name or value for a refused secret."""
     if error == "invalid_setting":
         key = params.get("setting")
         return key if isinstance(key, str) and key in SETTING_KEYS else None
@@ -1191,6 +1192,8 @@ def error_field(error, params):
         return "memory_mib"
     if error == "invalid_cleanup_days":
         return "days"
+    if error == "invalid_hold_seconds":
+        return "seconds"
     if error in ("invalid_env_name", "env_name_reserved", "invalid_env_value", "env_too_large", "env_name_is_secret"):
         return "env"
     if error in ("invalid_secret_name", "secret_name_reserved", "secret_name_is_env"):
@@ -1559,6 +1562,23 @@ def put_container_image_cleanup(h, m, url, body):
     if not args:
         raise ApiError(400, "invalid_field", "Give enabled or days")
     return 200, run_json("set-container-image-cleanup", m["vm"], *args, "--json")
+
+
+@route("PUT", VM + "/hold-time")
+def put_hold_time(h, m, url, body):
+    """The VM's own hold time (set-hold-time), in place of the Setting hold_seconds."""
+    seconds = body.get("seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, int):
+        raise invalid("seconds", "seconds must be a whole number")
+    if seconds < 0:
+        raise refused("invalid_hold_seconds", field="seconds")
+    return 200, run_json("set-hold-time", m["vm"], str(seconds), "--json")
+
+
+@route("DELETE", VM + "/hold-time")
+def delete_hold_time(h, m, url, body):
+    """Removes the VM's own hold time (unset-hold-time): the Setting hold_seconds applies."""
+    return 200, run_json("unset-hold-time", m["vm"], "--json")
 
 
 def utf8(text):

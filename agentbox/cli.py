@@ -23,7 +23,7 @@ Controls the agent VMs on this Host.
                                                      also right after <command>"""
 ORDER = (
     "status", "version", "describe", "setup", "watch", "sign-in-link", "create", "delete", "set-memory",
-    "set-container-image-cleanup", "env", "set-env", "unset-env", "set-secret", "unset-secret", "ssh",
+    "set-container-image-cleanup", "set-hold-time", "unset-hold-time", "env", "set-env", "unset-env", "set-secret", "unset-secret", "ssh",
     "set-ssh", "add-ssh-key", "remove-ssh-key", "ssh-config", "start", "wake", "pause", "restart", "reset",
     "focus", "pair", "pairings", "unpair", "revoke-pairings", "import", "logs", "set-claude-token",
     "remove-claude-token", "blocked", "alerts", "allowlist", "allow", "check-regex", "disallow", "extend",

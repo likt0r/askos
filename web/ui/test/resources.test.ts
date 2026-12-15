@@ -845,6 +845,43 @@ describe('the stale table for the Allowlist, the Forbids and the blocked lists',
     }
   })
 
+  it('readAfter waits for a read that starts after it, a spacing after the read on the way, and ends with it', async () => {
+    vi.useFakeTimers()
+    try {
+      const answers: (() => void)[] = []
+      fakeApi({ 'GET /vms/work/blocked': () => new Promise(resolve => { answers.push(() => resolve(OK([]))) }) })
+      const observer = new QueryObserver(r.client, { queryKey: ['blocked', { vm: 'work' }], queryFn: () => r.read('blocked', { vm: 'work' }) })
+      const off = observer.subscribe(() => {})
+      void observer.refetch()
+      await vi.advanceTimersByTimeAsync(0)
+      let ended = false
+      void r.readAfter('blocked', { vm: 'work' }).done.then(() => { ended = true })
+      answers.shift()!()                     // the read on the way, started before: not it
+      await vi.advanceTimersByTimeAsync(999)
+      expect(ended).toBe(false)
+      expect(answers).toHaveLength(0)        // the next waits its second
+      await vi.advanceTimersByTimeAsync(2)
+      expect(answers).toHaveLength(1)
+      expect(ended).toBe(false)
+      answers.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(ended).toBe(true)
+      // cancelled: it waits for nothing more
+      const { done, cancel } = r.readAfter('blocked', { vm: 'work' })
+      let late = false
+      void done.then(() => { late = true })
+      cancel()
+      await vi.advanceTimersByTimeAsync(1500)
+      answers.shift()?.()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(late).toBe(false)
+      off()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('an Alert or a hold marks only that VM\'s blocked list, and none without a VM', () => {
     live.emit('alert', { vm: 'priv', domain: 'x.example' })
     expect([stale(['blocked', { vm: 'work' }]), stale(['blocked', { vm: 'priv' }])]).toEqual([false, true])

@@ -418,6 +418,7 @@
    "set-github-app": [
     "githubApp"
    ],
+   "set-hold-time": [],
    "set-image": [
     "images"
    ],
@@ -451,6 +452,7 @@
     "pairings"
    ],
    "unset-env": [],
+   "unset-hold-time": [],
    "unset-secret": [],
    "update-now": [
     "images"

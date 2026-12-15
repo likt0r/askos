@@ -1,10 +1,10 @@
 // A VM's Web tab against a fake backend: Open web (open for a time within the Settings'
 // limit, close), blocked destinations with their Signals and "allow for <duration>" or "forbid
 // for <duration>", the entries that apply to the VM and its Forbids.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resetSessionForTests } from '~/composables/useSession'
 import { resetLiveForTests } from '~/composables/useLive'
-import { FakeEventSource } from './fakes'
+import { FakeEventSource, SIGNED_IN, SIGNED_OUT } from './fakes'
 import { $, $$, changes, click, fail, must, ok, openApp, settle, type, unmountAll, vm, waitFor } from './access-helpers'
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -399,5 +399,230 @@ describe('Web tab', () => {
     expect([...box.querySelectorAll('[data-minutes]')].map(b => (b as HTMLElement).dataset.minutes)).toEqual(['15'])
     await click('[data-testid="open-web-open"]')
     expect(changes(api.calls).at(-1)).toMatchObject({ path: '/vms/priv/open-web', body: { minutes: 15 } })
+  })
+})
+
+describe('Allow from a notification (#39)', () => {
+  const HELD = { time: 't', kind: 'held', severity: 'warning', vm: 'work', text: 'work wants to reach new.example', domain: 'new.example', seconds: 30 }
+  const WITH_HELD = {
+    ...ROUTES,
+    'GET /vms/work/blocked': () => ok([{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [], held_until: now() + 30 }, ...blocked()]),
+  }
+  const dialogDomain = () => ($('[data-testid="allowlist-add"] [data-testid="add-domain"] input, [data-testid="allowlist-add"] input[data-testid="add-domain"]') as HTMLInputElement | null)
+  const query = () => useRouter().currentRoute.value.query
+
+  /** A stand-in for the browser's Notification class: the notifications shown, to click. */
+  function stubNotification() {
+    const shown: { onclick: (() => void) | null, close: () => void }[] = []
+    class FakeNotification {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      close = vi.fn()
+      constructor() { shown.push(this) }
+    }
+    vi.stubGlobal('Notification', FakeNotification)
+    return shown
+  }
+
+  it('a link with ?allow= opens the Allow dialog of that row, and nothing is allowed before its confirmation', async () => {
+    const { api } = await openApp('/vms/work/web?allow=pypi.org', ROUTES)
+    await waitFor(() => expect(dialogDomain()?.value).toBe('pypi.org'))
+    expect(dialogDomain()!.disabled).toBe(true)
+    expect(must('[data-testid="add-scope"]').textContent).toContain('Only work')
+    expect(changes(api.calls)).toEqual([])
+    expect(query()).toEqual({})               // handled once: going back or reloading opens nothing
+    await click('[data-testid="add-duration"] [data-duration="8h"]')
+    await click('[data-testid="add-submit"]')
+    expect(changes(api.calls)).toEqual([{ method: 'POST', path: '/allowlist', csrf: '1', body: { scope: 'work', domain: 'pypi.org', duration: '8h' } }])
+  })
+
+  for (const [asked, says] of [
+    ['evil.example', 'evil.example is not in this VM\'s blocked list: nothing to allow.'],
+    ['static.docs.rs', 'static.docs.rs is allowed by now.'],
+    ['10.77.1.2', '10.77.1.2 is the VM\'s own address, not a destination: nothing to allow.'],     // shown, no "Allow…"
+    ['PyPI.org', 'The link names no destination: nothing to allow.'],
+    ['pypi.org%2F..%2Fx', 'The link names no destination: nothing to allow.'],
+    ['%3Cb%3Epypi.org', 'The link names no destination: nothing to allow.'],
+    ['', 'The link names no destination: nothing to allow.'],
+  ] as const) {
+    it(`a link asking for "${asked}" opens no dialog and says why`, async () => {
+      const { api } = await openApp(`/vms/work/web?allow=${asked}`, ROUTES)
+      await waitFor(() => expect(document.body.textContent).toContain(says))
+      expect($('[data-testid="allowlist-add"]')).toBeNull()
+      expect(query()).toEqual({})
+      expect(changes(api.calls)).toEqual([])
+    })
+  }
+
+  it('opens nothing when the blocked list cannot be read, and says so', async () => {
+    await openApp('/vms/work/web?allow=pypi.org', { ...ROUTES, 'GET /vms/work/blocked': fail(502, 'action_failed') })
+    await waitFor(() => expect(document.body.textContent).toContain('The blocked list could not be read: nothing to allow.'))
+    expect($('[data-testid="allowlist-add"]')).toBeNull()
+    expect(query()).toEqual({})
+  })
+
+  it('waits for the blocked list read again, so a destination held a moment ago is found', async () => {
+    let reads = 0
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const held = [{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [] }, ...blocked()]
+    await openApp('/vms/work/web', { ...ROUTES, 'GET /vms/work/blocked': async () => (++reads === 1 ? ok(blocked()) : (await gate, ok(held))) })
+    await useRouter().push('/vms')
+    await settle()
+    // the Web tab opens again with the list read before, and reads it again
+    await useRouter().push('/vms/work/web?allow=new.example')
+    await settle()
+    expect(reads).toBe(2)
+    expect($('[data-testid="allowlist-add"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('new.example is not in this VM')
+    expect(query()).toEqual({ allow: 'new.example' })
+    release()
+    await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+    await waitFor(() => expect(query()).toEqual({}))
+  })
+
+  // the cache keeps an earlier read's failure while it holds data and a new read is on the way:
+  // the link waits for that read, and its result alone decides
+  for (const [fresh, opens] of [['succeeds', true], ['fails', false]] as const) {
+    it(`after a failed read, waits for the fresh one, which ${fresh}: ${opens ? 'the dialog opens' : 'it says so'}`, async () => {
+      let reads = 0
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = [{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [] }, ...blocked()]
+      const toasts = useState<{ title?: string }[]>('toasts')
+      toasts.value = []
+      const { api } = await openApp('/vms/work/web', { ...ROUTES, 'GET /vms/work/blocked': async () => {
+        const read = ++reads
+        if (read === 1) return ok(blocked())
+        if (read === 2) return fail(502, 'action_failed')
+        await gate
+        return opens ? ok(held) : fail(502, 'action_failed')
+      } })
+      // the second read fails, with the list of the first still in the cache
+      await useRouter().push('/vms')
+      await settle()
+      await useRouter().push('/vms/work/web')
+      await waitFor(() => expect($('[data-testid="blocked-error"]')).not.toBeNull())
+      expect(reads).toBe(2)
+      await useRouter().push('/vms')
+      await settle()
+      await useRouter().push('/vms/work/web?allow=new.example')
+      await settle()
+      expect(reads).toBe(3)
+      expect(toasts.value).toEqual([])
+      expect($('[data-testid="allowlist-add"]')).toBeNull()
+      expect(query()).toEqual({ allow: 'new.example' })
+      release()
+      if (opens) await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+      else {
+        await waitFor(() => expect(toasts.value.map(t => t.title)).toEqual(['The blocked list could not be read: nothing to allow.']))
+        expect($('[data-testid="allowlist-add"]')).toBeNull()
+      }
+      await waitFor(() => expect(query()).toEqual({}))
+      if (opens) expect(toasts.value).toEqual([])
+      expect(changes(api.calls)).toEqual([])
+    })
+  }
+
+  it('a click on a held notification opens the dialog in this window, also from another page', async () => {
+    const shown = stubNotification()
+    vi.spyOn(window, 'focus').mockImplementation(() => {})
+    const { api, es } = await openApp('/vms', WITH_HELD)
+    es.emit('notification', HELD)
+    await settle()
+    expect(shown).toHaveLength(1)
+    shown[0]!.onclick!()
+    await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+    expect(useRouter().currentRoute.value.path).toBe('/vms/work/web')
+    expect(shown[0]!.close).toHaveBeenCalled()
+    expect(changes(api.calls)).toEqual([])
+  })
+
+  // the tab is open and the list was just read: the `held` event marks it stale, but its next
+  // read waits for its second; a click meanwhile decides on that read, not on the list before
+  for (const delay of [0, 300]) {
+    it(`a click ${delay} ms after the held event on the open tab waits for the list read after it`, async () => {
+      const shown = stubNotification()
+      vi.spyOn(window, 'focus').mockImplementation(() => {})
+      const toasts = useState<{ title?: string }[]>('toasts')
+      toasts.value = []
+      let reads = 0
+      const held = [{ domain: 'new.example', count: 0, last: now(), reason: 'not on the Allowlist', code: 'not-allowed', params: {}, suspicious: [], held_until: now() + 30 }, ...blocked()]
+      const { api, es } = await openApp('/vms/work/web', { ...ROUTES, 'GET /vms/work/blocked': () => (++reads === 1 ? ok(blocked()) : ok(held)) })
+      expect(reads).toBe(1)
+      es.emit('held', { time: 't', vm: 'work', domain: 'new.example', seconds: 30 })
+      es.emit('notification', { ...HELD, time: `t+${delay}` })     // a notification of its own
+      await settle()
+      if (delay) await new Promise(r => setTimeout(r, delay))
+      expect(reads).toBe(1)                 // the read the event asked for waits for its second
+      shown[0]!.onclick!()
+      await settle()
+      expect($('[data-testid="allowlist-add"]')).toBeNull()
+      expect(query()).toEqual({ allow: 'new.example' })
+      expect(reads).toBe(1)                 // the click keeps to the spacing: no read of its own now
+      await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+      expect(reads).toBe(2)                 // one read: the click waited for the event's, as spaced
+      expect(toasts.value).toEqual([])
+      await waitFor(() => expect(query()).toEqual({}))
+      expect(changes(api.calls)).toEqual([])
+    })
+  }
+
+  /** A stand-in for navigator.serviceWorker: dispatch a MessageEvent on it as the worker's message. */
+  function stubWorker() {
+    const worker = new EventTarget()
+    const had = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
+    Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true })
+    onTestFinished(() => {
+      if (had) Object.defineProperty(navigator, 'serviceWorker', had)
+      else delete (navigator as unknown as Record<string, unknown>).serviceWorker
+    })
+    return worker
+  }
+
+  it('goes where the service worker says when it focuses this window, only inside the app', async () => {
+    const worker = stubWorker()
+    await openApp('/vms', WITH_HELD)
+    for (const url of ['https://evil.example/vms/work/web?allow=new.example', '//evil.example/x', '/\\evil.example']) {
+      worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url } }))
+      await settle()
+      expect(useRouter().currentRoute.value.path).toBe('/vms')
+    }
+    worker.dispatchEvent(new MessageEvent('message', { data: { type: 'other', url: '/vms/work/web?allow=new.example' } }))
+    await settle()
+    expect(useRouter().currentRoute.value.path).toBe('/vms')
+    worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url: '/vms/work/web?allow=new.example' } }))
+    await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+  })
+
+  it('keeps where the service worker says through a sign-in, when the session has ended meanwhile', async () => {
+    const worker = stubWorker()
+    let signedIn = true
+    const { es } = await openApp('/vms', { ...WITH_HELD, 'GET /session': () => (signedIn ? SIGNED_IN : SIGNED_OUT),
+      'POST /session': () => {
+        signedIn = true
+        return SIGNED_IN
+      } })
+    signedIn = false
+    es.fail()                                // 401: the session ended
+    await waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/sign-in'))
+    expect(query()).toEqual({ redirect: '/vms', expired: '1' })
+    // only a path inside the app, and only the worker's message
+    for (const data of [{ type: 'agentbox-open', url: 'https://evil.example/x' }, { type: 'agentbox-open', url: '/sign-in' },
+      { type: 'other', url: '/vms/work/web?allow=new.example' }]) {
+      worker.dispatchEvent(new MessageEvent('message', { data }))
+      await settle()
+      expect(query()).toEqual({ redirect: '/vms', expired: '1' })
+    }
+    worker.dispatchEvent(new MessageEvent('message', { data: { type: 'agentbox-open', url: '/vms/work/web?allow=new.example' } }))
+    await waitFor(() => expect(query()).toEqual({ redirect: '/vms/work/web?allow=new.example', expired: '1' }))
+    expect($('[data-testid="sign-in-form"]')).not.toBeNull()       // still signing in
+    await type('[data-testid="password"]', 'pw')
+    await click('[data-testid="sign-in-submit"]')
+    await waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/work/web'))
+    FakeEventSource.last.emit('hello', { stream: 'y', resumed: false })
+    FakeEventSource.last.emit('state', { vms: [vm('work')], problems: [] })
+    await waitFor(() => expect(dialogDomain()?.value).toBe('new.example'))
+    await waitFor(() => expect(query()).toEqual({}))
   })
 })

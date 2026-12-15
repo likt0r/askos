@@ -252,6 +252,7 @@ agentbox create lab --owner likt0r --copy-allowlist-from priv   # a new VM
 agentbox delete lab --confirm lab   # delete a VM, its Data disk is archived
 agentbox set-memory lab 32768       # memory limit in MiB, from the VM's next start or Restart
 agentbox set-container-image-cleanup lab off   # or on, and --days 14 (1 to 365)
+agentbox set-hold-time lab 0        # its own hold time (0 to 120 s; 0 refuses at once); unset-hold-time lab: the Setting
 agentbox set-env lab DATABASE_URL=postgres://db.example/app   # a VM variable, from the next start or Restart
 agentbox env lab                    # the VM's VM variables and the names of its secrets
 agentbox set-secret lab NPM_TOKEN   # a secret, its value typed without echo (or on stdin)
@@ -326,9 +327,11 @@ lift the Signal instead (below); `agentbox check-domain <domain>` shows where ea
 While the Watchlist cannot be read, they take a destination only with `--force`, unchecked: which
 Signals are strong is unknown then, and the proxy lets nothing through until it is fixed. The
 Control Room never passes `--force`. A destination that is not allowed is not refused at
-once: the proxy holds the connection for up to `hold_seconds` (30 s by default), the Control
-Room notifies you (“<vm> wants <domain>”), and “Allow…” in the VM's blocked list, or `agentbox
-allow`, lets the waiting connection through; `agentbox blocked <vm>` marks it `HELD until …`.
+once: the proxy holds the connection for up to `hold_seconds` (30 s by default, or the VM's own,
+`agentbox set-hold-time <vm> <seconds>`, also on the VM's page), the Control Room notifies you
+(“<vm> wants <domain>”), and “Allow…” in the VM's blocked list, which a click on the notification
+opens with the destination's Allow dialog, or `agentbox allow`, lets the waiting connection
+through; `agentbox blocked <vm>` marks it `HELD until …`.
 A program with a shorter timeout of its own gives up earlier and gets through when it tries
 again. Destinations with strong Signals or on the Watchlist are never held, and in Open web
 nothing is. A destination you do not want gets a **Forbid** instead: “Forbid…” next to “Allow…”,

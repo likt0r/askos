@@ -72,6 +72,11 @@ const ENTRIES: ActivityEntry[] = [
     'Device paired with Orca: ThinkPad (laptop-1, mobile)', { kind: 'pairing', actor: 'watch' }),
   coded(28, 'pairing.device-removed', { id: 'tablet-1', scope: 'runtime' },
     'Paired device gone from Orca: no name (tablet-1, runtime)', { kind: 'pairing', actor: 'watch' }),
+  // the VM's own hold time (#39), set, refused and removed
+  coded(29, 'set-hold-time', { seconds: '10' }, 'Hold time 10 s'),
+  coded(30, 'set-hold-time', { seconds: '121' }, 'Hold time 121 s: hold time (seconds) must be a whole number from 0 to 120',
+    { outcome: 'failed', error: 'invalid_hold_seconds', error_params: { low: '0', high: '120' } }),
+  coded(31, 'unset-hold-time', {}, 'Hold time from the Settings'),
 ]
 
 const STORED = ['Frobnicate x', 'Freigabe example.org', 'Pause: something new', 'Allow : No such VM: x',
@@ -113,6 +118,9 @@ const EN = [
   + 'off on the Host finishes it.',
   'Device ThinkPad paired with Orca (mobile, ID laptop-1)',
   'A Paired device without a name is gone from Orca (runtime, ID tablet-1)',
+  'Hold for an entry: 10 s',
+  'Hold for an entry: 121 s: The hold time must be a whole number of seconds from 0 to 120.',
+  'Hold for an entry from the Settings',
 ]
 
 const DE = [
@@ -143,6 +151,9 @@ const DE = [
   + 'fehlgeschlagen. agentbox set-ssh work off auf dem Host holt das nach.',
   'Gerät ThinkPad mit Orca gekoppelt (mobil, ID laptop-1)',
   'Gekoppeltes Gerät ohne Namen ist nicht mehr in Orca (Runtime, ID tablet-1)',
+  'Auf einen Eintrag warten: 10 s',
+  'Auf einen Eintrag warten: 121 s: Die Wartezeit muss eine ganze Zahl von Sekunden von 0 bis 120 sein.',
+  'Auf einen Eintrag warten aus den Einstellungen',
 ]
 
 async function list(entries: ActivityEntry[]) {

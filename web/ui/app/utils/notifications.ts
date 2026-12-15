@@ -1,3 +1,5 @@
+import { looksLikeDomain } from './access'
+import { safeRedirect } from './redirect'
 import { VM_NAME } from './vmRules'
 
 // Browser notifications (#21): which event kinds a browser shows is a per-browser
@@ -75,12 +77,37 @@ export function notificationKey(n: NotificationEvent): string {
   return JSON.stringify(Object.keys(n).sort().map(k => [k, n[k]]))
 }
 
-/** Where a click on the notification leads: a held destination to its VM's blocked list, whose
- * "Allow…" lets it through. */
+/** The query of a VM's Web tab that names a destination of its blocked list whose Allow dialog
+ * opens (#39): only a row of that list opens it, and nothing is allowed without its confirmation. */
+export const ALLOW_QUERY = 'allow'
+
+/** A destination as the `allow` query or a `held` notification may name it: a domain in the form
+ * the proxy logs one (lowercase labels, at most 253 characters), else null. The notification's
+ * fields come from the VM's proxy line and the query from any link, so neither is trusted. */
+export function allowTarget(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= 253 && looksLikeDomain(value) ? value : null
+}
+
+/** Where a click on the notification leads: a held destination to its VM's blocked list, with
+ * the Allow dialog of the destination open there (ALLOW_QUERY). */
 export function notificationUrl(n: NotificationEvent): string {
   if (n.kind === 'host-reboot' || n.kind === 'temperature') return '/system'
-  if (n.kind === 'held' && typeof n.vm === 'string' && VM_NAME.test(n.vm)) return `/vms/${n.vm}/web`
+  if (n.kind === 'held' && typeof n.vm === 'string' && VM_NAME.test(n.vm)) {
+    const domain = allowTarget(n.domain)
+    return `/vms/${n.vm}/web` + (domain ? `?${ALLOW_QUERY}=${encodeURIComponent(domain)}` : '')
+  }
   return '/activity'
+}
+
+/** The message the service worker sends a Control Room window it focuses on a click, so that
+ * window goes where the notification leads (public/notification-sw.js). */
+export const OPEN_MESSAGE = 'agentbox-open'
+
+/** The path inside the app a message of the service worker names, else null. */
+export function openedPath(data: unknown): string | null {
+  const m = data as { type?: unknown, url?: unknown } | null
+  if (!m || m.type !== OPEN_MESSAGE || typeof m.url !== 'string') return null
+  return safeRedirect(m.url) === m.url ? m.url : null
 }
 
 export type Support = 'unsupported' | NotificationPermission
@@ -103,10 +130,13 @@ export async function requestNotificationPermission(): Promise<Support> {
 export interface Shown { title: string, body: string, tag: string, url?: string }
 
 /** Shows a notification. Desktop browsers take `new Notification`, which works with the tab
- * in the background; Android's Chrome refuses it and needs a service worker for it. */
-export async function showBrowserNotification(n: Shown): Promise<boolean> {
+ * in the background; a click focuses the window and go() takes it to the notification's url.
+ * Android's Chrome refuses it and needs a service worker for it, which focuses a Control Room
+ * window and sends it OPEN_MESSAGE, or opens one at the url. */
+export async function showBrowserNotification(n: Shown, go: (url: string) => void = () => {}): Promise<boolean> {
   if (notificationPermission() !== 'granted') return false
-  const options = { body: n.body, tag: n.tag, data: { url: n.url ?? '/activity' } }
+  const url = n.url ?? '/activity'
+  const options = { body: n.body, tag: n.tag, data: { url } }
   try {
     const notification = new Notification(n.title, options)
     notification.onclick = () => {
@@ -117,6 +147,7 @@ export async function showBrowserNotification(n: Shown): Promise<boolean> {
         // not allowed
       }
       notification.close()
+      go(url)
     }
     return true
   }

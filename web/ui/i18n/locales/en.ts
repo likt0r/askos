@@ -120,6 +120,7 @@ export default {
     vm_not_running: 'The VM is not running.',
     vm_paused: 'The VM is paused. Wake it first, then try again.',
     invalid_cleanup_days: 'The days for the Container image cleanup must be a whole number from 1 to 365.',
+    invalid_hold_seconds: 'The hold time must be a whole number of seconds from 0 to 120.',
     invalid_memory: 'The memory limit must be at least 1024 MiB and at most the Host\'s memory.',
     memory_not_applied: 'The memory limit is saved, but the VM could not be defined again. agentbox regenerate on the Host finishes it.',
     env_not_applied: 'The VM variables are saved, but the VM could not be defined again. agentbox regenerate on the Host finishes it.',

@@ -4,7 +4,8 @@
 // the address first, then sends it once; a refused link leaves the password form. A link opened
 // on the sign-in page already shown (only the fragment changes) is taken the same way. After five
 // failures in 15 minutes (passwords and links) the backend refuses for a while (429 +
-// Retry-After): the form waits that long.
+// Retry-After): the form waits that long. A notification clicked meanwhile (the service worker's
+// message) becomes where to go after signing in.
 definePageMeta({ layout: 'bare', titleKey: 'signIn.title' })
 
 const { t } = useI18n()
@@ -71,6 +72,12 @@ async function signInWithLink(hash: string) {
     busy.value = false
   }
 }
+
+// a notification clicked while the session has ended: the service worker focuses this window and
+// says where it leads (only paths inside the app), which becomes where to go after signing in
+useOpenMessage((path) => {
+  void router.replace({ path: route.path, query: { ...route.query, redirect: path }, hash: route.hash })
+})
 
 onMounted(() => signInWithLink(route.hash))
 // the page stays when only the fragment changes: a link opened in this tab

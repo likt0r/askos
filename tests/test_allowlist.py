@@ -624,6 +624,52 @@ class HoldTest(ProxyTest):
                       "the hold time stays 5 s\n", self.log())
         s.close()
 
+    def own_hold(self, seconds=None, raw=None):
+        """The VM's record in the VM registry, with its own hold time (none with seconds None)."""
+        rec = {"name": "work", "network": 1, **({"hold_seconds": seconds} if seconds is not None else {})}
+        write(os.path.join(self.conf, "vms", "work.json"), raw if raw is not None else json.dumps(rec))
+
+    def test_the_vms_own_hold_time_wins_over_the_setting_and_changes_apply_without_restart(self):
+        self.hold(30)
+        self.own_hold(5)
+        self.start()
+        s = self.held("own.example")
+        self.assertIn("[work] HELD own.example (up to 5 s)\n", self.log())
+        s.close()
+        # without its own, the Setting applies
+        self.own_hold()
+        time.sleep(SETTLE)
+        s = self.held("setting.example")
+        self.assertIn("[work] HELD setting.example (up to 30 s)\n", self.log())
+        s.close()
+        # 0 refuses at once for this VM, whatever the Setting says
+        self.own_hold(0)
+        time.sleep(SETTLE)
+        self.at_once("zero.example")
+        self.assertIn("[work] BLOCKED zero.example (not on the Allowlist)\n", self.log())
+        # a record it cannot use keeps the VM's last good hold time
+        for raw in (json.dumps({"name": "work", "hold_seconds": 121}), "{not json", json.dumps({"name": "work", "hold_seconds": "5"})):
+            self.own_hold(raw=raw)
+            time.sleep(SETTLE)
+            self.at_once("broken.example")
+        self.assertIn("work.json unreadable (hold_seconds: invalid value (allowed: whole number from 0 to 120)), "
+                      "the hold time stays 0 s\n", self.log())
+        # a Setting that changes meanwhile does not reach a VM with its own
+        self.hold(20)
+        time.sleep(SETTLE)
+        self.at_once("still.example")
+        self.own_hold(7)
+        time.sleep(SETTLE)
+        s = self.held("seven.example")
+        self.assertIn("[work] HELD seven.example (up to 7 s)\n", self.log())
+        s.close()
+        # a VM without a record has none: the Setting applies
+        os.remove(os.path.join(self.conf, "vms", "work.json"))
+        time.sleep(SETTLE)
+        s = self.held("gone.example")
+        self.assertIn("[work] HELD gone.example (up to 20 s)\n", self.log())
+        s.close()
+
     def test_at_most_32_connections_are_held_at_once(self):
         self.hold(30)
         self.start()

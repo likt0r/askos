@@ -143,6 +143,14 @@ export default {
       allow: 'Freigeben…',
       forbid: 'Verbieten…',
       forbiddenNow: 'verboten',
+      // a link (a held destination's notification) that opens no Allow dialog
+      asked: {
+        invalid: 'Der Link nennt kein Ziel: nichts freizugeben.',
+        notBlocked: '{domain} steht nicht unter den gesperrten Zielen dieser VM: nichts freizugeben.',
+        allowedNow: '{domain} ist inzwischen freigegeben.',
+        noAllow: '{domain} ist die eigene Adresse der VM, kein Ziel: nichts freizugeben.',
+        unread: 'Die gesperrten Ziele ließen sich nicht lesen: nichts freizugeben.',
+      },
       reasons: {
         'not-allowed': 'nicht auf der Allowlist',
         'forbidden': 'für diese VM verboten',

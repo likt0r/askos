@@ -30,6 +30,14 @@ export function containerImageCleanup(vm: Pick<Vm, 'container_image_cleanup' | '
   }
 }
 
+/** The VM's hold time (#39): the seconds its proxy holds a connection for an entry, and whether
+ * they are the VM's own or the Setting's; null when the VM object does not say. */
+export function holdTime(vm: Pick<Vm, 'hold_seconds' | 'hold_seconds_effective'>): { seconds: number, own: boolean } | null {
+  const own = typeof vm.hold_seconds === 'number'
+  const seconds = own ? vm.hold_seconds : vm.hold_seconds_effective
+  return typeof seconds === 'number' ? { seconds, own } : null
+}
+
 /** The Alert that paused the VM (#11), while it is paused by it; null otherwise. */
 export function pausedByAlert(vm: Vm): PausedByAlert | null {
   const a = vm.paused_by_alert
