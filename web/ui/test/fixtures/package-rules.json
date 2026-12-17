@@ -304,6 +304,7 @@
   "actions": {
    "alert": [],
    "alert.paused": [],
+   "allow-workflows": [],
    "build": [],
    "build.automatic": [],
    "build.failed": [],
@@ -334,6 +335,7 @@
     "alerts",
     "pairings"
    ],
+   "end-workflows": [],
    "focus": [],
    "github.error": [],
    "github.refused": [],

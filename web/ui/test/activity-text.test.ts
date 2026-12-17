@@ -8,6 +8,8 @@ import ActivityList from '~/components/activity/ActivityList.vue'
 import { activityText, SENTENCES } from '~/utils/activity'
 import { formatClock } from '~/utils/clock'
 import { formatHostBytes } from '~/utils/host'
+import en from '../i18n/locales/en'
+import de from '../i18n/locales/de'
 import type { ActivityEntry, Translator } from '~/utils/activity'
 
 const at = (n: number) => `2026-11-09T12:${String(59 - n).padStart(2, '0')}:00.000000Z`
@@ -453,5 +455,51 @@ describe('Activity text (unit)', () => {
     expect(activityText({ ...failed, error: undefined, params: { message: 'disk full' } }, tr))
       .toBe('activity.actions.pause: disk full')
     expect(activityText({ ...failed, outcome: 'ok' }, tr)).toBe('activity.actions.pause')
+  })
+})
+
+describe('the Workflow grant in Activity (ADR 0027)', () => {
+  /** a translator over a locale's messages: dotted keys, `{name}` filled in (enough for these) */
+  function translator(messages: object, locale: string): Translator {
+    const find = (key: string): unknown => key.split('.').reduce<unknown>(
+      (o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), messages)
+    return {
+      te: key => typeof find(key) === 'string',
+      t: (key, values = {}) => String(find(key)).replace(/\{(\w+)\}/g, (_, n: string) => String(values[n])),
+      locale,
+    }
+  }
+  const EN = translator(en, 'en')
+  const DE = translator(de, 'de')
+  const grant = (params: Record<string, string>, over: Partial<ActivityEntry> = {}) =>
+    coded(0, 'allow-workflows', params, 'stored', { kind: 'credentials', actor: 'owner', ...over })
+
+  it('words setting a grant from its repository and minutes, and what it has of them', () => {
+    expect(activityText(grant({ repository: 'likt0r/askos', minutes: '5' }), EN)).toBe('Allow workflow changes in likt0r/askos for 5 minutes')
+    expect(activityText(grant({ repository: 'likt0r/askos', minutes: '15' }), DE)).toBe('Workflow-Änderungen in likt0r/askos für 15 Minuten freigeben')
+    // a repository or minutes the command refused are not in the entry
+    expect(activityText(grant({ repository: 'likt0r/askos' }), EN)).toBe('Allow workflow changes in likt0r/askos')
+    expect(activityText(grant({ minutes: '90' }), DE)).toBe('Workflow-Änderungen für 90 Minuten freigeben')
+    expect(activityText(grant({}), EN)).toBe('Allow workflow changes')
+  })
+
+  it('adds the reason a grant was refused', () => {
+    const refused = grant({ repository: 'evil/repo', minutes: '5' }, { outcome: 'failed', error: 'owner_not_allowed', error_params: { vm: 'work', owner: 'evil' } })
+    expect(activityText(refused, EN)).toBe('Allow workflow changes in evil/repo for 5 minutes: The repository\'s owner is not one of this VM\'s GitHub owners.')
+    const long = grant({ repository: 'likt0r/askos', minutes: '90' }, { outcome: 'failed', error: 'invalid_workflow_minutes', error_params: { value: '90', longest: '60' } })
+    expect(activityText(long, DE)).toBe('Workflow-Änderungen in likt0r/askos für 90 Minuten freigeben: Eine Workflow-Freigabe dauert 1 bis 60 Minuten.')
+  })
+
+  it('words ending a grant', () => {
+    expect(activityText(coded(0, 'end-workflows', {}, 'stored', { kind: 'credentials' }), EN)).toBe('End the Workflow grant')
+    expect(activityText(coded(0, 'end-workflows', {}, 'stored', { kind: 'credentials' }), DE)).toBe('Workflow-Freigabe beenden')
+  })
+
+  it('marks a GitHub token that may change workflows', () => {
+    const token = (params: Record<string, string>, tr: Translator) => activityText(coded(0, 'github.token', params, 'stored', { kind: 'github' }), tr)
+    expect(token({ repository: 'a/b', app_id: '7', workflows: 'true' }, EN)).toBe('GitHub token for a/b (App ID 7), may change workflows')
+    expect(token({ repository: 'a/b', workflows: 'true' }, DE)).toBe('GitHub-Token für a/b, darf Workflows ändern')
+    expect(token({ repository: 'a/b', app_id: '7', workflows: 'false' }, EN)).toBe('GitHub token for a/b (App ID 7)')
+    expect(token({ repository: 'a/b', app_id: '7' }, EN)).toBe('GitHub token for a/b (App ID 7)')
   })
 })

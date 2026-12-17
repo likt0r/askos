@@ -409,6 +409,26 @@ export default {
       add: 'Add',
       saved: 'GitHub owners of {vm} saved.',
     },
+    workflows: {
+      title: 'Workflow grant',
+      explain: 'For a few minutes, the GitHub tokens this VM gets for one repository may also change its GitHub Actions workflows (.github/workflows). Outside a grant no token may.',
+      tokenStays: 'A token issued during the grant stays valid for up to an hour, also after the grant has ended.',
+      appPermission: 'Every GitHub App needs the permission "Workflows: Read and write", accepted on its installation; until then the token service refuses such tokens.',
+      noOwners: 'The VM has no GitHub owner, so it gets no GitHub tokens to grant anything for.',
+      active: 'Tokens for {repository} may change workflows until {until} ({span} left).',
+      repository: 'Repository',
+      placeholder: 'owner/repo',
+      ownersHint: 'Its owner must be one of the VM\'s GitHub owners: {owners}.',
+      notRepository: 'Enter the repository as owner/repo.',
+      notOwner: '{owner} is not a GitHub owner of this VM.',
+      for: 'Allow for',
+      allow: 'Allow',
+      end: 'End now',
+      allowed: 'Tokens of {vm} for {repository} may change workflows until {until}.',
+      ended: 'Workflow grant of {vm} ended.',
+      notRunning: 'No Workflow grant of {vm} was running any more.',
+      endFailed: 'The Workflow grant could not be ended',
+    },
     claude: {
       title: 'Claude token',
       since: 'A token is stored since {when}.',
@@ -442,6 +462,8 @@ export default {
       refusedCount: 'none refused | one refused | {n} refused',
       refused: 'Refused requests',
       noneRefused: 'Nothing was refused in this period.',
+      workflows: 'no tokens may change workflows | one may change workflows | {n} may change workflows',
+      workflowsHint: 'Issued during a Workflow grant: such a token may change the repository\'s workflows until it expires ({until}).',
       outcome: { issued: 'issued', refused: 'refused', error: 'error' },
       // why the token service refused a request, by its code
       reasons: {
@@ -451,6 +473,7 @@ export default {
         'not-installed': 'no GitHub App of the Host is installed on the repository',
         'github-status': 'GitHub answered with the error {status}',
         'app-key': 'the key of GitHub App {app_id} cannot sign (missing or broken)',
+        'workflows-not-granted': 'the installation of GitHub App {app_id} has no Workflows permission: enable "Workflows: Read and write" in the App\'s settings, then accept it on the installation',
       },
       // the same when the refusal names the App it stopped at
       reasonsWithApp: {

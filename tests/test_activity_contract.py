@@ -83,6 +83,9 @@ RUNS = [
     ("unset-env", "work", "A"), ("set-secret", "work", "S", "--no-prompt"), ("unset-secret", "work", "S"),
     ("set-image", "work", "base", "--build", "20261101-120000"), ("set-image", "work", "base"),
     ("set-owners", "work", "likt0r"),
+    # after set-owners: likt0r is a GitHub owner of work now
+    ("allow-workflows", "work", "likt0r/askos", "10"), ("allow-workflows", "work", "someone/repo"),
+    ("end-workflows", "work"),
     ("build", "base", "--reset", "work"), ("build", "--all"), ("update-now", "--reset", "work"), ("update-now",),
     ("observe", "work"), ("pair", "work"), ("unpair", "work", "dev1"),
     ("revoke-pairings", "work", "--confirm", "work"),
@@ -250,6 +253,12 @@ LOG_LINES = [
      token_service("priv")),
     ("agentbox-gh-priv", "[priv] refused: 'a/b': vm-not-registered: the VM is not in the VM registry",
      token_service("priv")),
+    # during a Workflow grant (ADR 0027): a token that may change workflows, an installation without them
+    ("agentbox-gh-priv", "[priv] token for likt0r/askos until 2026-11-03T12:00:00Z by App 12345 with workflows",
+     token_service("priv")),
+    ("agentbox-gh-priv", "[priv] refused: 'likt0r/askos': workflows-not-granted app_id=12345: the installation of "
+                         "GitHub App 12345 on likt0r has no workflows permission (enable Workflows: Read and write "
+                         "in the App, then accept it on the installation)", token_service("priv")),
     ("agentbox-gh-priv", "[priv] error: 'likt0r/x': TimeoutError('timed out')", token_service("priv")),
     # github-app/agentbox-claude-route: a request, a refusal with its reason and params, an error
     ("agentbox-claude-priv", "[priv] claude POST /v1/messages 200 model=claude-opus-5-5 12.34s 45678B "

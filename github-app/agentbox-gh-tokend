@@ -17,16 +17,24 @@ Request (one line):  <owner>/<repo>
 Answer (JSON):       {"token": ..., "expires_at": ...}  or  {"error": <English text>}
 
 One journal line per request (agentbox/activity.py reads them; never a token):
-  [<vm>] token for <owner>/<repo> until <expires_at> by App <app-id>
+  [<vm>] token for <owner>/<repo> until <expires_at> by App <app-id>[ with workflows]
   [<vm>] refused: <request as repr()>: <reason>[ <name>=<value>...]: <English text>
   [<vm>] error: <request as repr()>: <exception as repr()>
 <reason> is a stable code (REASONS) the Control Room words in its language, with its
 parameters (github-status: status, GitHub's HTTP status, and app_id, the App that got
 it; app-key: app_id; not-installed: app_id when the App GitHub named for the repository
-then had no installation).
+then had no installation; workflows-not-granted: app_id).
 
 Each token is valid for exactly one repository and expires after an hour.
 Rulesets on GitHub protect main, not the token.
+
+A Workflow grant (agentbox/workflow_grant.py, ADR 0027) adds workflows: write to the
+permissions asked for: workflows-<vm>.conf beside app.conf, UNTIL=<epoch seconds> and
+REPO=<owner>/<repo>, set by the owner on the Host. Only while UNTIL lies ahead (at most
+MAX_GRANT seconds) and only for exactly that repository; a missing or broken file is no
+grant. The log line of such a token ends in " with workflows". An installation that has
+not accepted the permission makes GitHub answer 422: refused as workflows-not-granted
+(app_id), never a token without it in its place.
 """
 import base64
 import json
@@ -49,13 +57,15 @@ PERMS = {
     "contents": "write", "pull_requests": "write", "issues": "write",
     "checks": "read", "statuses": "read", "metadata": "read",
 }
+WORKFLOWS = {"workflows": "write"}                   # only during a Workflow grant
+MAX_GRANT = 3600                                     # agentbox/workflow_grant.py: MAX_MINUTES
 REPO_RE = re.compile(r"^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
 APP_ID = re.compile(r"[1-9][0-9]{0,11}")            # as agentbox/github.py
 
 
 # why a request is refused: the stable codes of the journal line (docs/control-room-api.md)
 REASONS = ("invalid-request", "vm-not-registered", "owner-not-allowed", "not-installed", "github-status",
-           "app-key")
+           "app-key", "workflows-not-granted")
 
 
 class Refused(Exception):
@@ -87,6 +97,27 @@ def vm_owners(vm):
     except (FileNotFoundError, ValueError, KeyError, TypeError):
         raise Refused("vm-not-registered", "the VM is not in the VM registry")
     return {o.lower() for o in owners if isinstance(o, str)}
+
+
+def workflow_grant(vm, owner, repo):
+    """Whether the VM's Workflow grant covers this repository now (as agentbox/workflow_grant.py
+    reads the file): UNTIL ahead, at most MAX_GRANT away, REPO the same (in any case)."""
+    try:
+        if not VM_NAME.fullmatch(vm):
+            return False
+        with open(f"{CONF_DIR}/workflows-{vm}.conf", "rb") as f:
+            data = f.read(4096)
+    except OSError:
+        return False
+    fields = {}
+    for line in data.split(b"\n"):
+        m = re.fullmatch(rb"(UNTIL|REPO)=(.*)", line.strip())
+        if m:
+            fields.setdefault(m.group(1), m.group(2).strip())
+    until, granted = fields.get(b"UNTIL", b""), fields.get(b"REPO", b"")
+    now = time.time()
+    return (re.fullmatch(rb"[0-9]{1,12}", until) is not None and now < int(until) <= now + MAX_GRANT
+            and granted.decode("ascii", "replace").lower() == f"{owner}/{repo}".lower())
 
 
 def app_ids():
@@ -146,6 +177,8 @@ def issue(vm, request):
     if owner.lower() not in vm_owners(vm):
         raise Refused("owner-not-allowed", f"{owner} is not a GitHub owner of the VM {vm}")
 
+    workflows = workflow_grant(vm, owner, repo)
+    perms = {**PERMS, **WORKFLOWS} if workflows else PERMS
     for app_id in app_ids():
         try:
             jwt = app_jwt(app_id)
@@ -161,15 +194,20 @@ def issue(vm, request):
         try:
             token = api(
                 "POST", f"/app/installations/{installation}/access_tokens", jwt,
-                {"repositories": [repo], "permissions": PERMS},
+                {"repositories": [repo], "permissions": perms},
             )
         except NotFound:
             # removed in between: the next App is not asked either
             raise Refused("not-installed", f"GitHub App {app_id} is no longer installed on {owner}/{repo}",
                           app_id=app_id)
         except Refused as e:
+            if workflows and e.params.get("status") == 422:
+                raise Refused("workflows-not-granted",
+                              f"the installation of GitHub App {app_id} on {owner} has no workflows permission "
+                              f"(enable Workflows: Read and write in the App, then accept it on the installation)",
+                              app_id=app_id)
             raise Refused(e.reason, f"{e} (GitHub App {app_id})", **e.params, app_id=app_id)
-        return owner, repo, app_id, token
+        return owner, repo, app_id, token, workflows
     raise Refused("not-installed", f"no GitHub App is installed on {owner}/{repo}")
 
 
@@ -177,7 +215,7 @@ def main():
     vm = sys.argv[1]
     request = sys.stdin.readline(300).strip()
     try:
-        owner, repo, app_id, token = issue(vm, request)
+        owner, repo, app_id, token, workflows = issue(vm, request)
     except Refused as e:
         params = "".join(f" {k}={v}" for k, v in e.params.items())
         print(f"[{vm}] refused: {request!r}: {e.reason}{params}: {e}", file=sys.stderr)
@@ -187,7 +225,8 @@ def main():
         print(f"[{vm}] error: {request!r}: {e!r}", file=sys.stderr)
         print(json.dumps({"error": "internal error of the token service, see its journal on the Host"}))
         return
-    print(f"[{vm}] token for {owner}/{repo} until {token['expires_at']} by App {app_id}", file=sys.stderr)
+    print(f"[{vm}] token for {owner}/{repo} until {token['expires_at']} by App {app_id}"
+          + (" with workflows" if workflows else ""), file=sys.stderr)
     print(json.dumps({"token": token["token"], "expires_at": token["expires_at"]}))
 
 

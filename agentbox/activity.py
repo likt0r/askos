@@ -623,12 +623,13 @@ CHECKS = {
 TOKEN = re.compile(r"\[[a-z0-9-]+\] (token for|refused:|error:) (.*)")
 GITHUB = {"token for": ("github.token", "ok"), "refused:": ("github.refused", "failed"),
           "error:": ("github.error", "failed")}
-# the parts of a token service line: "<owner>/<repo> until <expiry>[ by App <app-id>]" (without the
-# App before there were several), or "<request as repr()>: <rest>",
+# the parts of a token service line: "<owner>/<repo> until <expiry>[ by App <app-id>][ with workflows]"
+# (without the App before there were several; with workflows during a Workflow grant), or
+# "<request as repr()>: <rest>",
 # the rest of a refusal "<reason>[ <name>=<value>...]: <text>"
-ISSUED = re.compile(rf"(\S+) until (\S+?)(?: by App ({ids.APP_ID.pattern}))?")
+ISSUED = re.compile(rf"(\S+) until (\S+?)(?: by App ({ids.APP_ID.pattern}))?( with workflows)?")
 REFUSAL = re.compile(r"([a-z][a-z-]{0,31})((?: [a-z][a-z0-9_]{0,27}=[A-Za-z0-9._/-]{1,64}){0,8}): (.*)")
-TOKEN_PARAMS = {"request", "repository", "reason", "expires", "message"}        # the entry's own
+TOKEN_PARAMS = {"request", "repository", "reason", "expires", "message", "workflows"}    # the entry's own
 REQUEST = re.compile(r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"): (.*)""")
 REPOSITORY = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")      # what the token service accepts
 
@@ -822,11 +823,12 @@ def _token_request(action, rest):
         m = ISSUED.fullmatch(rest)
         repo = m.group(1) if m and REPOSITORY.fullmatch(m.group(1)) else None
         return {"_repository": repo, "_request": repo, "_reason": None, "_code": None, "_code_params": {},
-                "_expires": redact(m.group(2))[:40] if m else None, "_app_id": m.group(3) if m else None}
+                "_expires": redact(m.group(2))[:40] if m else None, "_app_id": m.group(3) if m else None,
+                "_workflows": bool(m and m.group(4))}
     m = REQUEST.fullmatch(rest)
     if not m:
         return {"_repository": None, "_request": None, "_reason": redact(rest)[:MAX_DESCRIPTION], "_code": None,
-                "_code_params": {}, "_expires": None, "_app_id": None}
+                "_code_params": {}, "_expires": None, "_app_id": None, "_workflows": False}
     try:
         # the token service logs the request with repr(); a string literal, nothing else
         request = str(ast.literal_eval(m.group(1)))
@@ -843,7 +845,7 @@ def _token_request(action, rest):
                 params[name] = redact(value)
     return {"_repository": request if REPOSITORY.fullmatch(request) else None, "_request": request,
             "_reason": redact(why)[:MAX_DESCRIPTION], "_code": code, "_code_params": params, "_expires": None,
-            "_app_id": None}
+            "_app_id": None, "_workflows": False}
 
 
 def _token_entry(action, fields):
@@ -855,9 +857,11 @@ def _token_entry(action, fields):
     request, repo, reason = fields["_request"], fields["_repository"], fields["_reason"]
     asked = request if request is not None else "?"
     if action == "github.token":
-        params = {"repository": repo, "expires": fields["_expires"], "app_id": fields["_app_id"]}
+        params = {"repository": repo, "expires": fields["_expires"], "app_id": fields["_app_id"],
+                  "workflows": fields["_workflows"]}
         text = f"GitHub token for {repo or '?'} until {fields['_expires'] or '?'}" + \
-            (f" by App {fields['_app_id']}" if fields["_app_id"] else "")
+            (f" by App {fields['_app_id']}" if fields["_app_id"] else "") + \
+            (", may change workflows" if fields["_workflows"] else "")
     elif action == "github.refused":
         params = {"request": request, "repository": repo, "reason": fields["_code"], **fields["_code_params"]}
         text = f"GitHub token for {asked} refused: {reason}"

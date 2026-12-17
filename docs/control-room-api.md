@@ -179,6 +179,7 @@ else `500 action_failed`, with the message in `detail`:
 | 409 | `github_app_missing` | no GitHub App set up |
 | 404 | `github_app_not_found` | no GitHub App with this App ID set up (`DELETE /github-app/<id>`; parameter `app_id`) |
 | 400 | `invalid_github_owner`, `github_owner_required` | GitHub owners |
+| 400 | `invalid_repository`, `owner_not_allowed`, `invalid_workflow_minutes` | a Workflow grant: the repository is not `<owner>/<repo>`; its owner (parameter `owner`) is not one of the VM's GitHub owners; the minutes are not 1 to 60 (parameter `longest`) |
 | 502 | `journal_failed` | reading the Host's journal failed |
 | 404 | `folder_not_found` | `agentbox import` (CLI only): no such folder on the Host |
 | 400 | `not_a_folder` | `agentbox import`: the path is not a folder |
@@ -278,6 +279,7 @@ the Actor); without it no link is made.
   "paused_by_alert": null,
   "open_web_until": null,
   "claude_token_since": "2026-10-01T08:00:00Z",
+  "workflow_grant": null,
   "ssh": {"enabled": true, "port": 2201,
           "host_key_fingerprint": "SHA256:Hn0s7Kd1pqVpQq1yH9p4b2N0q3hZ2yWm5o8XxQyGk2c",
           "keys": [{"name": "laptop", "type": "ssh-ed25519",
@@ -345,6 +347,8 @@ the Actor); without it no link is made.
   `port` (its SSH port, also while off), `host_key_fingerprint` (`null` before the Host made a
   host key), `keys` (name, type, fingerprint and when added; never the key itself) and
   `pending` (the VM has not taken the last change yet).
+- `workflow_grant`: the VM's running Workflow grant, `{"repository", "until"}` (UTC), or `null`
+  without one or once it ran out (`PUT /vms/<vm>/workflow-grant`).
 - `devices`: open connections by remote address and `kind`: `orca` to the VM's Orca port,
   `ssh` to its SSH port (an SSH session); one entry per address and kind, so an address with
   both has two. `null` when unknown.
@@ -402,6 +406,8 @@ the Actor); without it no link is made.
 | `PUT /vms/<vm>/github-owners` | `{"owners": ["likt0r", ...]}` | `set-owners`: `{"vm", "owners"}` |
 | `PUT /vms/<vm>/claude-token` | `{"token": "sk-ant-oat..."}` | `set-claude-token` (token on stdin, checked with Anthropic before it replaces the old one): `{"vm", "stored": true, "length"}`. The token stays on the Host; the VM's Anthropic route uses it from the VM's next request on, without a restart |
 | `DELETE /vms/<vm>/claude-token` | | `remove-claude-token`: `{"vm", "removed"}` (`false`: no token was stored); the route refuses the VM's next request (`no-token`), a request already streaming finishes. Anthropic is not asked: the token stays valid there until it is revoked |
+| `PUT /vms/<vm>/workflow-grant` | `{"repository": "likt0r/askos", "minutes"?: 5}` | `allow-workflows` (`minutes` 1 to 60, default 5; the repository's owner must be one of the VM's GitHub owners, else `400 owner_not_allowed`): `{"vm", "repository", "minutes", "until", "message"}`. For that long the VM's GitHub tokens for this one repository may change its workflows ([ADR 0027](adr/0027-workflow-rights-only-through-a-short-grant-on-the-host.md)); it replaces the VM's earlier grant |
+| `DELETE /vms/<vm>/workflow-grant` | | `end-workflows`: `{"vm", "ended", "message"}` (`false`: no grant was running). New tokens no longer get workflows; one issued during the grant stays valid for its hour |
 | `POST /vms/<vm>/open-web` | `{"minutes": 30}` | `open-web`; while the Watchlist cannot be read: `409 watchlist_unreadable` |
 | `DELETE /vms/<vm>/open-web` | | `close-web` |
 | `GET /vms/<vm>/logs` | `?unit&priority&since&until&boot&grep&lines&after_cursor` | `logs`: `{"vm", "entries": [{"time", "unit", "identifier", "priority", "message", "boot", "cursor"}], "cursor", "truncated"}`; poll with `after_cursor=<cursor>` for new lines |
@@ -415,7 +421,7 @@ the Actor); without it no link is made.
 | `POST /vms/<vm>/forbids/<domain>/extend` | `{"duration": "1h"}` | `forbid-extend` |
 | `POST /vms/<vm>/forbids/<domain>/make-permanent` | | `forbid-make-permanent` |
 | `PUT /vms/<vm>/forbids/<domain>/note` | `{"note"}` | `forbid-set-note` |
-| `GET /vms/<vm>/github-tokens` | `?since&until&lines` | `github-tokens`: `{"vm", "repositories": [{"repository", "tokens", "last_token", "refused", "last_refused"}], "requests": [{"time", "outcome": "issued"\|"refused"\|"error", "repository", "request", "reason", "reason_code", "reason_params", "expires_at"}], "truncated", "retention_days"}`: repositories the VM got tokens for and refused requests. `reason`: why, as the token service said it (English); `reason_code`: a refusal's reason as a stable code, else `null`, and `reason_params` its parameters, `{}` without (see [GitHub tokens in Activity](#github-tokens-in-activity)) |
+| `GET /vms/<vm>/github-tokens` | `?since&until&lines` | `github-tokens`: `{"vm", "repositories": [{"repository", "tokens", "last_token", "refused", "last_refused"}], "requests": [{"time", "outcome": "issued"\|"refused"\|"error", "repository", "request", "reason", "reason_code", "reason_params", "expires_at", "workflows"}], "truncated", "retention_days"}`: repositories the VM got tokens for and refused requests. `workflows`: `true` for a token issued during a Workflow grant, which may change workflows. `reason`: why, as the token service said it (English); `reason_code`: a refusal's reason as a stable code, else `null`, and `reason_params` its parameters, `{}` without (see [GitHub tokens in Activity](#github-tokens-in-activity)) |
 | `GET /vms/<vm>/pairings` | | `pairings`: `{"vm", "devices": [...], "observer_known", "single_removal": false}` |
 | `POST /vms/<vm>/pairing-code` | `{"confirm": true}` | `pair`: `{"vm", "code": "orca://pair?code=..."}`; starts the VM if needed |
 | `POST /vms/<vm>/pairings/remove` | `{"device"}` | `unpair`; today always `501 unpair_unsupported` (Orca cannot) |
@@ -571,7 +577,7 @@ first:
 
 | `code` | `params` |
 |---|---|
-| `start`, `wake`, `pause`, `restart`, `close-web`, `set-claude-token`, `remove-claude-token`, `pair`, `observe`, `unpair`, `revoke-pairings`, `regenerate`, `setup`, `sign-in-link` | none |
+| `start`, `wake`, `pause`, `restart`, `close-web`, `set-claude-token`, `remove-claude-token`, `end-workflows`, `pair`, `observe`, `unpair`, `revoke-pairings`, `regenerate`, `setup`, `sign-in-link` | none |
 | `reset` | `no_start` |
 | `focus` | `target` (a VM), or `off` |
 | `create` | `image` (when given) |
@@ -599,6 +605,7 @@ first:
 | `watch-add` | `domain`, `category`, `force` |
 | `watch-remove`, `legitimate-add` | `domain`, `force` |
 | `set-owners` | `owners` |
+| `allow-workflows` | `repository` (when it has the form `<owner>/<repo>`), `minutes` (as given, or the default 5) |
 | `set-github-app`, `remove-github-app` | `app_id` |
 | `set-settings` | `settings` (the keys) |
 | `build` | `image` or `all`, `reset` (the VMs of an Update) |
@@ -607,7 +614,7 @@ first:
 | `import` | `folder` (absolute, on the Host), `target` (under `~/code` in the VM, when valid); once it succeeded `files` and `bytes` (what the VM reports) |
 | `signin`, `signin.failed`, `signin.link`, `signin.link-refused`, `signin.locked`, `signout` | none (address and device are no parameters) |
 | `alert` | `domain`, `signals` |
-| `github.token` | `repository`, `expires` (GitHub's expiry, ISO 8601), `app_id` (the App that issued it; not in lines from before there were several Apps) |
+| `github.token` | `repository`, `expires` (GitHub's expiry, ISO 8601), `app_id` (the App that issued it; not in lines from before there were several Apps), `workflows` (`true`, only for a token issued during a Workflow grant) |
 | `github.refused` | `request` (as the VM sent it), `repository` (when the request names one), `reason` (a stable code, below) and its parameters (`status`, `app_id`) |
 | `github.error` | `request`, `repository`, `message` (the token service's error, English) |
 | `claude.request` | `method`, `path`, `status` (Anthropic's), `model` (`-` when the body names none), `seconds`, `bytes` (of the answer the VM got), `request_id` (Anthropic's `request-id`, `-` without), `interrupted` (`yes`: the answer broke off on either side) |
@@ -652,7 +659,7 @@ The token service writes one English line per request, never the token
 (`github-app/agentbox-gh-tokend`):
 
 ```text
-[<vm>] token for <owner>/<repo> until <expires_at> by App <app-id>
+[<vm>] token for <owner>/<repo> until <expires_at> by App <app-id>[ with workflows]
 [<vm>] refused: '<request>': <reason>[ <name>=<value>...]: <English text>
 [<vm>] error: '<request>': <error>
 ```
@@ -671,6 +678,7 @@ reason and an error by its `message`.
 | `not-installed` | no GitHub App is installed on the repository (a missing Installation): every App answered 404; with the parameter `app_id` when that App's installation was gone by the time it asked for the token |
 | `github-status` | GitHub answered with another error; parameters `status`, GitHub's HTTP status, and `app_id`, the App that got it. The Apps after it are not asked |
 | `app-key` | the key of the App `app_id` (a parameter) cannot sign: its file is missing or broken. The Apps after it are not asked |
+| `workflows-not-granted` | during a Workflow grant, GitHub answered 422 to the token with workflows: the installation of the App `app_id` (a parameter) has not accepted the Workflows permission, or the App lacks it. No token without workflows is issued in its place, and the Apps after it are not asked |
 
 ### Claude requests in Activity
 
@@ -823,7 +831,7 @@ and, after a drop, `Last-Event-ID`.
 | `activity` | an Activity entry as in `GET /activity`, with its `code`, `params` and `stale` | a new entry (actions, sign-ins, Allowlist changes, Alerts, GitHub tokens, Builds, Resets, ...) |
 | `alert` | `{"time", "vm", "domain", "signals": [..]}` | a VM tried to reach a suspicious destination |
 | `held` | `{"time", "vm", "domain", "seconds"}` | the proxy holds a connection of the VM to a destination that is not allowed, for up to `seconds` (`hold_seconds`): an Allowlist entry added meanwhile lets it through. Once per destination while connections to it are held, and the proxy announces at most 10 new holds a minute per VM (more are held without an event); reload the VM's `blocked` list, at most once a second |
-| `github-token` | `{"time", "vm", "action": "issued"\|"refused"\|"error", "outcome", "repository", "request", "reason", "reason_code", "reason_params", "expires"}` | the token service issued or refused a GitHub token (the token itself never); `reason` English, `reason_code` and `reason_params` as in `github-tokens` |
+| `github-token` | `{"time", "vm", "action": "issued"\|"refused"\|"error", "outcome", "repository", "request", "reason", "reason_code", "reason_params", "expires", "workflows"}` | the token service issued or refused a GitHub token (the token itself never); `reason` English, `reason_code`, `reason_params` and `workflows` as in `github-tokens` |
 | `build` | `{"image", "build", "status": "running"\|"ok"\|"failed"\|"rejected", "step", "progress", "started", "finished", "release", "commit", "base_build", "recipe_sha256", "error", "problems", "actor", "unit", "build_vm"}` (`release`, `commit`, `progress` and `build_vm` as in `GET /images`) | a Build started, moved to its next step (`build`, `import` in build VMs, `check`, `disk`, `done`; a run that fails before its Builds records one at `pins` or `source`), began the next step of its Containerfile (`progress`, read every few seconds) or ended |
 | `build-log` | `{"unit", "target", "image", "build", "entries": [{"time", "priority", "message", "cursor"}], "cursor", "truncated"}` | new lines of a running Build, gathered for half a second; `truncated`: lines were skipped (fetch them with the log endpoint and `after_cursor`) |
 | `host-reboot` | `{"needed": true\|false\|null, "packages": [..], "checked": "<time>"}` | on connect and when it changes (checked every six hours with `dnf needs-restarting`; `null`: unknown) |

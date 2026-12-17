@@ -280,8 +280,8 @@ export interface Watchlist {
 export interface GithubTokens {
   vm: string
   repositories: { repository: string, tokens: number, last_token: string | null, refused: number, last_refused: string | null }[]
-  /** `reason`: why it was refused, English; `reason_code`: the same as a stable code, `reason_params` its parameters (#69) */
-  requests: { time: string, outcome: 'issued' | 'refused' | 'error', repository: string | null, request: string | null, reason: string | null, reason_code?: string | null, reason_params?: Record<string, string>, expires_at: string | null }[]
+  /** `reason`: why it was refused, English; `workflows`: an issued token that may change workflows (a Workflow grant); `reason_code`: the same as a stable code, `reason_params` its parameters (#69) */
+  requests: { time: string, outcome: 'issued' | 'refused' | 'error', repository: string | null, request: string | null, reason: string | null, reason_code?: string | null, reason_params?: Record<string, string>, expires_at: string | null, workflows?: boolean }[]
   truncated: boolean
   retention_days: number
 }
@@ -375,6 +375,7 @@ export const TOKEN_REASONS: Record<string, string[]> = {
   'not-installed': [],
   'github-status': ['status'],
   'app-key': ['app_id'],
+  'workflows-not-granted': ['app_id'],
 }
 
 /** Why the token service refused, in the UI language from its code and parameters; null for a
@@ -412,6 +413,16 @@ export function looksLikeDomain(d: string): boolean {
 /** GitHub owner names (account or organisation): the rule of vmRules.ts. */
 export function looksLikeGithubOwner(name: string): boolean {
   return GITHUB_OWNER.test(name)
+}
+
+/** A repository as `owner/repo`: the rule of the Control Room and agentbox/workflow_grant.py
+ * (REPOSITORY), which check it for real. */
+export const GITHUB_REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
+
+/** Whether a repository's owner is one of the VM's GitHub owners (case aside, as GitHub). */
+export function ownerAllowed(repository: string, owners: string[]): boolean {
+  const owner = repository.split('/')[0]!.toLowerCase()
+  return owners.some(o => o.toLowerCase() === owner)
 }
 
 /** One VM's connection help, `GET /vms/<vm>/ssh-config` (`agentbox ssh-config <vm> --json`):
