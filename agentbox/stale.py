@@ -61,6 +61,8 @@ ACTIONS = {
     # GitHub Apps, owners and credentials
     "set-github-app": ("githubApp",), "remove-github-app": ("githubApp",), "set-owners": ("githubApp",),
     "set-claude-token": (), "remove-claude-token": (), "sign-in-link": (),
+    # a Workflow grant: the VM list (describe's workflow_grant) comes with the live stream
+    "allow-workflows": (), "end-workflows": (),
     # a VM's Paired devices
     "observe": ("pairings",), "unpair": ("pairings",), "revoke-pairings": ("pairings",), "pair": (),
     "pairing.device-added": ("pairings",), "pairing.device-removed": ("pairings",),

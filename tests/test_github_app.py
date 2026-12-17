@@ -556,7 +556,9 @@ TOKEN_LOG = [
     journal_entry("agentbox-gh-priv", "[priv] token for likt0r/askos until 2026-11-03T08:00:00Z", 7 * HOUR),
     journal_entry("agentbox-gh-priv", "[priv] refused: 'evil/repo': owner-not-allowed: evil is not a GitHub owner "
                                       "of the VM priv", 6 * HOUR),
-    journal_entry("agentbox-gh-priv", "[priv] token for Likt0r/Askos until 2026-11-03T10:00:00Z", 5 * HOUR),
+    # during a Workflow grant (ADR 0027)
+    journal_entry("agentbox-gh-priv", "[priv] token for Likt0r/Askos until 2026-11-03T10:00:00Z by App 9 with workflows",
+                  5 * HOUR),
     journal_entry("agentbox-gh-priv", "[priv] refused: 'drop table; x': invalid-request: the request must be "
                                       "<owner>/<repo>", 4 * HOUR),
     journal_entry("agentbox-gh-priv", "[priv] refused: \"it's/x\": invalid-request: the request must be "
@@ -589,20 +591,21 @@ class TokensTest(GitHubTest):
         self.assertEqual(result["requests"], [
             {"outcome": "refused", "repository": "acme-corp/site", "request": "acme-corp/site",
              "reason": "the GitHub App is not installed on acme-corp/site", "reason_code": "not-installed",
-             "reason_params": {}, "expires_at": None},
+             "reason_params": {}, "expires_at": None, "workflows": False},
             {"outcome": "error", "repository": "likt0r/other", "request": "likt0r/other",
-             "reason": "TimeoutError('timed out')", "reason_code": None, "reason_params": {}, "expires_at": None},
+             "reason": "TimeoutError('timed out')", "reason_code": None, "reason_params": {}, "expires_at": None, "workflows": False},
             {"outcome": "refused", "repository": None, "request": "it's/x",
-             "reason": "the request must be <owner>/<repo>", "reason_code": "invalid-request", "reason_params": {}, "expires_at": None},
+             "reason": "the request must be <owner>/<repo>", "reason_code": "invalid-request", "reason_params": {}, "expires_at": None, "workflows": False},
             {"outcome": "refused", "repository": None, "request": "drop table; x",
-             "reason": "the request must be <owner>/<repo>", "reason_code": "invalid-request", "reason_params": {}, "expires_at": None},
+             "reason": "the request must be <owner>/<repo>", "reason_code": "invalid-request", "reason_params": {}, "expires_at": None, "workflows": False},
             {"outcome": "issued", "repository": "Likt0r/Askos", "request": "Likt0r/Askos", "reason": None,
-             "reason_code": None, "reason_params": {}, "expires_at": "2026-11-03T10:00:00Z"},
+             "reason_code": None, "reason_params": {}, "expires_at": "2026-11-03T10:00:00Z", "workflows": True},
             {"outcome": "refused", "repository": "evil/repo", "request": "evil/repo",
              "reason": "evil is not a GitHub owner of the VM priv", "reason_code": "owner-not-allowed",
-             "reason_params": {}, "expires_at": None},
+             "reason_params": {}, "expires_at": None, "workflows": False},
             {"outcome": "issued", "repository": "likt0r/askos", "request": "likt0r/askos", "reason": None,
-             "reason_code": None, "reason_params": {}, "expires_at": "2026-11-03T08:00:00Z"}])
+             "reason_code": None, "reason_params": {}, "expires_at": "2026-11-03T08:00:00Z",
+             "workflows": False}])
         self.assertEqual(result["repositories"], [
             {"repository": "acme-corp/site", "tokens": 0, "last_token": None, "refused": 1, "last_refused": times[0]},
             {"repository": "likt0r/other", "tokens": 0, "last_token": None, "refused": 1, "last_refused": times[1]},
@@ -637,10 +640,12 @@ class TokensTest(GitHubTest):
         lines = out.splitlines()
         self.assertEqual(lines[0], "priv: tokens for:")
         self.assertRegex(lines[1], r"^  Likt0r/Askos +2x, last \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
-        self.assertEqual(lines[2], "Refused:")
-        self.assertRegex(lines[3], r"^  \d{4}-\d\d-\d\d \d\d:\d\d:\d\d  acme-corp/site: the GitHub App is not "
+        self.assertEqual(lines[2], "May change workflows (Workflow grant):")
+        self.assertRegex(lines[3], r"^  \d{4}-\d\d-\d\d \d\d:\d\d:\d\d  Likt0r/Askos until \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+        self.assertEqual(lines[4], "Refused:")
+        self.assertRegex(lines[5], r"^  \d{4}-\d\d-\d\d \d\d:\d\d:\d\d  acme-corp/site: the GitHub App is not "
                                    r"installed on acme-corp/site$")
-        self.assertEqual(len(lines), 8)
+        self.assertEqual(len(lines), 10)
 
     def test_a_refusal_names_the_parameters_of_its_reason(self):
         # GitHub's status of github-status, so the Control Room can say it; odd names are left out

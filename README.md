@@ -205,6 +205,15 @@ replaced (the other Apps stay), and the token service uses it from its next requ
 delete the old key on GitHub and the downloaded file. `sudo agentbox remove-github-app <APP_ID>`
 removes an App and its key from the Host.
 
+**Workflow changes.** Tokens never get the Workflows permission on their own, so GitHub refuses
+an agent's push that touches `.github/workflows/`. To let one VM change one repository's
+workflows for a few minutes, give each App the repository permission *Workflows* (read and
+write) once, accept the new permission on each installation, then run
+`sudo agentbox allow-workflows priv <owner>/<repo> [<minutes>]` (5 minutes by default, at most
+60) or use the Access tab of the Control Room. `sudo agentbox end-workflows priv` ends it early.
+A token issued during the grant stays valid for its hour
+([ADR 0027](docs/adr/0027-workflow-rights-only-through-a-short-grant-on-the-host.md)).
+
 Coming from a release with a single App: its key file `/etc/agentbox/github/app.pem` is no
 longer read. Add the App again with `sudo agentbox set-github-app <APP_ID> < key.pem`, then
 delete the old file: `sudo rm /etc/agentbox/github/app.pem`.
@@ -298,6 +307,8 @@ agentbox set-claude-token priv      # store a token from `claude setup-token`, c
 agentbox remove-claude-token priv   # priv's next request to Anthropic is refused
 agentbox github-app                 # where each GitHub App is installed, owners without one, install links
 agentbox github-tokens priv         # repositories priv got tokens for, refused requests
+agentbox allow-workflows priv likt0r/askos 10   # for 10 minutes priv's tokens for it may change workflows
+agentbox end-workflows priv         # end that Workflow grant now
 agentbox set-github-app 123456 < key.pem   # add an App or replace its key, checked with GitHub first
 agentbox remove-github-app 123456   # the token service no longer uses this App
 agentbox pair priv                  # current Orca pairing code (starts the VM if needed)

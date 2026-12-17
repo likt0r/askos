@@ -410,6 +410,10 @@ const CHANGES = {
   // Open web: its time comes with the VM (`open_web_until`)
   openWeb: declareChange((a: { vm: string, minutes: number }) => ({ method: 'POST', path: `/vms/${a.vm}/open-web`, body: { minutes: a.minutes } })),
   closeWeb: declareChange((vm: string) => ({ method: 'DELETE', path: `/vms/${vm}/open-web` })),
+  // the Workflow grant (ADR 0027): it comes with the VM (`workflow_grant`)
+  allowWorkflows: declareChange((a: { vm: string, repository: string, minutes: number }) =>
+    ({ method: 'PUT', path: `/vms/${a.vm}/workflow-grant`, body: { repository: a.repository, minutes: a.minutes } })),
+  endWorkflows: declareChange((vm: string) => ({ method: 'DELETE', path: `/vms/${vm}/workflow-grant` })),
   // the Watchlist kept by hand, Legitimate domains, Harmless marks, Alerts seen (each records an
   // Activity entry: watch-*, legitimate-*, mark-harmless, unmark-harmless, mark-seen)
   watchAdd: declareChange((a: { target: Target, category: string, source: string, note: string }) => ({

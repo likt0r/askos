@@ -21,7 +21,7 @@ import sys
 import time
 
 from . import alert_watch, footprint, images, lifecycle, programs, registry, responding, settings, state_files, states, times
-from . import ssh_access, virsh, vmenv
+from . import ssh_access, virsh, vmenv, workflow_grant
 from .commands import Result, declare
 from .errors import Fail
 
@@ -238,6 +238,8 @@ def vm(rec, units, observed, backing, now=None, current=None, starts=None):
         "paused_by_alert": alert_watch.paused_by(name) if state == states.PAUSED else None,
         "open_web_until": iso(open_until),
         "claude_token_since": iso(token_since),
+        # the Workflow grant while it lasts: {"repository", "until"}, else None
+        "workflow_grant": workflow_grant.described(name, now),
         "ssh": ssh_access.described(rec),
         "devices": found,
     }
@@ -302,6 +304,10 @@ def _text(result):
         if ssh["enabled"] or ssh["keys"]:
             yield (f"  SSH access:   {'on' if ssh['enabled'] else 'off'}, port {ssh['port']}, "
                    f"{len(ssh['keys'])} SSH key(s)" + (", a change pending" if ssh["pending"] else ""))
+        grant = v["workflow_grant"]
+        if grant:
+            yield (f"  Workflows:    tokens for {grant['repository']} may change workflows until "
+                   f"{times.local(times.epoch(grant['until']))}")
         yield f"  Agents:       {agents or 'none'}"
         yield f"  Devices:      {devs or 'none'}"
     for p in result["problems"]:

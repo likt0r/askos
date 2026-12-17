@@ -224,6 +224,10 @@ _Avoid_: org, allowed accounts
 An App the Host's token service signs in as to issue GitHub tokens; a Host keeps any number of them, one per trust boundary (an organisation's, a personal one). Each App's ID and private key exist only on the Host and are stored only after GitHub accepted them. For a repository, the first App (in ascending App ID) installed on it issues the token.
 _Avoid_: bot, OAuth app, integration
 
+**Workflow grant**:
+For a few minutes (5 by default, at most 60), the GitHub tokens one VM gets for one repository may also change that repository's GitHub Actions workflows; only the owner sets it, on the Host or in the Control Room, never the VM. Outside a grant no token has that right (German UI: Workflow-Freigabe).
+_Avoid_: workflow token, second token, workflow mode
+
 **Installation**:
 A GitHub App installed on one account or organisation; a VM gets tokens only for GitHub owners with an Installation of one of the Apps. A GitHub owner of a VM that no App is installed on is a missing Installation (German UI: fehlende Installation).
 _Avoid_: grant, org access

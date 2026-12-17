@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The GitHub tokens a VM got from the token service, per repository, and the requests that
-// were refused (the token itself is never shown or stored here). New ones arrive as
-// `github-token` events.
+// were refused (the token itself is never shown or stored here), marking tokens that may change
+// workflows (a Workflow grant). New ones arrive as `github-token` events.
 import type { GithubTokens } from '~/utils/access'
 
 const props = defineProps<{ vm: string }>()
@@ -23,6 +23,22 @@ const loading = tokens.fetching
 const periods = computed(() => Object.entries(PERIODS).map(([value, key]) => ({ value, label: t(`access.tokens.periods.${key}`) })))
 const refused = computed(() => data.value?.requests.filter(r => r.outcome !== 'issued') ?? [])
 const issued = computed(() => data.value?.repositories.filter(r => r.tokens > 0) ?? [])
+/** per repository, the issued tokens that may change workflows (a Workflow grant, ADR 0027):
+ * how many in the period, and when the last of them expires */
+const withWorkflows = computed(() => {
+  const by = new Map<string, { count: number, until: string | null }>()
+  for (const r of data.value?.requests ?? []) {
+    if (r.outcome !== 'issued' || r.workflows !== true || !r.repository) continue
+    const seen = by.get(r.repository.toLowerCase()) ?? { count: 0, until: null }
+    seen.count += 1
+    if (r.expires_at && (!seen.until || Date.parse(r.expires_at) > Date.parse(seen.until))) seen.until = r.expires_at
+    by.set(r.repository.toLowerCase(), seen)
+  }
+  return by
+})
+const workflowsOf = (repository: string) => withWorkflows.value.get(repository.toLowerCase())
+/** a token that may change workflows and has not expired yet */
+const stillValid = (until: string | null) => !!until && Date.parse(until) > now.value
 </script>
 
 <template>
@@ -57,6 +73,16 @@ const issued = computed(() => data.value?.repositories.filter(r => r.tokens > 0)
             <span class="flex min-w-0 flex-1 items-center gap-2">
               <UIcon name="i-lucide-folder-git-2" class="size-4 shrink-0 text-muted" />
               <span class="break-all font-mono text-sm text-highlighted">{{ r.repository }}</span>
+              <UTooltip v-if="workflowsOf(r.repository)" :text="t('access.tokens.workflowsHint', { until: when.at(workflowsOf(r.repository)!.until) })">
+                <UBadge
+                  :color="stillValid(workflowsOf(r.repository)!.until) ? 'warning' : 'neutral'"
+                  variant="soft"
+                  size="sm"
+                  icon="i-lucide-workflow"
+                  :label="t('access.tokens.workflows', workflowsOf(r.repository)!.count)"
+                  data-testid="token-workflows"
+                />
+              </UTooltip>
             </span>
             <span class="text-xs text-muted">
               {{ t('access.tokens.count', r.tokens) }} · {{ t('access.tokens.last', { when: when.ago(r.last_token, now) }) }}

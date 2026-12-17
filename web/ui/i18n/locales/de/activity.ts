@@ -101,6 +101,11 @@ export default {
       setOwners: 'GitHub-Owner setzen: {owners}',
       setClaudeToken: 'Claude-Token setzen',
       removeClaudeToken: 'Claude-Token entfernen',
+      allowWorkflows: 'Workflow-Änderungen in {repository} für {minutes} Minuten freigeben',
+      allowWorkflowsRepository: 'Workflow-Änderungen in {repository} freigeben',
+      allowWorkflowsMinutes: 'Workflow-Änderungen für {minutes} Minuten freigeben',
+      allowWorkflowsAny: 'Workflow-Änderungen freigeben',
+      endWorkflows: 'Workflow-Freigabe beenden',
       signInLink: 'Anmeldelink für den Control Room erzeugen',
       setGithubApp: 'GitHub App hinzufügen oder ersetzen',
       setGithubAppId: 'GitHub App hinzufügen oder ersetzen (App-ID {id})',
@@ -187,6 +192,7 @@ export default {
     // Teile der Sätze oben
     parts: {
       githubApp: '(App-ID {app})',
+      mayChangeWorkflows: 'darf Workflows ändern',
       unusedFor: '(länger als {days} Tage ungenutzt)',
       pattern: 'Regex {pattern}',
       allVms: '{domain} für alle VMs',

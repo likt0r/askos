@@ -386,7 +386,8 @@ def tokens(vm, opts):
         outcome = OUTCOMES[e["action"]]
         r = {"time": e["time"], "outcome": outcome, "repository": e.get("_repository"),
              "request": e.get("_request"), "reason": e.get("_reason"), "reason_code": e.get("_code"),
-             "reason_params": e.get("_code_params") or {}, "expires_at": e.get("_expires")}
+             "reason_params": e.get("_code_params") or {}, "expires_at": e.get("_expires"),
+             "workflows": bool(e.get("_workflows"))}
         requests.append(r)
         if r["repository"]:
             # entries come newest first: the first spelling seen is the latest
@@ -420,6 +421,11 @@ def _tokens_text(result):
     yield f"{vm}: tokens for:" if issued else f"{vm}: no tokens issued"
     for s in issued:
         yield f"  {s['repository']:<40} {s['tokens']}x, last {_local(s['last_token'])}"
+    changed = [r for r in result["requests"] if r["workflows"]]
+    if changed:
+        yield "May change workflows (Workflow grant):"
+    for r in changed:
+        yield f"  {_local(r['time'])}  {r['repository']} until {_local(r['expires_at'])}"
     refused = [r for r in result["requests"] if r["outcome"] != "issued"]
     if refused:
         yield "Refused:"

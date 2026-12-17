@@ -68,6 +68,12 @@ def claude_token_file(name):
     return os.path.join(CLAUDE_DIR, f"token-{name}")
 
 
+def workflow_grant_file(name):
+    """The VM's Workflow grant (workflow_grant.py), while there is one; the GitHub token
+    service reads it at each request."""
+    return os.path.join(host_paths.CONF, "github", f"workflows-{name}.conf")
+
+
 def claude_placeholder_file(name):
     """The VM's placeholder, made once and kept until the VM is deleted: the route accepts only
     requests that carry it."""
@@ -246,7 +252,7 @@ def paths(rec):
     name = rec["name"]
     return (record_file(name), data_disk(name), system_disk(name), delete_marker(name),
             observer_dir(name), open_web_file(name), claude_token_file(name), claude_placeholder_file(name),
-            claude_placeholder_fw_cfg_file(name), vm_env_file(name),
+            claude_placeholder_fw_cfg_file(name), workflow_grant_file(name), vm_env_file(name),
             vm_secrets_file(name), ssh_host_key_file(name), ssh_host_key_public_file(name), vm_ssh_file(name),
             ssh_pending_file(name), seen_file(name), wakes_file(name), paired_devices_file(name),
             alert_pause_file(name), container_image_cleanup_file(name),
@@ -381,7 +387,8 @@ def _files(rec, say):
     name = rec["name"]
     responding.clear(name)           # bookkeeping only, never fails (the stop removed it already)
     gone = [state_files.remove(f) for f in (claude_token_file(name), claude_placeholder_file(name),
-                                            claude_placeholder_fw_cfg_file(name), vm_env_file(name), vm_secrets_file(name),
+                                            claude_placeholder_fw_cfg_file(name), workflow_grant_file(name),
+                                            vm_env_file(name), vm_secrets_file(name),
                                             ssh_host_key_file(name), ssh_host_key_public_file(name),
                                             vm_ssh_file(name), open_web_file(name),
                                             seen_file(name), container_image_cleanup_file(name),

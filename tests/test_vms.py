@@ -300,6 +300,7 @@ class CreateTest(VmsTest):
                           ("Claude token", "etc/agentbox/claude/placeholder-lab"),
                           ("Claude token", "etc/agentbox/secrets/claude-placeholder-lab"),
                           ("Observer", "var/lib/agentbox/observer-lab/"),
+                          ("Workflow grant", "etc/agentbox/github/workflows-lab.conf"),
                           ("units", "etc/systemd/system/agentbox-proxy-lab.socket")):
             with self.subTest(what=what):
                 if rel.endswith("/"):

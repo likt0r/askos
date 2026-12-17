@@ -1094,6 +1094,9 @@ AGENTBOX_ERRORS = {
     "github_app_not_found": (404, "No GitHub App with this App ID is set up"),
     "invalid_github_owner": (400, "Invalid GitHub owner name"),
     "github_owner_required": (400, "At least one GitHub owner is needed"),
+    "invalid_repository": (400, "The repository must be owner/repo"),
+    "owner_not_allowed": (400, "The repository's owner is not a GitHub owner of the VM"),
+    "invalid_workflow_minutes": (400, "Minutes out of range (1 to 60)"),
     "journal_failed": (502, "Reading the journal failed"),
     "folder_not_found": (404, "No such folder on the Host"),
     "not_a_folder": (400, "This is not a folder"),
@@ -1715,6 +1718,26 @@ def post_open_web(h, m, url, body):
 @route("DELETE", VM + "/open-web")
 def delete_open_web(h, m, url, body):
     return 200, run_json("close-web", m["vm"], "--json")
+
+
+# --- Workflow grant (ADR 0027) ---
+# as agentbox/workflow_grant.py: the owner never starts with a hyphen, so no option reaches agentbox
+REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+
+
+@route("PUT", VM + "/workflow-grant")
+def put_workflow_grant(h, m, url, body):
+    repo, minutes = body.get("repository"), body.get("minutes", 5)
+    if not isinstance(repo, str) or not REPOSITORY.fullmatch(repo):
+        raise refused("invalid_repository", field="repository")
+    if isinstance(minutes, bool) or not isinstance(minutes, int):
+        raise invalid("minutes", "minutes must be a whole number")
+    return 200, run_json("allow-workflows", m["vm"], repo, str(minutes), "--json")
+
+
+@route("DELETE", VM + "/workflow-grant")
+def delete_workflow_grant(h, m, url, body):
+    return 200, run_json("end-workflows", m["vm"], "--json")
 
 
 @route("GET", VM + "/logs")

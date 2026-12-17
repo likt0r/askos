@@ -53,6 +53,8 @@ export interface Vm {
   /** the Alert with a strong Signal that paused the VM, while that Pause lasts (agentbox alert-watch) */
   paused_by_alert?: PausedByAlert | null
   open_web_until?: string | null
+  /** the Workflow grant while it lasts (ADR 0027): tokens for this repository may change its workflows until `until` (UTC) */
+  workflow_grant?: WorkflowGrant | null
   /** open connections per remote address and kind: to the Orca port, or SSH sessions */
   devices?: { address: string, kind?: 'orca' | 'ssh', connections: number }[] | null
   /** SSH access (`agentbox ssh`): on or off, the SSH port, the host key's fingerprint, the keys, a change the VM has not taken yet */
@@ -72,6 +74,8 @@ export interface SshAccess {
   pending: boolean
 }
 
+/** A running Workflow grant of a VM, as `describe` shows it. */
+export interface WorkflowGrant { repository: string, until: string }
 export interface VmProblem { vm: string, problem: string }
 export interface VmList { vms: Vm[], problems: VmProblem[] }
 export interface WatchState { running: boolean, since: string | null, restarts: number, last_exit: number | null }

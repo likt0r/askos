@@ -253,6 +253,11 @@ export const SENTENCES: Record<string, Sentence> = {
   'set-owners': (p, tr) => (has(p, 'owners') ? say(tr, 'setOwners', { owners: p.owners }) : null),
   'set-claude-token': plain('setClaudeToken'),
   'remove-claude-token': plain('removeClaudeToken'),
+  // the Workflow grant (ADR 0027): a repository or minutes the command refused are missing
+  'allow-workflows': (p, tr) => (has(p, 'repository', 'minutes') ? say(tr, 'allowWorkflows', { repository: p.repository, minutes: p.minutes })
+    : has(p, 'repository') ? say(tr, 'allowWorkflowsRepository', { repository: p.repository })
+      : has(p, 'minutes') ? say(tr, 'allowWorkflowsMinutes', { minutes: p.minutes }) : say(tr, 'allowWorkflowsAny')),
+  'end-workflows': plain('endWorkflows'),
   'sign-in-link': plain('signInLink'),
   'set-github-app': either('app_id', 'setGithubAppId', 'setGithubApp', 'id'),
   'remove-github-app': either('app_id', 'removeGithubAppId', 'removeGithubApp', 'id'),
@@ -299,11 +304,17 @@ export const SENTENCES: Record<string, Sentence> = {
   'alert.paused': (p, tr, e) => (!has(p, 'domain') ? null
     : say(tr, e.outcome === 'failed' ? 'alertPauseFailed' : 'alertPaused', { domain: p.domain, signals: (p.signals ?? '').split(', ').filter(Boolean).map(s => signalName(s, tr)).join(', ') })),
   // the GitHub token service's lines (agentbox/activity.py github_entry); an error adds its message
-  // until when (a time in the UI's language) and by which GitHub App, where the entry says so
-  'github.token': (p, tr) => (has(p, 'repository') ? joined(
-    has(p, 'expires') ? say(tr, 'githubTokenUntil', { repository: p.repository, until: formatClock(p.expires, tr.locale ?? 'en') })
-      : say(tr, 'githubToken', { repository: p.repository }),
-    has(p, 'app_id') ? part(tr, 'githubApp', { app: p.app_id }) : null) : null),
+  // until when (a time in the UI's language) and by which GitHub App, where the entry says so, and
+  // whether it may change workflows (a Workflow grant)
+  'github.token': (p, tr) => {
+    const workflows = flag(p, 'workflows')
+    if (!has(p, 'repository')) return null
+    const said = joined(
+      has(p, 'expires') ? say(tr, 'githubTokenUntil', { repository: p.repository, until: formatClock(p.expires, tr.locale ?? 'en') })
+        : say(tr, 'githubToken', { repository: p.repository }),
+      has(p, 'app_id') ? part(tr, 'githubApp', { app: p.app_id }) : null)
+    return workflows ? `${said}, ${part(tr, 'mayChangeWorkflows')}` : said
+  },
   'github.refused': (p, tr) => {
     const reason = has(p, 'request') ? refusalText(p.reason, p, tr) : null
     return reason ? say(tr, 'githubRefused', { request: p.request, reason }) : null

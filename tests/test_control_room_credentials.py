@@ -304,6 +304,61 @@ class SetOwnersTest(CredentialsTest):
         self.assertEqual(self.actions(), [("set-owners", "failed", ACTOR)])
 
 
+class WorkflowGrantTest(CredentialsTest):
+    """PUT and DELETE /vms/<vm>/workflow-grant (ADR 0027): allow-workflows and end-workflows."""
+    GRANT = f"{GITHUB}/workflows-priv.conf"
+
+    def setUp(self):
+        super().setUp()
+        vm_records.write(self.root, {**self.record(), "github_owners": ["likt0r"]})
+
+    def put(self, body):
+        return self.request("PUT", "/api/v1/vms/priv/workflow-grant", body)[:2]
+
+    def last_call(self):
+        return [a for a in self.cli_calls()[-1] if not a.startswith("--actor")]
+
+    def test_five_minutes_by_default(self):
+        status, obj = self.put({"repository": "likt0r/askos"})
+        self.assertEqual(status, 200, obj)
+        self.assertEqual((obj["vm"], obj["repository"], obj["minutes"]), ("priv", "likt0r/askos", 5))
+        self.assertEqual(self.last_call(), ["allow-workflows", "priv", "likt0r/askos", "5", "--json"])
+        self.assertEqual(self.read(self.GRANT).splitlines()[1], "REPO=likt0r/askos")
+        self.assertEqual(self.actions(), [("allow-workflows", "ok", ACTOR)])
+
+    def test_minutes_given_and_an_end(self):
+        self.assertEqual(self.put({"repository": "likt0r/askos", "minutes": 60})[0], 200)
+        self.assertEqual(self.last_call(), ["allow-workflows", "priv", "likt0r/askos", "60", "--json"])
+        status, obj = self.request("DELETE", "/api/v1/vms/priv/workflow-grant")[:2]
+        self.assertEqual((status, obj["vm"], obj["ended"]), (200, "priv", True))
+        self.assertFalse(os.path.exists(self.path(self.GRANT)))
+        self.assertEqual(self.actions(), [("allow-workflows", "ok", ACTOR), ("end-workflows", "ok", ACTOR)])
+
+    def test_odd_bodies_run_nothing(self):
+        for body, code, field in (({}, "invalid_repository", "repository"),
+                                  ({"repository": "likt0r"}, "invalid_repository", "repository"),
+                                  ({"repository": "--force/x"}, "invalid_repository", "repository"),
+                                  ({"repository": ["likt0r/askos"]}, "invalid_repository", "repository"),
+                                  ({"repository": "likt0r/askos", "minutes": True}, "invalid_field", "minutes"),
+                                  ({"repository": "likt0r/askos", "minutes": 5.5}, "invalid_field", "minutes"),
+                                  ({"repository": "likt0r/askos", "minutes": "5"}, "invalid_field", "minutes")):
+            with self.subTest(body=body):
+                answer = self.put(body)
+                self.assertError(answer, 400, code)
+                self.assertEqual(answer[1]["error"]["field"], field)
+        self.assertEqual(self.cli_calls(), [])
+        self.assertFalse(os.path.exists(self.path(self.GRANT)))
+
+    def test_agentbox_refusing_is_passed_on(self):
+        for body, code in (({"repository": "someone/repo"}, "owner_not_allowed"),
+                           ({"repository": "likt0r/askos", "minutes": 61}, "invalid_workflow_minutes"),
+                           ({"repository": "likt0r/askos", "minutes": 0}, "invalid_workflow_minutes")):
+            with self.subTest(body=body):
+                self.assertError(self.put(body), 400, code)
+        self.assertFalse(os.path.exists(self.path(self.GRANT)))
+        self.assertEqual(self.actions(), [("allow-workflows", "failed", ACTOR)] * 3)
+
+
 class GitHubAppTest(CredentialsTest):
     """The App 12345 with its key KEY; GitHub knows it by the new key OTHER, which replaces it."""
 

@@ -344,7 +344,8 @@ def on_namespace(e):
                                   "action": GITHUB_ACTIONS[entry["action"]], "outcome": entry["outcome"],
                                   "repository": entry["_repository"], "request": entry["_request"],
                                   "reason": entry["_reason"], "reason_code": entry["_code"],
-                                  "reason_params": entry["_code_params"], "expires": entry["_expires"]})
+                                  "reason_params": entry["_code_params"], "expires": entry["_expires"],
+                                  "workflows": entry["_workflows"]})
             emit("activity", _public(entry))
     elif ident.startswith("agentbox-claude-"):
         entry = activity.claude_entry(e)

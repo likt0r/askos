@@ -11,7 +11,7 @@ import sys
 from . import activity, alert_watch, allowlist, container_images, credentials, describe, detection, forbids, generate
 from . import github, guest
 from . import images, lifecycle, lists, maintenance, network, options, pairings, paths, recipes, settings, setup, transfer
-from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch
+from . import sign_in_links, ssh_access, ssh_config, version, versions, vms, watch, workflow_grant
 from .commands import Result, json_line
 from .errors import Fail
 
@@ -32,8 +32,8 @@ ORDER = (
     "check-domain", "watchlist", "watch-add", "watch-remove", "watch-set-note", "legitimate",
     "legitimate-add", "legitimate-remove", "legitimate-set-note", "harmless", "mark-harmless",
     "unmark-harmless", "owners", "set-owners", "set-github-app", "remove-github-app", "github-app",
-    "github-tokens", "observe", "regenerate", "maintenance", "reset-check", "cleanup-container-images",
-    "images", "containerfile", "build", "update-now", "build-log", "recipe-pack", "recipe-set", "recipes",
+    "github-tokens", "allow-workflows", "end-workflows", "observe", "regenerate", "maintenance", "reset-check",
+    "cleanup-container-images", "images", "containerfile", "build", "update-now", "build-log", "recipe-pack", "recipe-set", "recipes",
     "recipe-show", "recipe-versions", "recipe-restore", "recipe-remove", "set-image", "build-run",
     "fetch-versions", "check-versions", "settings", "set-settings", "activity",
 )
@@ -43,7 +43,7 @@ With --json, a failure also goes to stderr as one JSON object:
 
 MODULES = (lifecycle, version, describe, setup, watch, alert_watch, vms, pairings, transfer, guest, credentials, network,
            allowlist, forbids, detection, lists, generate, settings, github, images, recipes, versions, activity, maintenance,
-           container_images, ssh_access, ssh_config, sign_in_links)
+           container_images, ssh_access, ssh_config, sign_in_links, workflow_grant)
 DECLARATIONS = {name: declaration for module in MODULES for name, declaration in module.DECLARATIONS.items()}
 USAGE = "\n".join([HEADER, *(line for name in ORDER for line in DECLARATIONS[name].help_lines()), "", FOOTER])
 

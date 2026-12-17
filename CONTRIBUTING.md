@@ -31,8 +31,10 @@ and the sudoers rule it installs, and its removal against `agentbox regenerate`.
 uploaded: an RPM exists only for a Release, whose workflow builds it the same way
 ([docs/releasing.md](docs/releasing.md)).
 
-Only the owner changes files under `.github/workflows/`: the GitHub App never gets the
-`workflows` permission, so a push from a VM that touches them is refused. Every action there is
+Only the owner changes files under `.github/workflows/`: a VM's GitHub tokens have no
+`workflows` permission, so a push from a VM that touches them is refused, except during a
+Workflow grant the owner sets on the Host for one repository and a few minutes
+([ADR 0027](docs/adr/0027-workflow-rights-only-through-a-short-grant-on-the-host.md)). Every action there is
 pinned to a commit hash with its version as a comment; Dependabot (`.github/dependabot.yml`)
 proposes updates weekly as `ci: bump …` pull requests. `tests/test_workflows.py` checks the pins,
 the permissions and the Release workflow's scripts.

@@ -951,7 +951,9 @@ sees](#what-detection-sees) below).
 ### Credentials
 - **GitHub:** a GitHub App issues installation tokens valid for one repository and one hour,
   with contents, issues and pull requests write, checks and statuses read, and no
-  workflows or administration rights, so agents cannot create repositories or change CI.
+  administration rights, so agents cannot create repositories. They get no workflows right
+  either, so agents cannot change CI, except during a **Workflow grant** the owner sets on the
+  Host ([ADR 0027](docs/adr/0027-workflow-rights-only-through-a-short-grant-on-the-host.md)).
   The App keys are readable only by the `agentbox-gh` system user. A VM asks the token service
   over its network; each VM may only get tokens for the **GitHub owners** in its registry record. Git uses a
   credential helper, `gh` a wrapper, both fetching a fresh token per use. The token service
@@ -969,6 +971,23 @@ sees](#what-detection-sees) below).
   request with `github-status`, so a passing failure of one App never lets another App issue
   the token. A key that cannot sign (its file missing or broken) ends it as well, with
   `app-key`; every refusal that stops at an App names its App ID.
+- **Workflow grant:** `agentbox allow-workflows <vm> <owner>/<repo> [<minutes>]` (5 minutes by
+  default, at most 60), on the Host or through the Control Room, lets the VM's tokens for that
+  one repository change its GitHub Actions workflows for that long. The grant is
+  `/etc/agentbox/github/workflows-<vm>.conf` (group `agentbox-gh`, mode 0640, one rename),
+  `UNTIL=<epoch seconds>` and `REPO=<owner>/<repo>`; nothing in the VM can write it. The token
+  service reads it at each request and asks GitHub for `workflows: write` beside the usual
+  permissions only while `UNTIL` lies ahead, at most an hour away, and only for exactly that
+  repository, after the owner check; a missing or broken file is no grant, and normal tokens
+  never depend on it. Such a token's log line ends in `with workflows`, which Activity and
+  `github-tokens` show. The App needs the Workflows permission (read and write) and each
+  installation must accept it; until then GitHub answers 422 and the request is refused with
+  `workflows-not-granted` and the App ID, never answered with a token without workflows. The
+  token service tells that 422 by GitHub's message, which names the permissions; another 422
+  (a repository the installation cannot reach) stays `github-status`.
+  `agentbox end-workflows <vm>` removes the file, so the next token has no workflows right;
+  deleting the VM removes it as well. A token issued during the grant stays valid for its
+  hour: the end of a grant stops only new tokens with workflows.
 - **Claude:** one **Claude token** per VM from `claude setup-token`, stored on the Host; it never
   enters the VM ([ADR 0023](docs/adr/0023-the-claude-token-stays-on-the-host.md)). The token
   file `/etc/agentbox/claude/token-<vm>` (owner `agentbox-claude`, mode 0400, in a directory of
@@ -2158,12 +2177,20 @@ laptops.
 - **GitHub with the VM's own tokens.** The token service gives a VM a token for any repository
   of its GitHub owners that one of the Host's GitHub Apps is installed on, as often as it asks;
   each token is valid for that one repository and one hour, with contents, issues and pull
-  requests write ([Credentials](#credentials)). Data can leave in commits, issues and pull
+  requests write ([Credentials](#credentials)), and during a Workflow grant also workflows
+  write for its one repository. Data can leave in commits, issues and pull
   requests there, and an agent can overwrite a branch that no branch protection or ruleset
   guards (private repositories on GitHub Free have none); the `pre-push` hook that refuses
   `main` and `master` only stops mistakes ([Packages](#packages)). Mitigation: GitHub owners per
   VM; each App installed only on the repositories agents need; branch protection or rulesets on
   GitHub.
+- **A Workflow grant outlives itself by up to an hour.** A token issued with workflows during
+  the grant is valid for its full hour; code in the VM that keeps it can change that
+  repository's workflows until it expires, also after the grant ended
+  ([Credentials](#credentials)). Git's credential helper and the `gh` wrapper fetch a fresh
+  token for every use, so nothing in the Image keeps one. Mitigation: short grants, for one
+  repository; GitHub can revoke such a token only with the token itself, which the Host never
+  stores.
 - **A Regex entry can be broader than it looks.** The breadth check refuses a pattern only when
   it matches one of a fixed sample of unrelated hosts (`BREADTH_SAMPLE`): a broad pattern that
   misses the sample passes. The preview before `--confirm-pattern` lists only the hosts of the
