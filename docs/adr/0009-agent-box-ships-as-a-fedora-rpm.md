@@ -4,7 +4,7 @@ Installing meant running Bash scripts with the owner's user, network and interfa
 
 The Host cannot be a Flatpak: it needs root, the system libvirt daemon, systemd units, nft and firewalld rules, sudoers and `/etc` and `/var/lib`, none of which the sandbox allows. The Control Room is already served by `agentbox-web` as a static site, so it ships in the RPM and is opened in a browser. A Flatpak, PWA or Mac app is only worth building later as a client for a remote Host. A macOS Host would need a new hypervisor layer instead of libvirt, KVM, systemd and nft, which is a separate project, not packaging.
 
-_Amended by [ADR 0028](0028-a-mac-becomes-a-host-natively.md) (2026-12-17, #302):_ that project is decided: a Mac becomes a Host natively, with macOS's own services in place of libvirt and KVM, systemd, journald and nftables, and no Linux service VM. It is not built; Agent Box still ships as a Fedora RPM only.
+_Amended by [ADR 0028](0028-a-mac-becomes-a-host-natively.md) (2026-12-17, #302):_ that project is decided: a Mac becomes a Host natively, with macOS's own services in place of libvirt and KVM, systemd, journald, nftables and firewalld, and no Linux service VM. It is not built; Agent Box ships as a Fedora RPM only.
 
 The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, the `AGENTBOX_ROOT` test seam) but moves the files to `/usr/lib/agentbox` and `/usr/libexec`; the package manager replaces the atomic release directory switch.
 
