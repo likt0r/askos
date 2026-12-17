@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.14.0](https://github.com/likt0r/askos/compare/v0.13.0...v0.14.0) (2026-12-17)
+
+### Features
+
+* **ui:** a top bar with each page's actions, tabs where a page has several jobs, a slim host bar at the foot ([#301](https://github.com/likt0r/askos/issues/301)) ([132bfbc](https://github.com/likt0r/askos/commit/132bfbca74eceb6d1457a345618093f614c42dfd))
+
 ## [0.13.0](https://github.com/likt0r/askos/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 ### Features
