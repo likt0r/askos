@@ -116,7 +116,6 @@ function remove() {
       {{ t('watchlist.hand.intro') }}
     </p>
     <ReadFailure :resource="list" data-testid="hand-list-error" />
-    <UAlert v-if="watchlist?.unreadable" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('errors.watchlist_unreadable')" :description="watchlist.unreadable" role="alert" data-testid="hand-list-unreadable" />
 
     <form class="grid gap-2 rounded-lg border border-default p-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,2fr)_minmax(0,2fr)_auto]" novalidate data-testid="watch-add" @submit.prevent="add">
       <AccessEntryKind v-model="kind" size="xs" class="sm:col-span-5" />
@@ -166,19 +165,14 @@ function remove() {
           </p>
         </div>
         <span class="flex shrink-0 gap-1">
-          <UTooltip :text="t('watchlist.hand.editNote')">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-pencil" :aria-label="t('watchlist.hand.editNote')" data-testid="watch-note-edit" @click="openDialog('note', e)" />
-          </UTooltip>
-          <UTooltip v-if="e.strong" :text="t('watchlist.hand.lockedOne')">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-lock" :aria-label="t('watchlist.hand.lockedOne')" data-testid="watch-remove-locked" @click="openDialog('remove', e)" />
-          </UTooltip>
-          <UButton
+          <IconButton icon="i-lucide-pencil" size="sm" :label="t('watchlist.hand.editNote')" data-testid="watch-note-edit" @click="openDialog('note', e)" />
+          <IconButton v-if="e.strong" icon="i-lucide-lock" size="sm" :label="t('watchlist.hand.lockedOne')" data-testid="watch-remove-locked" @click="openDialog('remove', e)" />
+          <IconButton
             v-else
             color="error"
-            variant="ghost"
             size="sm"
             icon="i-lucide-trash-2"
-            :aria-label="t('watchlist.hand.removeOne', { domain: entryValue(e) })"
+            :label="t('watchlist.hand.removeOne', { domain: entryValue(e) })"
             data-testid="watch-remove"
             @click="openDialog('remove', e)"
           />

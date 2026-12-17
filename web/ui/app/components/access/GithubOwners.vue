@@ -76,7 +76,7 @@ async function save() {
       </ul>
       <p v-if="missing?.size" class="text-sm text-muted">
         {{ t('access.owners.missingText') }}
-        <ULink to="/system" class="text-primary">
+        <ULink to="/system?tab=github" class="text-primary">
           {{ t('access.owners.toSystem') }}
         </ULink>
       </p>
@@ -87,9 +87,11 @@ async function save() {
         <li v-for="(o, i) in draft" :key="o">
           <UBadge color="neutral" variant="subtle" :label="o">
             <template #trailing>
-              <button type="button" class="ms-1 rounded hover:text-error" :aria-label="t('access.owners.remove', { owner: o })" data-testid="owner-remove" @click="draft.splice(i, 1)">
-                <UIcon name="i-lucide-x" class="size-3" />
-              </button>
+              <UTooltip :text="t('access.owners.remove', { owner: o })">
+                <button type="button" class="ms-1 rounded hover:text-error" :aria-label="t('access.owners.remove', { owner: o })" data-testid="owner-remove" @click="draft.splice(i, 1)">
+                  <UIcon name="i-lucide-x" class="size-3" />
+                </button>
+              </UTooltip>
             </template>
           </UBadge>
         </li>

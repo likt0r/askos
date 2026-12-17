@@ -4,6 +4,8 @@
 // it does not know and for a sentence missing a parameter.
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { UApp } from '#components'
 import ActivityList from '~/components/activity/ActivityList.vue'
 import { activityText, SENTENCES } from '~/utils/activity'
 import { formatClock } from '~/utils/clock'
@@ -159,7 +161,8 @@ const DE = [
 ]
 
 async function list(entries: ActivityEntry[]) {
-  const wrapper = await mountSuspended(ActivityList, { props: { entries } })
+  // under UApp, as in the app: a failed entry's icon has a tooltip
+  const wrapper = await mountSuspended(defineComponent({ setup: () => () => h(UApp, null, { default: () => h(ActivityList, { entries }) }) }))
   const texts = wrapper.findAll('[data-testid="activity-text"]')
   return {
     // without the words for screen readers that say it failed

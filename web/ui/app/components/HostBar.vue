@@ -1,94 +1,98 @@
 <script setup lang="ts">
-// The host bar: memory per VM and the key readings in one line; expands to tiles with the
-// 30-minute history. Readings over their threshold are highlighted in the collapsed bar too.
-// Open or closed is remembered in this browser.
+// The Host's key readings in one slim line at the foot of every page: an icon per device
+// with its values behind it, the memory each VM uses, and the way to all readings with
+// their history (System, Host tab). Icons stand in for words, so each explains itself in a
+// tooltip, and so does each value. A reading over its threshold is marked and tints the line.
 const { t, te } = useI18n()
-const KEY = 'agentbox-hostbar-open'
+const { sample, readings, unavailable } = useHost()
 
-function stored() {
-  try {
-    return localStorage.getItem(KEY) === '1'
-  }
-  catch {
-    return false
-  }
+// only names written out here end up in the icon bundle
+const ICONS: Record<string, string> = {
+  cpu: 'i-lucide-cpu',
+  memory: 'i-lucide-memory-stick',
+  gpu: 'i-lucide-gpu',
+  nvme: 'i-lucide-hard-drive',
 }
 
-const open = ref(stored())
-watch(open, (value) => {
-  try {
-    localStorage.setItem(KEY, value ? '1' : '0')
-  }
-  catch {
-    // private mode
-  }
-})
-
-const { sample, readings, unavailable } = useHost()
-const chips = computed(() => barReadings(readings.value))
+const groups = computed(() => barGroups(barReadings(readings.value)))
 const over = computed(() => overReadings(readings.value))
 const memory = computed(() => vmMemory(sample.value?.vms))
 
-function label(r: { kind: string }) {
+function kindName(r: { kind: string }) {
+  return te(`host.kind.${r.kind}`) ? t(`host.kind.${r.kind}`) : r.kind
+}
+
+function shortName(r: { kind: string }) {
   return te(`host.short.${r.kind}`) ? t(`host.short.${r.kind}`) : r.kind
+}
+
+function deviceName(device: string) {
+  return te(`hostBar.device.${device}`) ? t(`hostBar.device.${device}`) : device
+}
+
+/** What a value is: its kind, the device it was read from, and its threshold once over it. */
+function tip(r: (typeof readings.value)[number]) {
+  return [
+    kindName(r),
+    r.device,
+    r.over && r.threshold !== null ? t('host.over', { threshold: formatReading(r.threshold, r.unit) }) : null,
+  ].filter(Boolean).join(' · ')
 }
 </script>
 
 <template>
   <section
-    class="border-b bg-elevated/40"
-    :class="over.length ? 'border-error' : 'border-default'"
+    class="border-t"
+    :class="over.length ? 'border-error bg-error/10' : 'border-default bg-elevated/40'"
+    :aria-label="t('hostBar.readings')"
     data-testid="host-bar"
     :data-over="over.length ? 'true' : 'false'"
-    :data-open="open ? 'true' : 'false'"
   >
-    <div class="flex items-center gap-x-4 gap-y-1 px-4 py-1.5 text-sm sm:px-6">
-      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
-        <span class="flex items-center gap-1.5 font-medium text-muted">
-          <UIcon name="i-lucide-activity" class="size-4 shrink-0" />
-          {{ t('hostBar.title') }}
-        </span>
-        <span v-if="!chips.length" class="text-dimmed" data-testid="host-bar-empty">
+    <div class="flex items-center gap-x-3 px-4 py-0.5 text-xs sm:px-6">
+      <!-- one line: on a narrow screen it scrolls sideways instead of growing -->
+      <div class="flex min-w-0 flex-1 items-center gap-x-4 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <InfoTip :text="t('hostBar.tip')" class="shrink-0 text-muted" data-testid="host-bar-icon">
+          <UIcon name="i-lucide-activity" class="size-3.5" />
+        </InfoTip>
+        <span v-if="!groups.length" class="text-dimmed" data-testid="host-bar-empty">
           {{ unavailable ? t('host.unavailable.all') : t('host.waiting') }}
         </span>
-        <ul v-else class="flex flex-wrap items-center gap-x-3 gap-y-1" :aria-label="t('hostBar.readings')">
-          <li
-            v-for="r in chips"
-            :key="r.id"
-            class="flex items-center gap-1 px-1.5 tabular-nums"
-            :class="r.over ? 'rounded bg-error/10 text-error' : 'text-muted'"
-            data-testid="host-chip"
-            :data-id="r.id"
-            :data-over="r.over ? 'true' : 'false'"
-            :title="r.device ?? undefined"
-          >
-            <!-- fixed widths: changing numbers or an over-state must not move the other readings -->
-            <UIcon name="i-lucide-flame" class="size-3.5 shrink-0" :class="r.over ? '' : 'invisible'" />
-            <span class="inline-block min-w-[7ch] text-right" :class="r.over ? '' : 'text-highlighted'">{{ formatReading(r.value, r.unit) }}</span>
-            <span>{{ label(r) }}</span>
+        <ul v-else class="flex items-center gap-x-4">
+          <!-- on a phone the line is longer than the screen: what is over its threshold comes first -->
+          <li v-for="g in groups" :key="g.device" class="flex items-center gap-x-1.5" :class="g.readings.some(r => r.over) ? 'max-sm:order-first' : ''" data-testid="host-group" :data-device="g.device">
+            <InfoTip v-if="ICONS[g.device]" :text="deviceName(g.device)" class="shrink-0 text-dimmed" data-testid="host-device">
+              <UIcon :name="ICONS[g.device]!" class="size-3.5" />
+            </InfoTip>
+            <!-- a width that fits every value: a changing number must not move the others -->
+            <InfoTip
+              v-for="r in g.readings"
+              :key="r.id"
+              :text="tip(r)"
+              :label="`${tip(r)}: ${formatReading(r.value, r.unit)}`"
+              class="min-w-[6.5ch] gap-x-1 rounded px-1 tabular-nums"
+              :class="r.over ? 'bg-error/15 font-medium text-error' : 'text-highlighted'"
+              data-testid="host-chip"
+              :data-id="r.id"
+              :data-over="r.over ? 'true' : 'false'"
+            >
+              {{ formatReading(r.value, r.unit) }}
+              <span v-if="!ICONS[g.device]" :class="r.over ? '' : 'text-muted'">{{ shortName(r) }}</span>
+            </InfoTip>
           </li>
         </ul>
-        <p v-if="memory.rows.length" class="flex flex-wrap items-center gap-x-2 text-muted" data-testid="host-bar-memory">
-          <UIcon name="i-lucide-memory-stick" class="size-4 shrink-0" />
-          <span v-for="row in memory.rows" :key="row.name" class="tabular-nums" data-testid="host-bar-memory-row" :data-vm="row.name" :data-bytes="row.bytes">
-            <span class="inline-block min-w-[7ch] text-right">{{ formatHostBytes(row.bytes) }}</span> <span class="font-medium text-highlighted">{{ row.name }}</span>
-          </span>
+        <p v-if="memory.rows.length" class="flex items-center gap-x-1.5 text-muted" data-testid="host-bar-memory">
+          <InfoTip :text="t('hostBar.vmMemory')" class="shrink-0 text-dimmed" data-testid="host-bar-memory-icon">
+            <UIcon name="i-lucide-server" class="size-3.5" />
+          </InfoTip>
+          <template v-for="(row, i) in memory.rows" :key="row.name">
+            <span v-if="i" class="text-dimmed" aria-hidden="true">·</span>
+            <span class="tabular-nums" data-testid="host-bar-memory-row" :data-vm="row.name" :data-bytes="row.bytes">
+              {{ formatHostBytes(row.bytes) }} <span class="font-medium text-highlighted">{{ row.name }}</span>
+            </span>
+          </template>
         </p>
       </div>
-      <UButton
-        color="neutral"
-        variant="ghost"
-        size="sm"
-        :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-        :aria-label="open ? t('hostBar.collapse') : t('hostBar.expand')"
-        :aria-expanded="open"
-        aria-controls="host-bar-details"
-        data-testid="host-bar-toggle"
-        @click="open = !open"
-      />
-    </div>
-    <div v-if="open" id="host-bar-details" class="max-h-[55svh] overflow-y-auto px-4 pb-3 sm:px-6" data-testid="host-bar-details">
-      <HostTiles />
+      <IconButton to="/system?tab=host" icon="i-lucide-chart-line" :label="t('hostBar.all')" size="xs" data-testid="host-bar-all" />
     </div>
   </section>
 </template>

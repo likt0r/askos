@@ -115,11 +115,9 @@ async function save() {
                 />
               </td>
               <td class="py-1">
-                <UButton
-                  color="neutral"
-                  variant="ghost"
+                <IconButton
                   icon="i-lucide-trash-2"
-                  :aria-label="t('vm.env.remove')"
+                  :label="t('vm.env.remove')"
                   :data-testid="`env-remove-${i}`"
                   @click="remove(i)"
                 />

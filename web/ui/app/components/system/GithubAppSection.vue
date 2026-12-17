@@ -121,13 +121,8 @@ async function remove() {
 
 <template>
   <section class="space-y-4" data-testid="github-app">
-    <div class="flex flex-wrap items-center gap-2">
-      <UIcon name="i-lucide-github" class="size-5 text-muted" />
-      <h2 class="text-lg font-semibold text-highlighted">
-        {{ t('githubApp.title') }}
-      </h2>
-      <span class="flex-1" />
-      <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-refresh-cw" :loading="loading" :aria-label="t('access.common.refresh')" @click="apps.retry()" />
+    <div class="flex flex-wrap items-center justify-end gap-2">
+      <IconButton icon="i-lucide-refresh-cw" size="sm" :loading="loading" :label="t('access.common.refresh')" @click="apps.retry()" />
       <UButton v-if="!editing" color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :label="t('githubApp.add.open')" data-testid="app-add-open" @click="startEdit('add')" />
     </div>
     <p class="text-sm text-muted">
@@ -203,7 +198,9 @@ async function remove() {
           <ul v-else class="divide-y divide-default rounded-lg border border-default bg-default">
             <li v-for="i in app.installations" :key="i.id ?? i.account ?? ''" class="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-3" data-testid="installation" :data-account="i.account">
               <span class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <UIcon :name="i.type === 'Organization' ? 'i-lucide-building-2' : 'i-lucide-user'" class="size-4 text-muted" />
+                <InfoTip :text="i.type === 'Organization' ? t('githubApp.installations.organization') : t('githubApp.installations.user')" class="text-muted">
+                  <UIcon :name="i.type === 'Organization' ? 'i-lucide-building-2' : 'i-lucide-user'" class="size-4" />
+                </InfoTip>
                 <span class="font-medium text-highlighted">{{ i.account ?? '?' }}</span>
                 <UBadge color="neutral" variant="subtle" size="sm" :label="i.repository_selection === 'all' ? t('githubApp.installations.allRepos') : t('githubApp.installations.someRepos')" />
                 <UBadge v-if="i.suspended" color="error" variant="subtle" size="sm" :label="t('githubApp.installations.suspended')" />

@@ -1,24 +1,49 @@
 <script setup lang="ts">
-// System (#16, #17, #18): the Host's readings, Host reboot, Images and Builds, the GitHub App, services.
+// System (#16, #17, #18) in tabs: the Host's readings, Images and Builds, the GitHub App,
+// services. Host reboot and the Host's warnings stay above the tabs, in every one. The open tab is `?tab=`
+// (useTabQuery). The Images tab stays mounted once opened (a running Build's live log); the
+// others mount while open, the GitHub App's so that it is read again whenever it opens
+// (ADR 0026). The Services tab is
+// marked while a unit failed, by the same count as its badge.
+import type { PageTab } from '~/components/PageTabs.vue'
+
 definePageMeta({ titleKey: 'nav.system' })
+
 const { t } = useI18n()
+const system = useSystem()
+const tab = useTabQuery(['host', 'images', 'github', 'services'])
+const visited = useVisited(tab)
+
+const failed = computed(() => failedUnits(system.services.value))
+const tabs = computed<PageTab[]>(() => [
+  { key: 'host', label: t('system.host.title'), icon: 'i-lucide-activity' },
+  { key: 'images', label: t('system.images.title'), icon: 'i-lucide-package' },
+  { key: 'github', label: t('system.tabs.github'), icon: 'i-lucide-key-round' },
+  { key: 'services', label: t('system.services.title'), icon: 'i-lucide-server-cog', ...(failed.value ? { mark: 'error' as const, markLabel: t('system.services.failed', failed.value) } : {}) },
+])
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-6xl flex-col gap-8" data-testid="system-page">
+  <div class="mx-auto flex w-full max-w-6xl flex-col gap-4" data-testid="system-page">
     <SystemHostReboot />
+    <SystemWarnings />
 
-    <section class="flex flex-col gap-3" data-testid="system-host" aria-labelledby="system-host-title">
-      <h2 id="system-host-title" class="text-lg font-semibold text-highlighted">
-        {{ t('system.host.title') }}
-      </h2>
+    <PageTabs v-model="tab" :items="tabs" :label="t('system.tabs.label')" />
+
+    <section v-if="tab === 'host'" role="tabpanel" aria-labelledby="tab-host" data-testid="system-host">
       <HostTiles />
     </section>
 
-    <SystemImages />
+    <div v-if="visited.has('images')" v-show="tab === 'images'" role="tabpanel" aria-labelledby="tab-images">
+      <SystemImages />
+    </div>
 
-    <SystemGithubAppSection />
+    <div v-if="tab === 'github'" role="tabpanel" aria-labelledby="tab-github">
+      <SystemGithubAppSection />
+    </div>
 
-    <SystemServices />
+    <div v-if="tab === 'services'" role="tabpanel" aria-labelledby="tab-services">
+      <SystemServices />
+    </div>
   </div>
 </template>

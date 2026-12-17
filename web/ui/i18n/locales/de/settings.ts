@@ -13,6 +13,8 @@ export default {
     savedLater: 'gilt später',
     problems: 'Es wurde nichts gespeichert. Bitte korrigiere die markierten Felder.',
     hostOnly: 'Das Passwort des Control Room, das Heimnetz und die Ports lassen sich nur am Host ändern, damit du dich über den Browser nie aussperren kannst.',
+    tabs: { label: 'Bereiche der Einstellungen' },
+    marks: { changed: 'Ungespeicherte Änderung', error: 'Eingabe mit Fehler' },
     groups: {
       schedule: 'Resets und Builds',
       newVms: 'Neue VMs',

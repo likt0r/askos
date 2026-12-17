@@ -30,9 +30,6 @@ async function ask() {
 <template>
   <section class="rounded-lg border border-default bg-default" data-testid="notification-prefs">
     <header class="border-b border-default px-4 py-3">
-      <h2 class="font-semibold text-highlighted">
-        {{ t('notifications.title.section') }}
-      </h2>
       <p class="text-sm text-muted">
         {{ t('notifications.intro') }}
       </p>

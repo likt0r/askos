@@ -4,6 +4,11 @@ import { flushPromises } from '@vue/test-utils'
 import { resourcesForTests } from '~/utils/resources'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { UApp } from '#components'
+import ConnectionStatus from '~/components/ConnectionStatus.vue'
+import LanguageSwitch from '~/components/LanguageSwitch.vue'
+import SignOutButton from '~/components/SignOutButton.vue'
 import App from '~/app.vue'
 import { resetSessionForTests } from '~/composables/useSession'
 import { resetLiveForTests } from '~/composables/useLive'
@@ -17,9 +22,19 @@ beforeEach(async () => {
   await useNuxtApp().$i18n.setLocale('en')
 })
 afterEach(() => {
+  while (hosts.length) hosts.pop()!.remove()
   resetLiveForTests()
   resetSessionForTests()
 })
+
+// attached to the document: a page's top-bar content is teleported to an id the document must find
+const hosts: HTMLElement[] = []
+function mountApp(route: string) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  return mountSuspended(App, { route, attachTo: host })
+}
 
 function rows(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
   return wrapper.findAll('[data-testid="vm-row"]').map(r => [r.attributes('data-vm'), r.find('[data-testid="vm-state"]').attributes('data-state')])
@@ -32,7 +47,7 @@ function connection(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
 describe('app shell', () => {
   it('sends a visitor without a session to the sign-in page, keeping the deep link', async () => {
     fakeApi({ 'GET /session': SIGNED_OUT })
-    await mountSuspended(App, { route: '/vms/work/log' })
+    await mountApp('/vms/work/log')
     await flushPromises()
     const route = useRouter().currentRoute.value
     expect(route.path).toBe('/sign-in')
@@ -42,7 +57,7 @@ describe('app shell', () => {
 
   it('shows the navigation and the live VM list', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const wrapper = await mountSuspended(App, { route: '/vms' })
+    const wrapper = await mountApp('/vms')
     await flushPromises()
     for (const [id, label] of [['vms', 'VMs'], ['allowlist', 'Allowlist'], ['watchlist', 'Watchlist'], ['activity', 'Activity'], ['system', 'System'], ['settings', 'Settings']]) {
       expect(wrapper.find(`[data-testid="nav-${id}"]`).text()).toContain(label)
@@ -79,9 +94,52 @@ describe('app shell', () => {
     expect(rows(wrapper)).toEqual([['priv', 'running']])
   })
 
+  it('puts the count and New VM into the top bar, and the problems with VMs above the list', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const wrapper = await mountApp('/vms')
+    await flushPromises()
+    const es = FakeEventSource.last
+    es.emit('hello', { stream: 'ab12cd34', resumed: false })
+    es.emit('state', { vms: [vm('work'), vm('priv', 'paused', { network: 2 })], problems: [{ vm: 'broken', problem: 'record is unreadable' }] })
+    await flushPromises()
+    expect(wrapper.find('#page-bar-info [data-testid="vm-count"]').text()).toBe('2 VMs')
+    expect(wrapper.find('#page-bar-actions [data-testid="vm-create"]').text()).toContain('New VM')
+    expect(wrapper.find('main [data-testid="vm-count"]').exists()).toBe(false)
+    expect(wrapper.find('main [data-testid="vm-create"]').exists()).toBe(false)
+
+    // the problems come before the filter and the list, in the page
+    const problems = wrapper.find('main [data-testid="vm-problems"]')
+    expect(problems.text()).toContain('broken')
+    expect(problems.text()).toContain('record is unreadable')
+    const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before(problems.element, wrapper.find('[data-testid="vm-filter"]').element)).toBe(true)
+    expect(before(problems.element, wrapper.find('[data-testid="vm-row"]').element)).toBe(true)
+    // the filter stays above the list
+    expect(before(wrapper.find('[data-testid="vm-filter"]').element, wrapper.find('[data-testid="vm-row"]').element)).toBe(true)
+  })
+
+  it('names each control of the collapsed sidebar footer in a tooltip', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    hosts.push(host)
+    const wrapper = await mountSuspended(defineComponent({
+      setup: () => () => h(UApp, null, { default: () => [h(ConnectionStatus, { collapsed: true }), h(LanguageSwitch, { collapsed: true }), h(SignOutButton, { collapsed: true })] }),
+    }), { attachTo: host })
+    await flushPromises()
+    // only icons show; a focused control shows its name
+    expect(wrapper.find('[data-testid="sign-out"]').text()).toBe('')
+    for (const [testid, name] of [['sign-out', 'Sign out'], ['language-toggle', 'Language'], ['connection-status', 'Not connected']] as const) {
+      await wrapper.find(`[data-testid="${testid}"]`).trigger('focus')
+      await vi.waitFor(() => expect(document.body.querySelector('[role="tooltip"]')?.textContent, testid).toContain(name))
+      await wrapper.find(`[data-testid="${testid}"]`).trigger('blur')
+    }
+    wrapper.unmount()
+  })
+
   it('shows a dropped connection, reconnects, and says when agentbox watch is not running', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const wrapper = await mountSuspended(App, { route: '/vms' })
+    const wrapper = await mountApp('/vms')
     await flushPromises()
     FakeEventSource.last.emit('hello', { stream: 'x', resumed: false })
     FakeEventSource.last.emit('state', { vms: [vm('work')], problems: [] })
@@ -108,28 +166,28 @@ describe('app shell', () => {
   it('goes to the sign-in page when the stream ends with the session', async () => {
     let signedIn = true
     fakeApi({ 'GET /session': () => (signedIn ? SIGNED_IN : SIGNED_OUT) })
-    await mountSuspended(App, { route: '/vms/work' })
+    await mountApp('/vms/work')
     await flushPromises()
     FakeEventSource.last.emit('hello', { stream: 'x', resumed: false })
     signedIn = false
     FakeEventSource.last.fail()        // 401
     await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/sign-in'))
     const route = useRouter().currentRoute.value
-    expect(route.query).toMatchObject({ redirect: '/vms/work/web', expired: '1' })
+    expect(route.query).toMatchObject({ redirect: '/vms/work/overview', expired: '1' })
     expect(FakeEventSource.last.closed).toBe(true)
   })
 
   it('shows a VM with its tabs, and an unknown one as missing', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const wrapper = await mountSuspended(App, { route: '/vms/work' })
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/work/web'))
+    const wrapper = await mountApp('/vms/work')
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/work/overview'))
     FakeEventSource.last.emit('hello', { stream: 'x', resumed: false })
     FakeEventSource.last.emit('state', { vms: [vm('work')], problems: [] })
     await flushPromises()
-    expect(wrapper.find('[data-testid="vm-detail"]').text()).toContain('work')
-    const tabs = wrapper.find('[data-testid="vm-tabs"]').text()
-    for (const tab of ['Web', 'Access', 'Log', 'Pair']) expect(tabs).toContain(tab)
-    expect(wrapper.find('[data-testid="web-tab"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="vm-crumb"]').text()).toContain('work')
+    const tabs = wrapper.find('[data-testid="page-tabs"]').text()
+    for (const tab of ['Overview', 'Web', 'Access', 'Configuration', 'Log', 'Pair']) expect(tabs).toContain(tab)
+    expect(wrapper.find('[data-testid="vm-overview"]').exists()).toBe(true)
 
     await useRouter().push('/vms/nope/log')
     await vi.waitFor(() => expect(wrapper.find('[data-testid="vm-not-found"]').exists()).toBe(true))
@@ -138,7 +196,7 @@ describe('app shell', () => {
 
   it('signs out with the CSRF header and forgets the live state', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'DELETE /session': { status: 200, body: { authenticated: false } } })
-    const wrapper = await mountSuspended(App, { route: '/vms' })
+    const wrapper = await mountApp('/vms')
     await flushPromises()
     FakeEventSource.last.emit('hello', { stream: 'x', resumed: false })
     FakeEventSource.last.emit('state', { vms: [vm('work')], problems: [] })

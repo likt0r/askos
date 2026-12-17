@@ -78,14 +78,9 @@ defineExpose({ check })
 
 <template>
   <section class="space-y-3 rounded-lg border border-default p-4" data-testid="domain-check">
-    <div>
-      <h3 class="font-medium text-highlighted">
-        {{ t('watchlist.check.title') }}
-      </h3>
-      <p class="text-sm text-muted">
-        {{ t('watchlist.check.intro') }}
-      </p>
-    </div>
+    <p class="text-sm text-muted">
+      {{ t('watchlist.check.intro') }}
+    </p>
     <form class="flex flex-wrap gap-2" novalidate @submit.prevent="check()">
       <UInput
         v-model="input"

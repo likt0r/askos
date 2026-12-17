@@ -249,6 +249,7 @@ export default {
     },
   },
   watchlist: {
+    tabs: { label: 'Bereiche der Watchlist', lists: 'Listen', feedTrouble: 'Ein Feed fehlt oder konnte nicht geholt werden' },
     check: {
       title: 'Domain prüfen',
       intro: 'Ihre Merkmale und warum: Watchlist, Feeds und Muster. Es wird nichts kontaktiert.',
@@ -553,7 +554,6 @@ export default {
     },
   },
   githubApp: {
-    title: 'GitHub Apps',
     intro: 'Der Token-Dienst fragt die Apps nach aufsteigender App-ID nach einer Installation auf dem Repository; die erste, die dort installiert ist, stellt das Token aus. Eine App je Vertrauensgrenze: etwa die App einer Organisation, deren Schlüssel ihre Admins haben dürfen, und eine persönliche App für private Repositories.',
     copyFailed: 'Kopieren fehlgeschlagen. Markiere den Link und kopiere ihn von Hand.',
     missingApp: 'Füge eine mit App-ID und privatem Schlüssel hinzu.',
@@ -572,6 +572,8 @@ export default {
       title: 'Installationen',
       none: 'Die App ist noch nirgends installiert.',
       allRepos: 'alle Repositories',
+      organization: 'Konto einer Organisation',
+      user: 'Konto eines Nutzers',
       someRepos: 'ausgewählte Repositories',
       suspended: 'gesperrt',
       vms: 'VMs: {vms}',

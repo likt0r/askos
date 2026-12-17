@@ -58,6 +58,10 @@ describe('Activity page', () => {
     })
     await flushPromises()
     const r = rows(wrapper)
+    // the red icon of a failed entry: a hidden word for a screen reader (a tooltip for the eye),
+    // and no stop for the Tab key in a list of hundreds
+    expect(r[1]!.find('[data-testid="activity-text"] .sr-only').text()).toBe('failed')
+    expect(r[1]!.find('[data-testid="activity-text"] button').exists()).toBe(false)
     expect(r).toHaveLength(2)
     expect(r[0]!.attributes('data-kind')).toBe('alert')
     expect(r[0]!.text()).toContain('priv')
@@ -68,6 +72,23 @@ describe('Activity page', () => {
     expect(r[1]!.text()).toContain('failed')
     expect(wrapper.findAll('[data-testid="activity-list"] section')).toHaveLength(2)      // two days
     expect(wrapper.find('[data-testid="activity-retention"]').text()).toContain('90 days')
+  })
+
+  it('keeps the filter row in view while the list scrolls: sticky, opaque, covering the padding around it', async () => {
+    const { wrapper } = await openPage('/activity', { 'GET /activity?lines=200': ok({ entries: [entry()], truncated: false, retention_days: 90 }) })
+    const bar = wrapper.find('[data-testid="activity-sticky"]')
+    expect(bar.find('[data-testid="activity-filters"]').exists()).toBe(true)
+    // the shell's <main> scrolls: the row sticks to its top edge, over the list (z-10)
+    expect(wrapper.find('main').element.contains(bar.element)).toBe(true)
+    expect(wrapper.find('main').classes()).toContain('overflow-y-auto')
+    expect(bar.classes()).toEqual(expect.arrayContaining(['[@media(min-height:600px)]:sticky', 'top-0', 'z-10', 'bg-default']))
+    // main pads 4 (6 from sm up): the row reaches over that padding at both sides and covers the
+    // band above it, where it sticks below main's padding (seen in a browser; happy-dom lays nothing out)
+    expect(wrapper.find('main').classes()).toEqual(expect.arrayContaining(['p-4', 'sm:p-6']))
+    expect(bar.classes()).toEqual(expect.arrayContaining(['-mx-4', 'px-4', 'sm:-mx-6', 'sm:px-6']))
+    expect(bar.classes()).toEqual(expect.arrayContaining(['before:absolute', 'before:bottom-full', 'before:h-4', 'sm:before:h-6', 'before:bg-default']))
+    // the list follows it
+    expect(bar.element.compareDocumentPosition(wrapper.find('[data-testid="activity-list"]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('filters by kind, VM and text with a new request each', async () => {

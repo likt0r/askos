@@ -1,10 +1,16 @@
 // Host-Leiste, Host-Kacheln und die Seite System (Host, Host-Neustart, Images und Builds, Dienste).
 export default {
   hostBar: {
-    title: 'Host',
     readings: 'Messwerte des Hosts',
-    expand: 'Host-Details anzeigen',
-    collapse: 'Host-Details ausblenden',
+    tip: 'Host: Messwerte dieses Rechners',
+    all: 'Alle Messwerte mit Verlauf',
+    vmMemory: 'Arbeitsspeicher, den jede VM gerade belegt',
+    device: {
+      cpu: 'CPU',
+      memory: 'Arbeitsspeicher (RAM) des Hosts',
+      gpu: 'GPU',
+      nvme: 'NVMe-Laufwerk',
+    },
   },
   host: {
     waiting: 'Warte auf die ersten Messwerte…',
@@ -49,6 +55,7 @@ export default {
     historyNote: 'Die Linien zeigen die letzten {minutes} Minuten.',
   },
   system: {
+    tabs: { label: 'Bereiche des Systems', github: 'GitHub App' },
     host: { title: 'Host' },
     reboot: {
       title: 'Host-Neustart',
@@ -191,7 +198,7 @@ export default {
     },
     services: {
       title: 'Dienste',
-      failed: '{n} laufen nicht',
+      failed: '{n} läuft nicht | {n} laufen nicht',
       unknown: 'Der Zustand der Dienste ist noch nicht bekannt.',
       // ein Dienst, den ein Timer oder Socket startet, zwischen seinen Läufen inaktiv (kein Fehler)
       waitsForTimer: 'wartet auf Timer',

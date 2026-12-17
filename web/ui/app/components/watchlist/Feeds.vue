@@ -32,17 +32,12 @@ function feedState(f: FeedState & { name: string }) {
 
 <template>
   <section class="space-y-4" data-testid="watchlist-feeds">
-    <div>
-      <h3 class="font-medium text-highlighted">
-        {{ t('watchlist.feeds.title') }}
-      </h3>
-      <p class="text-sm text-muted">
-        {{ t('watchlist.feeds.intro') }}
-        <template v-if="watchlist">
-          {{ t('watchlist.feeds.interval', watchlist.feed_interval_hours) }}
-        </template>
-      </p>
-    </div>
+    <p class="text-sm text-muted">
+      {{ t('watchlist.feeds.intro') }}
+      <template v-if="watchlist">
+        {{ t('watchlist.feeds.interval', watchlist.feed_interval_hours) }}
+      </template>
+    </p>
 
     <div v-if="feeds.length" class="grid gap-3 sm:grid-cols-2">
       <div v-for="f in feeds" :key="f.name" class="space-y-1 rounded-lg border border-default p-3 text-sm" data-testid="feed" :data-feed="f.name">

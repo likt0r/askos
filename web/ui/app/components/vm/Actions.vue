@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// A VM's lifecycle: Start/Wake, Pause, Restart, Reset (asked first), Focus, Focus off,
-// Delete. Only the request is sent here; the new state arrives as a `vm` event, so the
-// buttons follow what the Host reports, not what was clicked.
+// A VM's lifecycle, in the top bar of its pages: Start/Wake, Pause, Restart, Reset (asked
+// first), Focus, Focus off, and Delete in the "more actions" menu. Only the request is sent
+// here; the new state arrives as a `vm` event, so the buttons follow what the Host reports,
+// not what was clicked.
+import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Vm } from '~/utils/live'
 
 const props = defineProps<{ vm: Vm }>()
@@ -70,12 +72,25 @@ function openRestart() {
   restartOpen.value = true
 }
 
+// the menu: Delete, away from Pause; below xl also what the bar has no room for (xl:hidden)
+const more = computed<DropdownMenuItem[]>(() => {
+  const disabled = !!busy.value
+  const narrow = { class: 'xl:hidden', disabled }
+  return [
+    ...(can.value.restart ? [{ ...narrow, 'label': t('vm.actions.restart'), 'icon': 'i-lucide-rotate-cw', 'data-testid': 'menu-restart', 'onSelect': openRestart }] : []),
+    ...(can.value.reset ? [{ ...narrow, 'label': t('vm.actions.reset'), 'icon': 'i-lucide-refresh-ccw-dot', 'color': 'warning' as const, 'data-testid': 'menu-reset', 'onSelect': openReset }] : []),
+    { ...narrow, 'label': t('vm.actions.focus'), 'icon': 'i-lucide-crosshair', 'data-testid': 'menu-focus', 'onSelect': () => run('focus') },
+    ...(othersPaused.value ? [{ ...narrow, 'label': t('vm.actions.focusOff'), 'icon': 'i-lucide-scan', 'data-testid': 'menu-focus-off', 'onSelect': () => run('focus-off') }] : []),
+    { 'label': t('vm.actions.delete'), 'icon': 'i-lucide-trash-2', 'color': 'error' as const, disabled, 'data-testid': 'action-delete', 'onSelect': () => { deleteOpen.value = true } },
+  ]
+})
+
 const nextBuild = computed(() => props.vm.next_build ?? null)
 const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-2" data-testid="vm-actions">
+  <div class="flex items-center gap-1.5" data-testid="vm-actions">
     <UButton
       v-if="can.start"
       :icon="can.wake ? 'i-lucide-sunrise' : 'i-lucide-play'"
@@ -98,6 +113,7 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       data-testid="action-pause"
       @click="run('pause')"
     />
+    <!-- from xl up beside the primary action; below xl in the menu, so the bar stays one line -->
     <UButton
       v-if="can.restart"
       icon="i-lucide-rotate-cw"
@@ -105,6 +121,7 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       color="neutral"
       variant="outline"
       size="sm"
+      class="max-xl:hidden"
       :loading="busy === 'restart'"
       :disabled="!!busy"
       data-testid="action-restart"
@@ -117,6 +134,7 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       color="warning"
       variant="outline"
       size="sm"
+      class="max-xl:hidden"
       :loading="busy === 'reset'"
       :disabled="!!busy"
       data-testid="action-reset"
@@ -128,6 +146,7 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       color="neutral"
       variant="outline"
       size="sm"
+      class="max-xl:hidden"
       :loading="busy === 'focus'"
       :disabled="!!busy"
       data-testid="action-focus"
@@ -140,21 +159,15 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       color="neutral"
       variant="ghost"
       size="sm"
+      class="max-xl:hidden"
       :loading="busy === 'focus-off'"
       :disabled="!!busy"
       data-testid="action-focus-off"
       @click="run('focus-off')"
     />
-    <UButton
-      icon="i-lucide-trash-2"
-      :label="t('vm.actions.delete')"
-      color="error"
-      variant="ghost"
-      size="sm"
-      :disabled="!!busy"
-      data-testid="action-delete"
-      @click="deleteOpen = true"
-    />
+    <UDropdownMenu :items="more" :content="{ align: 'end' }">
+      <IconButton icon="i-lucide-ellipsis" :label="t('vm.actions.more')" size="sm" data-testid="vm-more" />
+    </UDropdownMenu>
 
     <VmConfirmDialog
       v-model:open="restartOpen"

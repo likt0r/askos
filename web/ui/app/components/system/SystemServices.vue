@@ -1,34 +1,18 @@
 <script setup lang="ts">
 // The Host's agentbox units and Ollama: running, stopped or failed. A service that a timer or
 // a socket starts (systemd's TriggeredBy) is shown under it, and waits for it while inactive.
-// Above them, what the Host lacks for its maintenance (the event's warnings, by stable code).
-const { t, te } = useI18n()
+// What the Host lacks for its maintenance (the event's warnings) is SystemWarnings, above the tabs.
+const { t } = useI18n()
 const system = useSystem()
 
 // state: the backend's word for the unit, text: systemd's words to show (#115); the UI compares
 // no systemd state itself
 interface Unit { unit: string, load: string, active: string, sub: string, description: string, state?: string, text?: string, triggered_by?: string[] | null }
 interface Group { unit: Unit, started: Unit[] }
-interface Warning { code: string, message: string }
 const units = computed<Unit[] | null>(() => {
   const s = system.services.value
   return Array.isArray(s) ? s as unknown as Unit[] : null
 })
-const warnings = computed<Warning[]>(() => {
-  const w = system.warnings.value
-  return Array.isArray(w)
-    ? w.filter((x): x is Warning => typeof (x as Warning)?.code === 'string' && typeof (x as Warning)?.message === 'string')
-    : []
-})
-
-/** A warning in the user's language; one this UI does not know yet in the server's English. */
-function warningText(w: Warning) {
-  const key = `system.services.warnings.${w.code}`
-  return te(`${key}.title`)
-    ? { title: t(`${key}.title`), description: t(`${key}.description`) }
-    : { title: w.message, description: '' }
-}
-
 /** The timers and sockets that start the unit (none when unknown). */
 function triggers(u: Unit): string[] {
   return Array.isArray(u.triggered_by) ? u.triggered_by : []
@@ -64,7 +48,7 @@ const groups = computed<Group[]>(() => {
     .map(g => ({ unit: g.unit, started: [...g.started].sort(byName) }))
     .sort((a, b) => Number(hasError(b)) - Number(hasError(a)) || byName(a.unit, b.unit))
 })
-const failed = computed(() => (units.value ?? []).filter(u => color(u) === 'error').length)
+const failed = computed(() => failedUnits(system.services.value))
 
 /** systemd's state; for a unit a timer or socket starts, inactive between its runs, what it waits for. */
 function stateText(u: Unit) {
@@ -79,24 +63,10 @@ function stateText(u: Unit) {
 </script>
 
 <template>
-  <section class="flex flex-col gap-3" data-testid="system-services" aria-labelledby="system-services-title">
-    <div class="flex flex-wrap items-center gap-3">
-      <h2 id="system-services-title" class="text-lg font-semibold text-highlighted">
-        {{ t('system.services.title') }}
-      </h2>
-      <UBadge v-if="units && failed" color="error" variant="subtle" :label="t('system.services.failed', { n: failed })" data-testid="services-failed" />
+  <section class="flex flex-col gap-3" data-testid="system-services">
+    <div v-if="units && failed">
+      <UBadge color="error" variant="subtle" :label="t('system.services.failed', failed)" data-testid="services-failed" />
     </div>
-    <UAlert
-      v-for="w in warnings"
-      :key="w.code"
-      color="warning"
-      variant="subtle"
-      icon="i-lucide-triangle-alert"
-      :title="warningText(w).title"
-      :description="warningText(w).description || undefined"
-      data-testid="services-warning"
-      :data-code="w.code"
-    />
     <p v-if="!units" class="text-sm text-muted" data-testid="services-unknown">
       {{ t('system.services.unknown') }}
     </p>

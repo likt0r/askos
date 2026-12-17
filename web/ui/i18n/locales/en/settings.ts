@@ -13,6 +13,8 @@ export default {
     automatic: 'automatic',
     problems: 'Nothing was saved. Please correct the marked fields.',
     hostOnly: 'The Control Room password, the home network and the ports can only be changed on the Host, so that a change from the browser can never lock you out.',
+    tabs: { label: 'Settings sections' },
+    marks: { changed: 'Unsaved change', error: 'Entry with a problem' },
     groups: {
       schedule: 'Resets and Builds',
       newVms: 'New VMs',

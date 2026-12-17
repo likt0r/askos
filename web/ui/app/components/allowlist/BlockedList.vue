@@ -111,7 +111,7 @@ watch([asked, loaded, () => blocked.fetching.value, () => props.listsRead, () =>
       </h3>
       <span v-if="loaded" class="text-sm text-muted">{{ t('webTab.blocked.count', rows.length) }}</span>
       <span class="flex-1" />
-      <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-refresh-cw" :loading="blocked.fetching.value" :aria-label="t('access.common.refresh')" @click="blocked.retry()" />
+      <IconButton size="sm" icon="i-lucide-refresh-cw" :loading="blocked.fetching.value" :label="t('access.common.refresh')" @click="blocked.retry()" />
     </div>
     <ReadFailure :resource="blocked" data-testid="blocked-error" />
     <p v-if="!loaded && !blocked.error.value" class="text-sm text-muted">

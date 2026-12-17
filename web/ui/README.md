@@ -54,14 +54,40 @@ app/
   app.vue                  UApp, the layout, the page
   error.vue                the whole window when the shell itself fails (Nuxt's own error page
                            never shows)
-  layouts/default.vue      shell: sidebar navigation, reload prompt, host bar, connection notice,
-                           page area (components/fault/FaultBoundary)
+  layouts/default.vue      shell: sidebar navigation, top bar (title, and what the page puts
+                           there: components/PageBar), reload prompt, connection notice, page
+                           area (components/fault/FaultBoundary), host bar at the foot
   layouts/bare.vue         sign-in
   middleware/auth.global   every page but /sign-in needs a session (GET /session)
-  pages/                   /sign-in, /vms, /vms/<vm>/{web,access,log,pair}, /allowlist,
-                           /watchlist, /activity, /system, /settings; [...path] for every other
-                           address (this page does not exist)
-  components/              ConnectionStatus, ConnectionNotice, HostBar, LanguageSwitch,
+  pages/                   /sign-in, /vms, /vms/<vm>/{overview,web,access,config,log,pair},
+                           /allowlist, /watchlist, /activity, /system, /settings; [...path] for
+                           every other address (this page does not exist). /watchlist has the
+                           tabs Alerts (with the Harmless marks; counts the open Alerts), Check a
+                           domain, Lists (Watchlist entries, then the Legitimate domains) and
+                           Feeds; /system has Host, Images and Builds, GitHub App and Services
+                           (marked while a unit failed), with the Host reboot notice and the
+                           Host's warnings above the tabs. The open tab is `?tab=<key>`
+                           (useTabQuery; the first tab stays out of the address), so
+                           `/system?tab=images` is a link. The check and Images and GitHub App
+                           tabs stay mounted once opened (a typed domain and its result, a
+                           running Build's log, a key being replaced: useVisited); the others
+                           mount while open. Every page follows one pattern: the shell's top bar
+                           says where you are and holds the page's facts (the VM list's and the
+                           Allowlist's count) and actions (New VM, refresh, Add entry, Settings'
+                           Save and Discard) through PageBar; tabs below where a page has several
+                           jobs; the host bar is a slim line at the foot. /settings has one tab
+                           per group of Settings that has keys (Resets and Builds, New VMs,
+                           Allowlist and detection, Control Room, Other for keys this UI does not
+                           know), then Notifications (this browser's); the draft lives in
+                           useSettings, so it survives switching tabs and one Save sends the
+                           changes of all tabs; a tab with an unsaved change or a field with a
+                           problem is marked, and the notices stay above the tabs. /activity
+                           keeps its filter row sticky at the top of the page area
+  components/              PageBar (what a page puts into the top bar: #info, #actions), PageTabs
+                           (the tab row: switching in place or links, a count, a mark),
+                           IconButton (an icon-only button: its label is tooltip and aria-label),
+                           InfoTip (a tooltip for an icon or value that is no control; every
+                           icon that stands alone says what it means), ConnectionStatus, ConnectionNotice, HostBar, LanguageSwitch,
                            SignOutButton, VmList, VmStateBadge, PlaceholderView, ReadFailure
                            (where a failed read of a resource shows), ChangeFailure (a failed
                            change at its form), FailureText (a failure's text with Details)
@@ -69,11 +95,12 @@ app/
                            cleared by going elsewhere), FaultView (unknown address, stopped view,
                            failed shell), FaultDetails (the message, folded away, copyable)
   components/activity/     ActivityFilters, ActivityList
-  components/host/         HostTiles, Sparkline (host bar details and the System page)
-  components/system/       SystemHostReboot, SystemImages, SystemImageCard, SystemImageDefinition
+  components/host/         HostTiles, Sparkline (the System page's Host tab, where the host bar leads)
+  components/system/       SystemHostReboot, SystemWarnings (the Host's warnings), SystemImages, SystemImageCard, SystemImageDefinition
                            (the Containerfile: link, text), SystemBuildLog,
                            GithubAppSection (App, Installations, replace App ID/key), SystemServices
-  components/vm/           VM detail: Overview, Actions, NotResponding, ConfirmDialog, DeleteDialog,
+  components/vm/           VM detail: Overview and Configuration (their tabs), Actions (top bar),
+                           NotResponding, ConfirmDialog, DeleteDialog,
                            ImageDialog, MemoryDialog, ContainerImageCleanupDialog, CreateDialog (VM list), LogView (Log tab),
                            PairView (Pair tab)
   components/allowlist/    EntryList, AddDialog, Refusal (/allowlist and the Web tab),
@@ -81,14 +108,15 @@ app/
   components/watchlist/    AlertsPanel, DomainCheck, HarmlessList, HandList (Watchlist entries),
                            LegitimateList, Feeds, SignalList, SignalBadges
   components/access/       GithubOwners, ClaudeToken, SshAccess, GithubTokens (Access tab), ConfirmDialog
-  components/settings/     SettingsForm, SettingsField
+  components/settings/     SettingsForm (tabs, notices, top-bar actions, Notifications tab), SettingsField
   components/notifications/  NotificationsPreferences, NotificationsReloadPrompt
   composables/             useSession (with `default_language` from GET/POST /session), useLive
                            (the one live connection), useVms and useSystem (the pushed VM list
                            and the state of `agentbox watch`, the Host reboot and the services),
                            useLanguage (the switch with Automatic; the sign-in page's order and
                            `default_language`, both applied by the auth middleware), useErrorText
-                           (API error code -> translated text), useNow, useActivity, useHost,
+                           (API error code -> translated text), useAlerts (every VM's Alerts: the
+                           panel and the Watchlist's tab count read the same copies), useVisited, useTabQuery (the open tab as ?tab=), useNow, useActivity, useHost,
                            useImages (the resource `images`,
                            rebuilds, Update now), useSettings,
                            useNotifications (this browser's preference, the `notification`

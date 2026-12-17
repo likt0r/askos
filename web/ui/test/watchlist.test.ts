@@ -68,6 +68,12 @@ afterEach(() => {
   resetSessionForTests()
 })
 
+/** Opens a tab by clicking it, and waits until the address names it. */
+async function openTab(key: string) {
+  await click(`[data-testid="tab-${key}"]`)
+  await waitFor(() => expect(must(`[data-testid="tab-${key}"]`).dataset.active).toBe('true'))
+}
+
 function alertRows() {
   return $$('[data-testid="alert-row"]').map(r => [r.dataset.vm, r.dataset.domain, r.dataset.seen])
 }
@@ -123,8 +129,9 @@ describe('Watchlist view', () => {
 
   describe('follows the Activity', () => {
     const entry = (action: string) => ({ time: '2026-11-03T12:00:00Z', vm: null, actor: 'root', kind: 'watchlist', action, code: action, outcome: 'ok', description: '' })
-    async function open() {
-      const opened = await openApp('/watchlist', routes())
+    // only what the open tab shows is read: Alerts with the Harmless marks, or the two lists (and the Feeds)
+    async function open(tab = 'alerts') {
+      const opened = await openApp(`/watchlist?tab=${tab}`, routes())
       const loads = () => ({
         harmless: opened.api.calls.filter(c => c.path === '/watchlist/harmless').length,
         watchlist: opened.api.calls.filter(c => c.path === '/watchlist').length,
@@ -135,11 +142,11 @@ describe('Watchlist view', () => {
     }
 
     it.each([
-      ['watch-add', 'watchlist'], ['watch-remove', 'watchlist'], ['watch-set-note', 'watchlist'], ['maintenance.feeds', 'watchlist'],
-      ['legitimate-add', 'legitimate'], ['legitimate-remove', 'legitimate'], ['legitimate-set-note', 'legitimate'],
-      ['mark-harmless', 'harmless'], ['unmark-harmless', 'harmless'], ['mark-seen', 'alerts'],
-    ] as const)('%s loads the %s and nothing else', async (code, list) => {
-      const { es, loads, before } = await open()
+      ['watch-add', 'watchlist', 'lists'], ['watch-remove', 'watchlist', 'lists'], ['watch-set-note', 'watchlist', 'lists'], ['maintenance.feeds', 'watchlist', 'feeds'],
+      ['legitimate-add', 'legitimate', 'lists'], ['legitimate-remove', 'legitimate', 'lists'], ['legitimate-set-note', 'legitimate', 'lists'],
+      ['mark-harmless', 'harmless', 'alerts'], ['unmark-harmless', 'harmless', 'alerts'], ['mark-seen', 'alerts', 'alerts'],
+    ] as const)('%s loads the %s and nothing else', async (code, list, tab) => {
+      const { es, loads, before } = await open(tab)
       es.emit('activity', entry(code))
       await waitFor(() => expect(loads()[list]).toBe(before[list] + 1))
       await new Promise(r => setTimeout(r, 400))
@@ -158,20 +165,29 @@ describe('Watchlist view', () => {
       expect(loads()).toEqual(before)
     })
 
-    it('loads all three lists and the Alerts after a reconnect without resume', async () => {
-      const { es, loads, before } = await open()
+    it('loads the lists and the Alerts that are open after a reconnect without resume', async () => {
+      const { es, loads, before } = await open('lists')
       es.emit('hello', { stream: 'y', resumed: false })
-      await waitFor(() => expect(loads()).toMatchObject({
-        harmless: before.harmless + 1, watchlist: before.watchlist + 1, legitimate: before.legitimate + 1,
-      }))
+      await waitFor(() => expect(loads()).toMatchObject({ watchlist: before.watchlist + 1, legitimate: before.legitimate + 1 }))
+      // the Harmless marks and the Alerts belong to another tab: not read while it is closed
+      expect(loads().harmless).toBe(before.harmless)
+    })
+
+    it('loads the Harmless marks and the Alerts of the open Alerts tab after a reconnect without resume', async () => {
+      const { es, loads, before } = await open('alerts')
+      es.emit('hello', { stream: 'y', resumed: false })
+      await waitFor(() => expect(loads().harmless).toBe(before.harmless + 1))
       // the Alerts at most once a second (their spacing)
       await waitFor(() => expect(loads().alerts).toBeGreaterThan(before.alerts))
+      // the Watchlist too, in every tab: the page says above the tabs when it cannot be read
+      await waitFor(() => expect(loads().watchlist).toBe(before.watchlist + 1))
+      expect(loads().legitimate).toBe(before.legitimate)
     })
   })
 
   it('words the reasons of the Signals in German, and keeps the English text it cannot word', async () => {
     await useNuxtApp().$i18n.setLocale('de')
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=odd.example': ok({
         ...CHECK, domain: 'odd.example',
         signals: [
@@ -247,8 +263,10 @@ describe('Watchlist view', () => {
       'GET /watchlist/harmless': fail(502, 'action_failed'),
       'GET /watchlist/check?domain=odd.example': fail(502, 'action_failed'),
     }))
-    expect(must('[data-testid="legitimate-read-error"]').textContent).toContain('Could not read the Legitimate domains.')
     expect(must('[data-testid="harmless-read-error"]').textContent).toContain('Could not read the Harmless marks.')
+    await openTab('lists')
+    expect(must('[data-testid="legitimate-read-error"]').textContent).toContain('Could not read the Legitimate domains.')
+    await openTab('check')
     await type('[data-testid="check-input"]', 'odd.example')
     await click('[data-testid="check-submit"]')
     await waitFor(() => expect(must('[data-testid="check-error"]').textContent).toContain('Could not read the check of odd.example.'))
@@ -257,7 +275,7 @@ describe('Watchlist view', () => {
   it('says it added a Legitimate domain also when the list was read again before the answer', async () => {
     let release!: () => void
     let listed = LEGITIMATE
-    const { es } = await openApp('/watchlist', routes({
+    const { es } = await openApp('/watchlist?tab=lists', routes({
       'GET /watchlist/legitimate': () => ok(listed),
       'POST /watchlist/legitimate': () => new Promise(resolve => { release = () => resolve(ok({ domain: 'mirror.example', builtin: false })) }) as never,
     }))
@@ -289,7 +307,7 @@ describe('Watchlist view', () => {
 
   it('checks a domain: Signals and why, what it means, and marks it harmless', async () => {
     let harmless = [{ domain: 'githbu.com', regex: null as string | null }]
-    const { api, es } = await openApp('/watchlist', routes({
+    const { api, es } = await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=npm-cache.example': () => ok(harmless.some(m => m.domain === 'npm-cache.example')
         ? { ...CHECK, harmless: 'npm-cache.example', alert: false, signals: CHECK.signals.map(s => ({ ...s, suppressed: true })) }
         : CHECK),
@@ -321,6 +339,8 @@ describe('Watchlist view', () => {
     await waitFor(() => expect(must('[data-testid="check-result"]').textContent).toContain('marked harmless (npm-cache.example)'))
     expect(must('[data-testid="check-result"]').textContent).toContain('It raises no Alerts (harmless mark).')
     expect(must('[data-testid="check-result"]').textContent).toContain('It stays blocked, also with an Allowlist entry or in Open web.')
+    // the marks belong to the Alerts tab
+    await openTab('alerts')
     await waitFor(() => expect($$('[data-testid="harmless-row"]').map(r => r.dataset.domain)).toEqual(['githbu.com', 'npm-cache.example']))
   })
 
@@ -352,7 +372,7 @@ describe('Watchlist view', () => {
   })
 
   it('shows the Feeds\' state and the hand-maintained Watchlist', async () => {
-    await openApp('/watchlist', routes())
+    await openApp('/watchlist?tab=feeds', routes())
     const feeds = must('[data-testid="watchlist-feeds"]')
     expect(feeds.textContent).toContain('Fetched every 12 hours.')
     expect($$('[data-testid="feed"]').map(f => f.dataset.feed)).toEqual(['threat-intelligence', 'newly-registered'])
@@ -364,13 +384,14 @@ describe('Watchlist view', () => {
     expect(nrd.querySelector('[data-testid="feed-state"]')!.textContent).toBe('current')
     expect(nrd.textContent).toContain('registered in the last 14 days')
     expect(nrd.textContent).toContain('updated 3 h ago')
+    await openTab('lists')
     expect($$('[data-testid="watchlist-entry"]').map(e => e.dataset.domain)).toEqual(['webhook.site', 'jsonkeeper.com'])
     expect(must('[data-testid="watchlist-entry"][data-domain="jsonkeeper.com"]').textContent).toContain('warning only')
   })
 
   it('says who added an entry and when, but not for those the Release or a migration brought', async () => {
     const added = { note: '', added: 1793700000 }
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=lists', routes({
       'GET /watchlist': ok({ ...WATCHLIST, entries: [
         { ...WATCHLIST.entries[0], added_by: 'release' }, { ...WATCHLIST.entries[1], added_by: 'migration' },
         { domain: 'catbox.moe', category: 'paste', strong: true, source: '', ...added, added_by: 'bewr' }] }),
@@ -385,7 +406,7 @@ describe('Watchlist view', () => {
   })
 
   it('adds a Watchlist entry and changes a note', async () => {
-    const { api, es } = await openApp('/watchlist', routes({
+    const { api, es } = await openApp('/watchlist?tab=lists', routes({
       'POST /watchlist/entries': ok({}),
       'PUT /watchlist/entries/jsonkeeper.com/note': ok({}),
     }))
@@ -407,7 +428,7 @@ describe('Watchlist view', () => {
   })
 
   it('removes a weak Watchlist entry after asking; a strong one only shows the command for the Host', async () => {
-    const { api } = await openApp('/watchlist', routes({ 'DELETE /watchlist/entries/jsonkeeper.com': ok({}) }))
+    const { api } = await openApp('/watchlist?tab=lists', routes({ 'DELETE /watchlist/entries/jsonkeeper.com': ok({}) }))
     const strong = must('[data-testid="watchlist-entry"][data-domain="webhook.site"]')
     expect(strong.querySelector('[data-testid="watch-remove"]')).toBeNull()
     await click(strong.querySelector('[data-testid="watch-remove-locked"]')!)
@@ -423,7 +444,7 @@ describe('Watchlist view', () => {
   })
 
   it('says when the Watchlist on the Host cannot be read and the proxy lets nothing through; the Feeds still show', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=lists', routes({
       'GET /watchlist': ok({ ...WATCHLIST, entries: [], unreadable: '/etc/agentbox/watchlist.json: not valid JSON' }),
     }))
     const alert = must('[data-testid="hand-list-unreadable"]')
@@ -431,17 +452,55 @@ describe('Watchlist view', () => {
     expect(alert.textContent).toContain('/etc/agentbox/watchlist.json: not valid JSON')
     expect($('[data-testid="hand-list-error"]')).toBeNull()
     expect($$('[data-testid="watchlist-entry"]')).toEqual([])
+    await openTab('feeds')
     expect($$('[data-testid="feed"]').map(f => f.dataset.feed)).toEqual(['threat-intelligence', 'newly-registered'])
   })
 
+  it('says so above the tabs, in every tab, also where the owner lands', async () => {
+    await openApp('/watchlist', routes({
+      'GET /watchlist': ok({ ...WATCHLIST, entries: [], unreadable: '/etc/agentbox/watchlist.json: not valid JSON' }),
+    }))
+    for (const key of ['alerts', 'check', 'lists', 'feeds']) {
+      await openTab(key)
+      const alert = must('[data-testid="hand-list-unreadable"]')
+      expect(alert.getAttribute('role')).toBe('alert')
+      expect(alert.textContent).toContain('The proxy lets nothing through until it is fixed on the Host.')
+      // above the tab row
+      expect(alert.compareDocumentPosition(must('[data-testid="page-tabs"]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  })
+
+  it('marks the Feeds tab while a Feed is missing or its last fetch failed, in every tab', async () => {
+    const fine = Object.fromEntries(Object.entries(WATCHLIST.feeds).map(([name, f]) => [name, { ...f, present: true, error: null }]))
+    let feeds: Record<string, unknown> = { ...fine, 'newly-registered': { ...fine['newly-registered'], present: false } }
+    const { es } = await openApp('/watchlist', routes({ 'GET /watchlist': () => ok({ ...WATCHLIST, feeds }) }))
+    await waitFor(() => expect(must('[data-testid="tab-feeds-mark"]').getAttribute('aria-label')).toBe('A Feed is missing or could not be fetched'))
+    feeds = { ...fine, 'threat-intelligence': { ...fine['threat-intelligence'], error: 'HTTP 503' } }
+    es.emit('hello', { stream: 'y', resumed: false })
+    await settle()
+    expect($('[data-testid="tab-feeds-mark"]')).not.toBeNull()
+    feeds = fine
+    es.emit('hello', { stream: 'z', resumed: false })
+    await waitFor(() => expect($('[data-testid="tab-feeds-mark"]')).toBeNull())
+  })
+
+  it('keeps an entry typed in the Lists tab through a look at another tab', async () => {
+    await openApp('/watchlist?tab=lists', routes())
+    await type('[data-testid="watch-add-domain"]', 'exfil.example')
+    await openTab('check')
+    await openTab('lists')
+    expect((must('[data-testid="watch-add-domain"]') as HTMLInputElement).value).toBe('exfil.example')
+  })
+
   it('shows a failed read of the Watchlist once, at the hand-maintained list, not again at the Feeds', async () => {
-    await openApp('/watchlist', routes({ 'GET /watchlist': fail(502, 'action_failed') }))
+    await openApp('/watchlist?tab=lists', routes({ 'GET /watchlist': fail(502, 'action_failed') }))
     expect(must('[data-testid="hand-list-error"]').textContent).toContain('Could not read the Watchlist.')
+    await openTab('feeds')
     expect($('[data-testid="watchlist-feeds"] [data-read]')).toBeNull()
   })
 
   it('shows the command for the Host when a missing Watchlist would be created again', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=lists', routes({
       'GET /watchlist': ok({ ...WATCHLIST, entries: [], unreadable: '/etc/agentbox/watchlist.json missing' }),
       'POST /watchlist/entries': fail(409, 'watchlist_recreate_force_required', 'Creating the Watchlist again would let the proxy pass connections again',
         'Watchlist unreadable, the proxy lets nothing through: /etc/agentbox/watchlist.json is missing; agentbox watch-add with --force on the Host creates it again and so lets the proxy pass connections again. Creating it again only with --force'),
@@ -458,7 +517,7 @@ describe('Watchlist view', () => {
   })
 
   it('says when lowering a strong entry needs the Host', async () => {
-    await openApp('/watchlist', routes({ 'POST /watchlist/entries': fail(409, 'force_required') }))
+    await openApp('/watchlist?tab=lists', routes({ 'POST /watchlist/entries': fail(409, 'force_required') }))
     await type('[data-testid="watch-add-domain"]', 'webhook.site')
     await click('[data-testid="watch-add-submit"]')
     const refusal = must('[data-testid="watch-add-error"]')
@@ -471,7 +530,7 @@ describe('Watchlist view', () => {
   })
 
   it('lists the Legitimate domains, the built-in ones without actions', async () => {
-    await openApp('/watchlist', routes())
+    await openApp('/watchlist?tab=lists', routes())
     expect($$('[data-testid="legitimate-row"]').map(r => [r.dataset.domain, r.dataset.builtin])).toEqual([
       ['pnpm.io', 'false'],
       ['github.com', 'true'],
@@ -483,7 +542,7 @@ describe('Watchlist view', () => {
   })
 
   it('adds, annotates and removes a Legitimate domain', async () => {
-    const { api } = await openApp('/watchlist', routes({
+    const { api } = await openApp('/watchlist?tab=lists', routes({
       'POST /watchlist/legitimate': ok({ domain: 'mirror.example', builtin: false }),
       'PUT /watchlist/legitimate/pnpm.io/note': ok({}),
       'DELETE /watchlist/legitimate/pnpm.io': ok({}),
@@ -508,7 +567,7 @@ describe('Watchlist view', () => {
   })
 
   it('shows the command for the Host when a Legitimate domain would lift strong Signals', async () => {
-    await openApp('/watchlist', routes({ 'POST /watchlist/legitimate': fail(409, 'force_required') }))
+    await openApp('/watchlist?tab=lists', routes({ 'POST /watchlist/legitimate': fail(409, 'force_required') }))
     await type('[data-testid="legitimate-add-domain"]', 'npm-mirror.example')
     await click('[data-testid="legitimate-add-submit"]')
     const refusal = must('[data-testid="legitimate-add-error"]')
@@ -522,7 +581,7 @@ describe('Watchlist view', () => {
     const mirrors = '^mirror[0-9]+\\.vendor\\.example$'
     const ci = '^ci[0-9]+\\.builds\\.example$'
     const enc = encodeURIComponent
-    const { api } = await openApp('/watchlist', routes({
+    const { api } = await openApp('/watchlist?tab=lists', routes({
       'GET /watchlist': ok({ ...WATCHLIST, entries: [...WATCHLIST.entries,
         { domain: null, regex: drop, category: 'paste', strong: true, source: '', note: '', added: 1793700000, added_by: 'bewr' },
         { domain: null, regex: '-cdn.example', category: 'c2', strong: true, source: '', note: '', added: 1793700000, added_by: 'bewr' }] }),
@@ -558,7 +617,15 @@ describe('Watchlist view', () => {
     expect([match.dataset.match, match.textContent!.trim()]).toEqual(['true', 'It matches drop7.xyz.'])
     await click('[data-testid="watch-add-submit"]')
 
-    // a Harmless mark
+    // a Legitimate domain: it lifts only weak Signals, and says so
+    const legitimate = must('[data-testid="legitimate-add"]')
+    await click(legitimate.querySelector('[data-testid="entry-kind"] [data-kind="regex"]')!)
+    expect(legitimate.textContent).toContain('A Regex entry lifts only weak Signals')
+    await type('[data-testid="legitimate-add-regex"]', mirrors)
+    await click('[data-testid="legitimate-add-submit"]')
+
+    // a Harmless mark: in the Alerts tab
+    await openTab('alerts')
     const harmless = must('[data-testid="harmless"]')
     expect(withData('[data-testid="harmless-row"]', 'regex', ci).querySelector('[data-testid="entry-regex"]')).not.toBeNull()
     await click(harmless.querySelector('[data-testid="entry-kind"] [data-kind="regex"]')!)
@@ -567,18 +634,11 @@ describe('Watchlist view', () => {
     await click(withData('[data-testid="harmless-row"]', 'regex', ci).querySelector('[data-testid="harmless-remove"]')!)
     await click('[data-testid="confirm-action"]')
 
-    // a Legitimate domain: it lifts only weak Signals, and says so
-    const legitimate = must('[data-testid="legitimate-add"]')
-    await click(legitimate.querySelector('[data-testid="entry-kind"] [data-kind="regex"]')!)
-    expect(legitimate.textContent).toContain('A Regex entry lifts only weak Signals')
-    await type('[data-testid="legitimate-add-regex"]', mirrors)
-    await click('[data-testid="legitimate-add-submit"]')
-
     expect(changes(api.calls)).toEqual([
       { method: 'POST', path: '/watchlist/entries', body: { regex: drop, category: 'exfil' }, csrf: '1' },
+      { method: 'POST', path: '/watchlist/legitimate', body: { regex: mirrors }, csrf: '1' },
       { method: 'PUT', path: `/watchlist/harmless/regex?regex=${enc(ci)}`, body: undefined, csrf: '1' },
       { method: 'DELETE', path: `/watchlist/harmless/regex?regex=${enc(ci)}`, body: undefined, csrf: '1' },
-      { method: 'POST', path: '/watchlist/legitimate', body: { regex: mirrors }, csrf: '1' },
     ])
   })
 
@@ -604,7 +664,7 @@ describe('Watchlist view', () => {
   })
 
   it('names a Regex entry in the check of a domain', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=drop7.xyz': ok({
         ...CHECK, domain: 'drop7.xyz', harmless: '^drop[0-9]+\\.xyz$', harmless_regex: true, alert: false,
         signals: [{ signal: 'paste', strong: true, suppressed: true, reason: 'Watchlist: pattern ^drop[0-9]+\\.xyz$ (Vorfall)', code: 'watchlist-regex', params: { pattern: '^drop[0-9]+\\.xyz$', source: 'Vorfall' } }],
@@ -619,12 +679,94 @@ describe('Watchlist view', () => {
     expect($('[data-testid="check-unmark-harmless"]')).toBeNull()
   })
 
-  it('opens the check for an Alert\'s destination', async () => {
+  it('opens the check tab for an Alert\'s destination, filled in and checked, though that tab was never open', async () => {
     const { api } = await openApp('/watchlist', routes({ 'GET /watchlist/check?domain=npm-cache.example': ok(CHECK) }))
-    Element.prototype.scrollIntoView = () => {}
+    expect($('[data-testid="domain-check"]')).toBeNull()
     await click($$('[data-testid="alert-row"]')[0]!.querySelector('[data-testid="alert-check"]')!)
+    await waitFor(() => expect(must('[data-testid="tab-check"]').dataset.active).toBe('true'))
     expect(api.calls.some(c => c.path === '/watchlist/check?domain=npm-cache.example')).toBe(true)
     await waitFor(() => expect($('[data-testid="check-result"]')).not.toBeNull())
+    expect((must('[data-testid="check-input"]') as HTMLInputElement).value).toBe('npm-cache.example')
+    expect(new URL(location.href).searchParams.get('tab') ?? useRoute().query.tab).toBe('check')
+  })
+
+  it('checks another Alert\'s destination in the check tab that is open already, and keeps its state while another tab is open', async () => {
+    const { api } = await openApp('/watchlist', routes({
+      'GET /watchlist/check?domain=npm-cache.example': ok(CHECK),
+      'GET /watchlist/check?domain=169.254.169.254': ok({ ...CHECK, domain: '169.254.169.254', signals: [] }),
+    }))
+    await click($$('[data-testid="alert-row"]')[0]!.querySelector('[data-testid="alert-check"]')!)
+    await waitFor(() => expect($('[data-testid="check-result"]')).not.toBeNull())
+    // another tab: the check hides, it does not go
+    await openTab('alerts')
+    expect(must('[data-testid="domain-check"]').parentElement!.style.display).toBe('none')
+    await click($$('[data-testid="alert-row"]').find(r => r.dataset.domain === '169.254.169.254')!.querySelector('[data-testid="alert-check"]')!)
+    await waitFor(() => expect(must('[data-testid="check-result"]').textContent).toContain('169.254.169.254'))
+    expect((must('[data-testid="check-input"]') as HTMLInputElement).value).toBe('169.254.169.254')
+    await openTab('lists')
+    await openTab('check')
+    expect(must('[data-testid="check-result"]').textContent).toContain('169.254.169.254')
+    expect(api.calls.filter(c => c.path === '/watchlist/check?domain=169.254.169.254')).toHaveLength(1)
+  })
+})
+
+describe('Watchlist tabs', () => {
+  const labels = () => $$('[role="tab"]').map(t => t.textContent!.replace(/\s+/g, ' ').trim())
+
+  it('has the tabs Alerts, Check a domain, Lists, Feeds in this order, with the open Alerts counted, and opens Alerts first', async () => {
+    await openApp('/watchlist', routes())
+    expect(labels()).toEqual(['Alerts 2', 'Check a domain', 'Lists', 'Feeds'])
+    expect(must('[data-testid="tab-alerts"]').dataset.active).toBe('true')
+    expect(must('[data-testid="tab-alerts-count"]').textContent).toBe('2')
+    // Alerts and the Harmless marks together; nothing of the other tabs is mounted
+    const panel = must('[role="tabpanel"]')
+    expect(panel.getAttribute('aria-labelledby')).toBe('tab-alerts')
+    expect(panel.querySelector('[data-testid="alerts"]')).not.toBeNull()
+    expect(panel.querySelector('[data-testid="harmless"]')).not.toBeNull()
+    for (const id of ['domain-check', 'hand-list', 'legitimate', 'watchlist-feeds']) expect($(`[data-testid="${id}"]`), id).toBeNull()
+  })
+
+  it('opens the tab its address names, the others empty, and falls back to Alerts for an unknown one', async () => {
+    for (const [tab, shown] of [['check', 'domain-check'], ['lists', 'hand-list'], ['feeds', 'watchlist-feeds']] as const) {
+      await openApp(`/watchlist?tab=${tab}`, routes())
+      expect(must(`[data-testid="tab-${tab}"]`).dataset.active).toBe('true')
+      expect($(`[data-testid="${shown}"]`)).not.toBeNull()
+      expect($('[data-testid="alerts"]')).toBeNull()
+      unmountAll()
+    }
+    await openApp('/watchlist?tab=nonsense', routes())
+    expect(must('[data-testid="tab-alerts"]').dataset.active).toBe('true')
+  })
+
+  it('shows the Handlist, then the Legitimate domains, in the Lists tab', async () => {
+    await openApp('/watchlist?tab=lists', routes())
+    const panel = must('[data-testid="watchlist-lists"]')
+    expect(panel.querySelector('[data-testid="hand-list"]')).not.toBeNull()
+    expect(panel.querySelector('[data-testid="legitimate"]')).not.toBeNull()
+    // one under the other: each needs the page's width for its columns
+    expect(must('[data-testid="hand-list"]').compareDocumentPosition(must('[data-testid="legitimate"]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(panel.className).not.toContain('grid-cols')
+  })
+
+  it('counts the open Alerts also while another tab is open, from the copy the panel uses', async () => {
+    const { api, es } = await openApp('/watchlist?tab=feeds', routes())
+    expect(must('[data-testid="tab-alerts-count"]').textContent).toBe('2')
+    expect(api.calls.filter(c => c.path === '/vms/work/alerts')).toHaveLength(1)
+    // a live Alert makes the page read again: the count follows with the tab closed
+    es.emit('alert', { time: '2026-11-03T12:00:00Z', vm: 'work', domain: 'x.example', signals: ['young'] })
+    await waitFor(() => expect(api.calls.filter(c => c.path === '/vms/work/alerts')).toHaveLength(2))
+  })
+
+  it('shows no count when no Alert is open', async () => {
+    await openApp('/watchlist', routes({ 'GET /vms/work/alerts': ok([]), 'GET /vms/priv/alerts': ok([]) }))
+    expect($('[data-testid="tab-alerts-count"]')).toBeNull()
+    expect(labels()[0]).toBe('Alerts')
+  })
+
+  it('names its tabs in German', async () => {
+    await useNuxtApp().$i18n.setLocale('de')
+    await openApp('/watchlist', routes())
+    expect(labels()).toEqual(['Verdacht 2', 'Domain prüfen', 'Listen', 'Feeds'])
   })
 })
 
@@ -653,7 +795,7 @@ describe('Watchlist changes and their failures (#215)', () => {
   })
 
   it('a failed harmless mark from the check is a toast that stays', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=npm-cache.example': ok(CHECK),
       'PUT /watchlist/harmless/npm-cache.example': fail(502, 'action_failed', 'agentbox failed'),
     }))
@@ -720,7 +862,7 @@ describe('Watchlist changes: one at a time, every VM, the dialogs (#215)', () =>
   })
 
   it('marking from the check keeps the checked domain, whatever is typed meanwhile', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=npm-cache.example': ok(CHECK),
       'PUT /watchlist/harmless/npm-cache.example': ok({}),
     }))
@@ -733,7 +875,7 @@ describe('Watchlist changes: one at a time, every VM, the dialogs (#215)', () =>
 
   it('removes a mark from the check after asking; the check is read again on its Activity entry', async () => {
     let marked = true
-    const { api, es } = await openApp('/watchlist', routes({
+    const { api, es } = await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=githbu.com': () => ok({ ...CHECK, domain: 'githbu.com', harmless: marked ? 'githbu.com' : null, alert: !marked }),
       'DELETE /watchlist/harmless/githbu.com': () => { marked = false; return ok({}) },
     }))
@@ -753,7 +895,7 @@ describe('Watchlist changes: one at a time, every VM, the dialogs (#215)', () =>
   })
 
   it('a failed removal of a mark from the check shows in its dialog', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=check', routes({
       'GET /watchlist/check?domain=githbu.com': ok({ ...CHECK, domain: 'githbu.com', harmless: 'githbu.com', alert: false }),
       'DELETE /watchlist/harmless/githbu.com': fail(502, 'action_failed', 'agentbox failed'),
     }))
@@ -766,7 +908,7 @@ describe('Watchlist changes: one at a time, every VM, the dialogs (#215)', () =>
   })
 
   it('a refused note of a Watchlist entry and a failed removal of a Legitimate domain show in their dialogs', async () => {
-    await openApp('/watchlist', routes({
+    await openApp('/watchlist?tab=lists', routes({
       'PUT /watchlist/entries/jsonkeeper.com/note': fail(400, 'invalid_note', 'Bad note'),
       'DELETE /watchlist/legitimate/pnpm.io': fail(502, 'action_failed', 'agentbox failed'),
     }))
@@ -783,7 +925,7 @@ describe('Watchlist changes: one at a time, every VM, the dialogs (#215)', () =>
   })
 
   it('a Legitimate domain added is read again once, on its Activity entry', async () => {
-    const { api, es } = await openApp('/watchlist', routes({ 'POST /watchlist/legitimate': ok({ added: 1 }) }))
+    const { api, es } = await openApp('/watchlist?tab=lists', routes({ 'POST /watchlist/legitimate': ok({ added: 1 }) }))
     const reads = () => api.calls.filter(c => c.method === 'GET' && c.path === '/watchlist/legitimate').length
     await type('[data-testid="legitimate-add-domain"]', 'mirror.example')
     await click('[data-testid="legitimate-add-submit"]')

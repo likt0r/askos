@@ -152,15 +152,12 @@ function remove() {
           </p>
         </div>
         <span v-if="!d.builtin" class="flex shrink-0 gap-1">
-          <UTooltip :text="t('watchlist.legitimate.editNote')">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-pencil" :aria-label="t('watchlist.legitimate.editNote')" data-testid="legitimate-note-edit" @click="openDialog('note', d)" />
-          </UTooltip>
-          <UButton
+          <IconButton icon="i-lucide-pencil" size="sm" :label="t('watchlist.legitimate.editNote')" data-testid="legitimate-note-edit" @click="openDialog('note', d)" />
+          <IconButton
             color="error"
-            variant="ghost"
             size="sm"
             icon="i-lucide-trash-2"
-            :aria-label="t('watchlist.legitimate.removeOne', { domain: entryValue(d) })"
+            :label="t('watchlist.legitimate.removeOne', { domain: entryValue(d) })"
             data-testid="legitimate-remove"
             @click="openDialog('remove', d)"
           />

@@ -48,8 +48,9 @@ const rows = (wrapper: Page['wrapper'], name = 'base') =>
   wrapper.find(`[data-testid="image-card"][data-image="${name}"]`).findAll('[data-testid="build-row"]')
 const card = (wrapper: Page['wrapper'], name = 'base') => wrapper.find(`[data-testid="image-card"][data-image="${name}"]`)
 
-async function openSystem(routes: Record<string, unknown> = {}) {
-  return openPage('/system', { 'GET /images': ok(IMAGES), ...routes } as never)
+// a tab opens by its address; Images is the one most of these tests need
+async function openSystem(routes: Record<string, unknown> = {}, tab = 'images') {
+  return openPage(`/system?tab=${tab}`, { 'GET /images': ok(IMAGES), ...routes } as never)
 }
 
 describe('Images and Builds (units)', () => {
@@ -777,13 +778,13 @@ describe('System page: services', () => {
   }
 
   it('says so until the first services event', async () => {
-    const { wrapper } = await openSystem()
+    const { wrapper } = await openSystem({}, 'services')
     expect(wrapper.find('[data-testid="services-unknown"]').text()).toContain('not known yet')
     expect(wrapper.findAll('[data-testid="service-row"]')).toHaveLength(0)
   })
 
   it('lists a failed unit first and highlighted, with a count', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', {
       units: [
         unit('agentbox-allowlist.service', 'running'),
@@ -806,7 +807,7 @@ describe('System page: services', () => {
   })
 
   it('shows no failure badge when every unit runs, and updates on the next event', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', { units: [unit('a.service', 'failed')] })
     await flushPromises()
     expect(wrapper.find('[data-testid="services-failed"]').exists()).toBe(true)
@@ -817,7 +818,7 @@ describe('System page: services', () => {
   })
 
   it('says for as long as build_vm is off that Builds run as root on the Host (ADR 0025)', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     const message = 'Builds run as root on the Host (the Setting build_vm is off): their code reaches root on the Host. sudo agentbox set-settings build_vm=true runs them in throwaway build VMs'
     es.emit('services', { units: [unit('a.service', 'running')], warnings: [{ code: 'builds_on_host', message }] })
     await flushPromises()
@@ -840,7 +841,7 @@ describe('System page: services', () => {
   })
 
   it('warns while the timer of the Maintenance window is missing, in the user\'s language', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     const message = 'The timer of the Maintenance window (agentbox-maintenance.timer) is missing: sudo agentbox regenerate creates it'
     es.emit('services', { units: [unit('agentbox-feeds.timer', 'running')], warnings: [{ code: 'maintenance_timer_missing', message }] })
     await flushPromises()
@@ -861,14 +862,14 @@ describe('System page: services', () => {
   })
 
   it('treats a malformed services event as not known', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', { units: 'nope' })
     await flushPromises()
     expect(wrapper.find('[data-testid="services-unknown"]').exists()).toBe(true)
   })
 
   it('shows a service under the timer or socket that starts it, waiting while it is inactive', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', {
       units: [
         unit('agentbox-feeds.service', 'stopped', { sub: 'dead', triggered_by: ['agentbox-feeds.timer'] }),
@@ -916,7 +917,7 @@ describe('System page: services', () => {
   })
 
   it('shows a stopping unit as neither running nor failed, and not as waiting', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', {
       units: [
         unit('agentbox-build@base.service', 'stopping', { sub: 'stop-sigterm', triggered_by: ['agentbox-maintenance.timer'] }),
@@ -937,7 +938,7 @@ describe('System page: services', () => {
   })
 
   it('takes the state from the backend, not from systemd\'s words', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', { units: [unit('a.service', 'failed', { active: 'active', sub: 'running' })] })
     await flushPromises()
     expect(wrapper.find('[data-testid="service-row"]').attributes('data-color')).toBe('error')
@@ -945,7 +946,7 @@ describe('System page: services', () => {
   })
 
   it('names the wait in German, also when the trigger is not listed', async () => {
-    const { wrapper, es } = await openSystem()
+    const { wrapper, es } = await openSystem({}, 'services')
     es.emit('services', {
       units: [
         unit('agentbox-feeds.service', 'stopped', { sub: 'dead', triggered_by: ['agentbox-feeds.timer'] }),
@@ -1019,13 +1020,87 @@ describe('System page: Host reboot', () => {
 describe('System page: structure and language', () => {
   useFreshApp()
 
-  it('shows the GitHub App section between Images and services', async () => {
-    const { wrapper } = await openSystem()
-    const order = wrapper.findAll('[data-testid="system-page"] > *').map(el => el.attributes('data-testid'))
-    const images = order.indexOf('system-images')
-    expect(images).toBeGreaterThanOrEqual(0)
-    expect(order[images + 1]).toBe('github-app')
-    expect(order[images + 2]).toBe('system-services')
+  const labels = (wrapper: Page['wrapper']) => wrapper.findAll('[role="tab"]').map(t => t.text().replace(/\s+/g, ' ').trim())
+  const panel = (wrapper: Page['wrapper']) => wrapper.find('[role="tabpanel"]:not([style*="display: none"])')
+
+  it('has the tabs Host, Images and Builds, GitHub App, Services in this order, Host open by default', async () => {
+    const { wrapper } = await openSystem({}, 'host')
+    expect(labels(wrapper)).toEqual(['Host', 'Images and Builds', 'GitHub App', 'Services'])
+    expect(wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
+    expect(wrapper.find('[data-testid="system-host"]').attributes('aria-labelledby')).toBe('tab-host')
+    expect(wrapper.find('[data-testid="system-images"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="github-app"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(false)
+    // without an address the first tab opens too
+    const bare = await openPage('/system', { 'GET /images': ok(IMAGES) } as never)
+    expect(bare.wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
+  })
+
+  it('opens the tab its address names, and an unknown one falls back to Host', async () => {
+    for (const [tab, testid] of [['images', 'system-images'], ['github', 'github-app'], ['services', 'system-services']] as const) {
+      const { wrapper } = await openSystem({ 'GET /github-app': ok({ apps: [], installations: [], missing: [] }) }, tab)
+      expect(wrapper.find(`[data-testid="tab-${tab}"]`).attributes('data-active')).toBe('true')
+      expect(wrapper.find(`[data-testid="${testid}"]`).exists()).toBe(true)
+      wrapper.unmount()
+    }
+    const { wrapper } = await openSystem({}, 'nonsense')
+    expect(wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
+    expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(true)
+  })
+
+  it('switches tabs in place and keeps the Images tab mounted once opened', async () => {
+    const { wrapper } = await openSystem({}, 'host')
+    await wrapper.find('[data-testid="tab-images"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-images"]').exists()).toBe(true))
+    expect(useRoute().query.tab).toBe('images')
+    await wrapper.find('[data-testid="tab-services"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(true))
+    // Images hides (its Build log would go on running), Host and Services follow what is open
+    expect(wrapper.find('[data-testid="system-images"]').element.parentElement!.style.display).toBe('none')
+    expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="tab-host"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(true))
+    expect(useRoute().query.tab).toBeUndefined()
+    expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(false)
+    expect(panel(wrapper).attributes('data-testid')).toBe('system-host')
+  })
+
+  it('marks the Services tab while a unit failed, by the count of its badge, and not otherwise', async () => {
+    const { wrapper, es } = await openSystem({}, 'host')
+    expect(wrapper.find('[data-testid="tab-services-mark"]').exists()).toBe(false)
+    es.emit('services', { units: [
+      { unit: 'a.service', load: 'loaded', active: 'failed', sub: 'failed', description: 'a', state: 'failed', text: 'failed' },
+      { unit: 'b.service', load: 'loaded', active: 'active', sub: 'running', description: 'b', state: 'running', text: 'active (running)' },
+    ] })
+    await flushPromises()
+    const mark = wrapper.find('[data-testid="tab-services-mark"]')
+    expect(mark.attributes('aria-label')).toBe('1 not running')
+    await wrapper.find('[data-testid="tab-services"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="services-failed"]').text()).toBe('1 not running'))
+    es.emit('services', { units: [{ unit: 'a.service', load: 'loaded', active: 'active', sub: 'running', description: 'a', state: 'running', text: 'active (running)' }] })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="tab-services-mark"]').exists()).toBe(false)
+  })
+
+  it('shows the Host reboot notice and the Host\'s warnings above the tabs, in every tab', async () => {
+    const { wrapper, es } = await openSystem({ 'GET /github-app': ok({ apps: [], installations: [], missing: [] }) }, 'host')
+    es.emit('host-reboot', { needed: true, packages: ['kernel-core'], checked: '2026-11-03T06:00:00Z' })
+    es.emit('services', { units: [], warnings: [
+      { code: 'builds_on_host', message: 'Builds run as root on the Host' },
+      { code: 'something_new', message: 'Something is missing' },
+    ] })
+    await flushPromises()
+    for (const tab of ['host', 'images', 'github', 'services']) {
+      await wrapper.find(`[data-testid="tab-${tab}"]`).trigger('click')
+      await vi.waitFor(() => expect(wrapper.find(`[data-testid="tab-${tab}"]`).attributes('data-active')).toBe('true'))
+      const order = wrapper.findAll('[data-testid="system-page"] > *').map(el => el.attributes('data-testid') ?? el.attributes('role'))
+      expect(wrapper.find('[data-testid="system-reboot"]').attributes('data-needed'), tab).toBe('true')
+      expect(wrapper.findAll('[data-testid="services-warning"]').map(w => w.attributes('data-code')), tab).toEqual(['builds_on_host', 'something_new'])
+      // above the tab row, not inside a tab's panel
+      expect(order.indexOf('system-reboot'), tab).toBeLessThan(order.indexOf('services-warning'))
+      expect(wrapper.find('[role="tabpanel"] [data-testid="services-warning"]').exists(), tab).toBe(false)
+      expect(wrapper.find('[data-testid="page-tabs"]').element.compareDocumentPosition(wrapper.find('[data-testid="services-warning"]').element) & Node.DOCUMENT_POSITION_PRECEDING, tab).toBeTruthy()
+    }
   })
 
   it('uses only bundled lucide icons and no inline style attribute', async () => {
@@ -1054,7 +1129,7 @@ describe('System page: structure and language', () => {
     expect(text).toContain('Gescheitert')
     expect(text).toContain('Neustart')
     expect(text).toContain('Passphrase')
-    expect(text).toContain('1 laufen nicht')
+    expect(wrapper.find('[data-testid="tab-services-mark"]').attributes('aria-label')).toBe('1 läuft nicht')
     expect(text).toContain('Neu bauen')
     expect(text).not.toContain('Images and Builds')
     expect(text).not.toContain('Rejected')

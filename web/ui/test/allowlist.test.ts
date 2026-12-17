@@ -63,6 +63,27 @@ describe('Allowlist view', () => {
     expect(old.querySelector('[data-testid="entry-uses"]')!.textContent).toBe('uses unknown')
   })
 
+  it('puts the count and the actions into the top bar, and keeps the filter and the intro above the list', async () => {
+    let reads = 0
+    await openApp('/allowlist', { 'GET /allowlist': () => { reads++; return ok(entries()) } })
+    const bar = must('#page-bar-info')
+    expect(bar.querySelector('[data-testid="allowlist-count"]')!.textContent).toContain('3 entries · 2 temporary')
+    const actions = must('#page-bar-actions')
+    expect(actions.querySelector('[data-testid="allowlist-add-open"]')!.textContent).toContain('Add entry')
+    const refresh = actions.querySelector<HTMLElement>('[data-testid="allowlist-refresh"]')!
+    expect(refresh.getAttribute('aria-label')).toBe('Refresh')
+    // none of them is in the page any more; the filter and the intro are
+    const page = must('main')
+    expect(page.querySelector('[data-testid="allowlist-count"], [data-testid="allowlist-add-open"], [data-testid="allowlist-refresh"]')).toBeNull()
+    expect(page.querySelector('[data-testid="allowlist-filter"]')).not.toBeNull()
+    expect(page.textContent).toContain('Domains the VMs may reach')
+    const first = page.querySelector('[data-testid="allowlist-entry"]')!
+    expect(page.querySelector('[data-testid="allowlist-filter"]')!.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await click('[data-testid="allowlist-refresh"]')
+    await settle()
+    expect(reads).toBe(2)
+  })
+
   it('filters by VM through the query', async () => {
     const { api } = await openApp('/allowlist?vm=work', { 'GET /allowlist?vm=work': ok(entries().slice(0, 2)) })
     expect(api.calls.filter(c => c.path.startsWith('/allowlist')).map(c => c.path)).toEqual(['/allowlist?vm=work'])

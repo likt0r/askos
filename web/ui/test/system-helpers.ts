@@ -12,6 +12,11 @@ import { fakeApi, FakeEventSource, SIGNED_IN } from './fakes'
 
 type Routes = Parameters<typeof fakeApi>[0]
 
+// The app is attached to the document, and taken out of it after the test: a page puts its facts and
+// actions into the shell's top bar by Teleport to an id, which the document must find (and find
+// only once).
+const mounted: { host: HTMLElement }[] = []
+
 export function useFreshApp() {
   beforeEach(async () => {
     resetSessionForTests()
@@ -24,6 +29,12 @@ export function useFreshApp() {
     await useNuxtApp().$i18n.setLocale('en')
   })
   afterEach(() => {
+    while (mounted.length) {
+      // not unmounted (as before): unmounting an app here breaks the next one (Nuxt UI's shared
+      // keyboard state goes with the first). It only leaves the document, so the next one's
+      // top bar is the first
+      mounted.pop()!.host.remove()
+    }
     resetLiveForTests()
     resetSessionForTests()
   })
@@ -31,7 +42,10 @@ export function useFreshApp() {
 
 export async function openPage(route: string, routes: Routes = {}) {
   const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /version': { status: 200, body: { api: 1, version: 'aaaa', ui: 'nuxt', installed: null } }, ...routes })
-  const wrapper = await mountSuspended(App, { route })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const wrapper = await mountSuspended(App, { route, attachTo: host })
+  mounted.push({ host })
   await flushPromises()
   const es = FakeEventSource.last
   es.emit('hello', { stream: 'abcd1234', resumed: false })

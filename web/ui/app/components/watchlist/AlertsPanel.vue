@@ -3,11 +3,8 @@
 // ones first; mark one destination's or a whole VM's as seen. The resource `alerts`, one copy per
 // VM: a VM's `alert` events, its Alerts marked seen and a change of the Harmless marks read it
 // again (the resources module's rows).
-import type { AlertGroup, VmAlert } from '~/utils/access'
-
 const emit = defineEmits<{ check: [domain: string] }>()
 const { t } = useI18n()
-const { vms, loaded: vmsLoaded } = useVms()
 const when = useWhen()
 const now = useNow(30000)
 
@@ -16,21 +13,7 @@ const busy = ref<string | null>(null)
 // a button's change: its failure is a toast; the list is read again on its Activity entry
 const seen = useChange('markSeen', { failed: () => t('watchlist.alerts.markSeenFailed') })
 
-const vmNames = computed(() => vms.value.map(v => v.name))
-const each = useResourceEach('alerts', { params: () => vmNames.value.map(vm => ({ vm })) })
-const alerts = computed<VmAlert[]>(() => each.value.flatMap((r) => {
-  const vm = (r.params as { vm: string }).vm
-  const groups = r.data.value
-  return (Array.isArray(groups) ? groups : []).map((a: AlertGroup) => ({ ...a, vm }))
-}))
-// the VM list is known and every VM's Alerts were read (or could not be) once; a VM that comes
-// later is read while the others stay on screen
-const everyRead = computed(() => each.value.every(r => !r.loading.value))
-const readOnce = ref(false)
-watch(everyRead, (all) => { if (all && vmsLoaded.value) readOnce.value = true }, { immediate: true })
-const loaded = computed(() => vmsLoaded.value && (readOnce.value || everyRead.value))
-const loading = computed(() => each.value.some(r => r.fetching.value))
-const unseen = computed(() => alerts.value.filter(a => !a.seen))
+const { each, alerts, loaded, loading, unseen } = useAlerts()
 const shown = computed(() => {
   const list = onlyNew.value ? unseen.value : alerts.value
   return [...list].sort((a, b) => Number(a.seen) - Number(b.seen) || b.last - a.last)
@@ -63,9 +46,6 @@ async function markAllSeen() {
 <template>
   <section class="space-y-3" data-testid="alerts">
     <div class="flex flex-wrap items-center gap-2">
-      <h3 class="font-medium text-highlighted">
-        {{ t('watchlist.alerts.title') }}
-      </h3>
       <UBadge v-if="unseen.length" color="error" variant="solid" size="sm" :label="t('watchlist.alerts.new', unseen.length)" data-testid="alerts-new" />
       <span class="flex-1" />
       <USwitch v-model="onlyNew" size="sm" :label="t('watchlist.alerts.onlyNew')" />
@@ -80,7 +60,7 @@ async function markAllSeen() {
         data-testid="alerts-all-seen"
         @click="markAllSeen"
       />
-      <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-refresh-cw" :loading="loading" :aria-label="t('access.common.refresh')" @click="load" />
+      <IconButton icon="i-lucide-refresh-cw" size="sm" :loading="loading" :label="t('access.common.refresh')" @click="load" />
     </div>
     <p class="text-sm text-muted">
       {{ t('watchlist.alerts.intro') }}
@@ -106,7 +86,7 @@ async function markAllSeen() {
       >
         <div class="min-w-0 flex-1 space-y-1">
           <div class="flex flex-wrap items-center gap-2">
-            <UIcon v-if="!a.seen" name="i-lucide-bell" class="size-4 text-error" :aria-label="t('watchlist.alerts.unseen')" />
+            <InfoTip v-if="!a.seen" :text="t('watchlist.alerts.unseen')" data-testid="alert-unseen"><UIcon name="i-lucide-bell" class="size-4 text-error" /></InfoTip>
             <span class="break-all font-mono text-sm text-highlighted">{{ a.domain }}</span>
             <UBadge color="neutral" variant="subtle" size="sm" :label="a.vm" />
             <WatchlistSignalBadges :names="a.tags" />

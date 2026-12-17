@@ -48,7 +48,7 @@ function containerfile(name: string, over: Record<string, unknown> = {}) {
 }
 
 async function openSystem(images: unknown, routes: Record<string, unknown> = {}) {
-  return openPage('/system', { 'GET /images': ok(images), ...routes } as never)
+  return openPage('/system?tab=images', { 'GET /images': ok(images), ...routes } as never)
 }
 
 const card = (wrapper: Wrapper, name: string) => wrapper.find(`[data-testid="image-card"][data-image="${name}"]`)

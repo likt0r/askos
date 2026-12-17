@@ -4,13 +4,19 @@
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { watch } from 'vue'
+import { defineComponent, h, watch } from 'vue'
+import { UApp } from '#components'
 import App from '~/app.vue'
 import LanguageSwitch from '~/components/LanguageSwitch.vue'
 import { resetSessionForTests, useSession } from '~/composables/useSession'
 import { forgetLanguage, LANGUAGE_KEY, pickLanguage, storedLanguage, storeLanguage, type Language } from '~/utils/language'
 import { fakeApi, SIGNED_OUT } from './fakes'
 import { ok, openPage, useFreshApp } from './system-helpers'
+
+/** The switch under UApp, as in the app: its tooltips need UApp's provider. */
+function mountSwitch(collapsed?: boolean) {
+  return mountSuspended(defineComponent({ setup: () => () => h(UApp, null, { default: () => h(LanguageSwitch, { collapsed }) }) }))
+}
 
 /** GET or POST /session of a signed-in browser, with the Setting as the backend reads it. */
 function session(defaultLanguage?: unknown) {
@@ -108,7 +114,7 @@ describe('language switch', () => {
 
   it('switches the UI and remembers the choice', async () => {
     fakeApi({ 'GET /session': SIGNED_OUT })
-    const wrapper = await mountSuspended(LanguageSwitch, { props: { collapsed: true } })
+    const wrapper = await mountSwitch(true)
     await flushPromises()
     const { t, locale } = useNuxtApp().$i18n
     expect(t('nav.settings')).toBe('Settings')
@@ -126,12 +132,12 @@ describe('language switch', () => {
 
   it('offers Automatic once a language was chosen; signed out it goes back to the browser', async () => {
     fakeApi({ 'GET /session': SIGNED_OUT })
-    const first = await mountSuspended(LanguageSwitch, { props: { collapsed: true } })
+    const first = await mountSwitch(true)
     await flushPromises()
     expect(first.find('[data-testid="language-auto"]').exists()).toBe(false)     // nothing chosen yet
 
     await chosenBefore('de')
-    const wrapper = await mountSuspended(LanguageSwitch, { props: { collapsed: true } })
+    const wrapper = await mountSwitch(true)
     await flushPromises()
     const auto = wrapper.find('[data-testid="language-auto"]')
     expect(auto.exists()).toBe(true)
@@ -147,7 +153,7 @@ describe('language switch', () => {
     fakeApi({ 'GET /session': session('de') })
     await useSession().refresh()
     await chosenBefore('en')
-    const wrapper = await mountSuspended(LanguageSwitch, { props: { collapsed: true } })
+    const wrapper = await mountSwitch(true)
     await flushPromises()
     expect(useNuxtApp().$i18n.locale.value).toBe('en')       // the choice wins over the default
     await wrapper.find('[data-testid="language-auto"]').trigger('click')
@@ -158,7 +164,7 @@ describe('language switch', () => {
 
   it('shows Automatic in the expanded switch while nothing was chosen, else the language', async () => {
     fakeApi({ 'GET /session': SIGNED_OUT })
-    const automatic = await mountSuspended(LanguageSwitch)
+    const automatic = await mountSwitch()
     await flushPromises()
     expect(automatic.find('[data-testid="language-switch"]').text()).toContain('Automatic')
     await useNuxtApp().$i18n.setLocale('de')
@@ -166,7 +172,7 @@ describe('language switch', () => {
     expect(automatic.find('[data-testid="language-switch"]').text()).toContain('Automatisch')
 
     await chosenBefore('de')
-    const chosen = await mountSuspended(LanguageSwitch)
+    const chosen = await mountSwitch()
     await flushPromises()
     expect(chosen.find('[data-testid="language-switch"]').text()).toContain('Deutsch')
     expect(chosen.find('[data-testid="language-switch"]').text()).not.toContain('Automatisch')
