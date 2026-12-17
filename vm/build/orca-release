@@ -15,8 +15,8 @@ orca_rules, ORCA_RULES); main does not run then, and loading must do nothing els
   orca-release runtime ORCA DEST
       the Node runtime of Orca's server, which Orca otherwise downloads itself at first start,
       the same way: the archive from nodejs.org that the installed Orca specifies under ORCA
-      (resources/app.asar.unpacked/out/shared/node-runtime/node-runtime-pin.js),
-      checked against the SHA-256 there, from it bin/node, checked against the SHA-256 there and in
+      (in its server launcher resources/orcad-template/orcad.js), checked against the
+      SHA-256 there, from it bin/node, checked against the size and SHA-256 there and in
       Orca's template (orcad-template/targets/linux-<arch>-glibc/.runtime-node). Puts it at
       DEST/node-<SHA-256>/bin/node, where guest-setup picks it up for the agent.
   orca-release arch rpm|node|temurin
@@ -54,14 +54,15 @@ MAX_NODE_ARCHIVE = 200 << 20          # as in Orca (maxArchiveBytes)
 # an architecture as platform.machine() and rpm's %_arch name it: {what: its name there} for
 # Orca's RPM (rpm), Node's archives and Orca's targets (node), the Temurin JDK (temurin)
 ARCHES = {"x86_64": {"rpm": "x86_64", "node": "x64", "temurin": "x64"}}
-# tsc's output of Orca's src/shared/node-runtime/node-runtime-pin.ts, beside app.asar
-PIN_FILE = "resources/app.asar.unpacked/out/shared/node-runtime/node-runtime-pin.js"
+# Orca's server launcher, esbuild's minified bundle, with Orca's Node runtime pin
+# (src/shared/node-runtime/node-runtime-pin.ts) inlined: NODE_RUNTIME_PIN as {version:"…",electron:…}
+PIN_FILE = "resources/orcad-template/orcad.js"
 MAX_PIN_FILE = 1 << 20
-PIN_VERSION = re.compile(r"\bNODE_RUNTIME_PIN\s*=\s*\{\s*version:\s*['\"]([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})['\"]")
-# what follows the quoted target in PIN_FILE (pin_of)
+PIN_VERSION = re.compile(r"\{\s*version:\s*['\"]([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})['\"],\s*electron:")
+# what follows the quoted target in PIN_FILE (pin_of); esbuild writes a size like 122586000 as 122586e3
 PIN_ASSET = (r"\s*:\s*\{\s*source:\s*['\"]([a-z]+)['\"],\s*archive:\s*['\"]([^'\"\s]{1,100})['\"],\s*"
              r"archiveSha256:\s*['\"]([0-9a-f]{64})['\"],\s*executableSha256:\s*['\"]([0-9a-f]{64})['\"],\s*"
-             r"executableSize:\s*([0-9]{1,12})\s*\}")
+             r"executableSize:\s*([0-9]{1,12})(?:e([0-9]{1,2}))?\s*\}")
 CURL = ["curl", "-q", "-sS", "--connect-timeout", "30", "--proto", "=https", "--proto-redir", "=https",
         "-H", "User-Agent: agentbox-build"]
 
@@ -365,13 +366,13 @@ def pin_of(orca):
     assets = re.findall(r"['\"]" + re.escape(name) + r"['\"]" + PIN_ASSET, text)
     if len(versions) != 1 or len(assets) != 1:
         raise Failed(f"{PIN_FILE}: Node version or archive for {name} not found (or not unique)")
-    version, (source, archive, archive_sha, executable_sha, size) = versions[0], assets[0]
+    version, (source, archive, archive_sha, executable_sha, digits, exponent) = versions[0], assets[0]
     if source != "official" or archive != f"node-v{version}-linux-{arch('node')}.tar.gz":
         raise Failed(f"{PIN_FILE}: unexpected source {source} or archive {archive} for Node {version}")
     marker = _read(os.path.join(orca, marker_file), 1024).strip()
     if marker != executable_sha:
         raise Failed(f"{marker_file} names {marker[:64]!r}, {PIN_FILE} {executable_sha}")
-    return version, archive, archive_sha, executable_sha, int(size)
+    return version, archive, archive_sha, executable_sha, int(digits) * 10 ** int(exponent or 0)
 
 
 def runtime(orca, dest):

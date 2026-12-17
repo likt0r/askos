@@ -97,66 +97,31 @@ RELEASES = [
 ]
 
 
-PIN = "resources/app.asar.unpacked/out/shared/node-runtime/node-runtime-pin.js"     # as Orca 1.4.261 has it
+PIN = "resources/orcad-template/orcad.js"     # Orca's server launcher, as Orca 1.4.313 has it
 
 
 def pin_file(archive_sha, executable_sha, size, source="official", archive=NODE_ARCHIVE, version=NODE, extra=""):
-    """PIN as Orca 1.4 ships it (tsc's output)."""
-    return f"""\"use strict";
-/** Pinned external Node runtime (docs/reference/node-runtime-design.html D1). */
-Object.defineProperty(exports, "__esModule", {{ value: true }});
-exports.SERVER_TARGETS = [
-    'darwin-arm64',
-    'linux-x64-glibc',
-    'linux-x64-musl'
-];
-exports.COMPAT_SERVER_TARGET_BASES = {{
-    'linux-x64-glibc217': 'linux-x64-glibc'
-}};
-// @generated-begin by config/scripts/update-node-runtime-pin.mjs
-exports.NODE_RUNTIME_PIN = {{
-    version: '{version}',
-    electron: '43.8.1',
-    napi: 10,
-    headers: {{
-        file: 'node-v{version}-headers.tar.gz',
-        sha256: '322e0a27db9088093ab8347bdc8c7e0aaa21dc9ed548390bf06b394494c09267'
-    }}
-}};
-exports.NODE_RUNTIME_ASSETS = {{
-    'linux-arm64-glibc': {{
-        source: 'official',
-        archive: 'node-v{version}-linux-arm64.tar.gz',
-        archiveSha256: '33c37be234ba8bee041961047b19160f4d7d0f164e8e246f78bdd10feff148b3',
-        executableSha256: 'c8c5721679d8d1a09e9987e345d5f9a64899bb85f7a384783ba8a93e6e62348a',
-        executableSize: 123377224
-    }},
-    'linux-x64-glibc': {{
-        source: '{source}',
-        archive: '{archive}',
-        archiveSha256: '{archive_sha}',
-        executableSha256: '{executable_sha}',
-        executableSize: {size}
-    }},{extra}
-    'linux-x64-musl': {{
-        source: 'official',
-        archive: 'node-v{version}-linux-x64-musl.tar.gz',
-        archiveSha256: '9b250d29d6ab8ae38dd23019e2c04a6d6b2916ab1dad721c5f6e1da2b2901c6a',
-        executableSha256: '569128f3066ac7be59b10b9a0adef708def642ee37cbf9d560a9bdb68f872108',
-        executableSize: 132485920
-    }}
-}};
-exports.NODE_RUNTIME_COMPAT_ASSETS = {{
-    'linux-x64-glibc217': {{
-        source: 'unofficial',
-        archive: 'node-v{version}-linux-x64-glibc-217.tar.gz',
-        archiveSha256: '422ddeec2c08902a34ef80ae25de388c7b7e2920763030a5262d56b10675c570',
-        executableSha256: '6ecc984d4bd0ff3012e91efa39eaf5f7e519037d5b1cbab8a6e1bb5c7914e18a',
-        executableSize: 139795880
-    }}
-}};
-// @generated-end
-"""
+    """PIN as Orca 1.4 ships it: esbuild's minified bundle, with Orca's Node runtime pin
+    (src/shared/node-runtime/node-runtime-pin.ts) inlined; `size` as esbuild prints it."""
+    return (
+        'var __orcadModuleUrl = require("node:url").pathToFileURL(__filename).href;\n'
+        'var Qr=Object.create;var At=Object.defineProperty;'
+        'var Co=["darwin-arm64","linux-x64-glibc","linux-x64-musl"],yo=["linux-x64-glibc217"];'
+        f'var Y={{version:"{version}",electron:"45.6.1",napi:10,headers:{{file:"node-v{version}-headers.tar.gz",'
+        'sha256:"bc93bde109befc916a62348caae708a48f9550150d786398fea2d773607c18da"}},'
+        f'Po={{"linux-arm64-glibc":{{source:"official",archive:"node-v{version}-linux-arm64.tar.gz",'
+        'archiveSha256:"261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8",'
+        'executableSha256:"8f9c2a55879e9705cb285b6cdd649d95df642c6720f052cb30f300d2677da99f",executableSize:123446736},'
+        f'"linux-x64-glibc":{{source:"{source}",archive:"{archive}",archiveSha256:"{archive_sha}",'
+        f'executableSha256:"{executable_sha}",executableSize:{size}}},{extra}'
+        f'"linux-x64-musl":{{source:"official",archive:"node-v{version}-linux-x64-musl.tar.gz",'
+        'archiveSha256:"9b250d29d6ab8ae38dd23019e2c04a6d6b2916ab1dad721c5f6e1da2b2901c6a",'
+        'executableSha256:"569128f3066ac7be59b10b9a0adef708def642ee37cbf9d560a9bdb68f872108",executableSize:1328e5}},'
+        f'Lo={{"linux-x64-glibc217":{{source:"unofficial",archive:"node-v{version}-linux-x64-glibc-217.tar.gz",'
+        'archiveSha256:"422ddeec2c08902a34ef80ae25de388c7b7e2920763030a5262d56b10675c570",'
+        'executableSha256:"6ecc984d4bd0ff3012e91efa39eaf5f7e519037d5b1cbab8a6e1bb5c7914e18a",executableSize:139795880}};'
+        'function Fr(e){if(yo.some(t=>t===e))return Lo[e];let t=Co.find(r=>r===e);return t?Po[t]:void 0}\n'
+    )
 
 
 class ScriptTest(unittest.TestCase):
@@ -518,16 +483,27 @@ class RuntimeTest(ScriptTest):
         self.pin(size=len(self.node) + 1)
         self.failed(self.runtime(), "is not a file of")
 
+    def test_a_size_esbuild_shortens_is_read(self):
+        self.node = b"\x7fELF" + b"n" * 1996
+        self.archive = self.tarball({f"node-v{NODE}-linux-x64/bin/node": self.node})
+        self.pin(size="2e3")
+        r = self.runtime()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), [f"node-{self.sha(self.node)}/bin/node"])
+        self.pin(size="3e3")
+        self.failed(self.runtime(), "is not a file of 3000 bytes")
+
     def test_a_pin_it_cannot_read_unambiguously_fails(self):
+        twin = ('"linux-x64-glibc":{source:"official",archive:"%s",archiveSha256:"%s",executableSha256:"%s",'
+                'executableSize:1},' % (NODE_ARCHIVE, "3" * 64, "4" * 64))
         for kwargs in ({"source": "unofficial"}, {"archive": "node-v24.22.1-linux-x64.tar.xz"},
-                       {"archive": f"node-v{NODE}-linux-x64.tar.gz/../../x"}, {"version": "24.22"},
-                       {"extra": pin_file("3" * 64, "4" * 64, 1).split("exports.NODE_RUNTIME_ASSETS = {")[1]
-                                 .split("    'linux-x64-musl'")[0].rstrip(",")}):
+                       {"archive": f"node-v{NODE}-linux-x64.tar.gz/../../x"},
+                       {"version": "24.22"}, {"size": "12.5e3"}, {"extra": twin}):
             with self.subTest(kwargs=kwargs):
                 self.pin(**kwargs)
                 r = self.runtime()
                 self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertIn("node-runtime-pin.js", r.stderr)
+                self.assertIn(PIN, r.stderr)
         os.remove(os.path.join(self.orca, PIN))
         self.failed(self.runtime(), f"no {PIN}, where Orca keeps its Node runtime pin")
         self.assertEqual(self.calls(), [])
