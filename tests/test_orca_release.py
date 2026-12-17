@@ -492,18 +492,26 @@ class RuntimeTest(ScriptTest):
         self.assertEqual(self.installed(), [f"node-{self.sha(self.node)}/bin/node"])
         self.pin(size="3e3")
         self.failed(self.runtime(), "is not a file of 3000 bytes")
+        self.pin(size="1e99")
+        r = self.runtime()
+        self.failed(r, "is not a file of 1" + "0" * 99 + " bytes")
+        self.assertNotIn(PIN, r.stderr)
 
     def test_a_pin_it_cannot_read_unambiguously_fails(self):
         twin = ('"linux-x64-glibc":{source:"official",archive:"%s",archiveSha256:"%s",executableSha256:"%s",'
                 'executableSize:1},' % (NODE_ARCHIVE, "3" * 64, "4" * 64))
+        second_version = '"linux-x64-musl-pin":{version:"24.22.1",electron:"45.6.1"},'
         for kwargs in ({"source": "unofficial"}, {"archive": "node-v24.22.1-linux-x64.tar.xz"},
-                       {"archive": f"node-v{NODE}-linux-x64.tar.gz/../../x"},
-                       {"version": "24.22"}, {"size": "12.5e3"}, {"extra": twin}):
+                       {"archive": f"node-v{NODE}-linux-x64.tar.gz/../../x"}):
             with self.subTest(kwargs=kwargs):
                 self.pin(**kwargs)
-                r = self.runtime()
-                self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertIn(PIN, r.stderr)
+                self.failed(self.runtime(), f"{PIN}: unexpected source")
+        for kwargs in ({"version": "24.22"}, {"size": "12.5e3"}, {"extra": twin}, {"extra": second_version}):
+            with self.subTest(kwargs=kwargs):
+                self.pin(**kwargs)
+                self.failed(self.runtime(), f"{PIN}: Node version or archive for linux-x64-glibc not found "
+                                            "(or not unique; layout changed in a new Orca? build with the Setting "
+                                            "orca_version set to an older release)")
         os.remove(os.path.join(self.orca, PIN))
         self.failed(self.runtime(), f"no {PIN}, where Orca keeps its Node runtime pin")
         self.assertEqual(self.calls(), [])

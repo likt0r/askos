@@ -365,7 +365,8 @@ def pin_of(orca):
     versions = PIN_VERSION.findall(text)
     assets = re.findall(r"['\"]" + re.escape(name) + r"['\"]" + PIN_ASSET, text)
     if len(versions) != 1 or len(assets) != 1:
-        raise Failed(f"{PIN_FILE}: Node version or archive for {name} not found (or not unique)")
+        raise Failed(f"{PIN_FILE}: Node version or archive for {name} not found (or not unique; layout changed "
+                     "in a new Orca? build with the Setting orca_version set to an older release)")
     version, (source, archive, archive_sha, executable_sha, digits, exponent) = versions[0], assets[0]
     if source != "official" or archive != f"node-v{version}-linux-{arch('node')}.tar.gz":
         raise Failed(f"{PIN_FILE}: unexpected source {source} or archive {archive} for Node {version}")
