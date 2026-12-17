@@ -1721,7 +1721,8 @@ def delete_open_web(h, m, url, body):
 
 
 # --- Workflow grant (ADR 0027) ---
-REPOSITORY = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")     # as agentbox/workflow_grant.py
+# as agentbox/workflow_grant.py: the owner never starts with a hyphen, so no option reaches agentbox
+REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 
 
 @route("PUT", VM + "/workflow-grant")

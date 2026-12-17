@@ -33,8 +33,8 @@ permissions asked for: workflows-<vm>.conf beside app.conf, UNTIL=<epoch seconds
 REPO=<owner>/<repo>, set by the owner on the Host. Only while UNTIL lies ahead (at most
 MAX_GRANT seconds) and only for exactly that repository; a missing or broken file is no
 grant. The log line of such a token ends in " with workflows". An installation that has
-not accepted the permission makes GitHub answer 422: refused as workflows-not-granted
-(app_id), never a token without it in its place.
+not accepted the permission makes GitHub answer 422 with a message about permissions:
+refused as workflows-not-granted (app_id), never a token without it in its place.
 """
 import base64
 import json
@@ -70,11 +70,12 @@ REASONS = ("invalid-request", "vm-not-registered", "owner-not-allowed", "not-ins
 
 class Refused(Exception):
     """A request turned down: one of REASONS, its parameters (names and values without
-    spaces or colons) and the English text the VM gets."""
+    spaces or colons) and the English text the VM gets. github_message: GitHub's own
+    message of an error answer, for telling 422s apart; never logged or answered."""
 
-    def __init__(self, reason, text, **params):
+    def __init__(self, reason, text, github_message="", **params):
         super().__init__(text)
-        self.reason, self.params = reason, params
+        self.reason, self.params, self.github_message = reason, params, github_message
 
 
 def b64url(data):
@@ -162,10 +163,15 @@ def api(method, path, bearer, body=None):
         with urllib.request.urlopen(req, timeout=15) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
+        try:
+            message = json.loads(e.read(4096)).get("message", "")
+        except Exception:
+            message = ""
         e.close()
         if e.code == 404:
             raise NotFound()
-        raise Refused("github-status", f"GitHub answered {e.code}", status=int(e.code))
+        raise Refused("github-status", f"GitHub answered {e.code}",
+                      github_message=message if isinstance(message, str) else "", status=int(e.code))
 
 
 def issue(vm, request):
@@ -201,7 +207,10 @@ def issue(vm, request):
             raise Refused("not-installed", f"GitHub App {app_id} is no longer installed on {owner}/{repo}",
                           app_id=app_id)
         except Refused as e:
-            if workflows and e.params.get("status") == 422:
+            # GitHub's 422 for permissions the installation lacks: "The permissions requested are
+            # not granted to this installation."; other 422s (a repository it cannot reach) stay
+            # github-status
+            if workflows and e.params.get("status") == 422 and "permission" in e.github_message.lower():
                 raise Refused("workflows-not-granted",
                               f"the installation of GitHub App {app_id} on {owner} has no workflows permission "
                               f"(enable Workflows: Read and write in the App, then accept it on the installation)",

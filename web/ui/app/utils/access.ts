@@ -417,7 +417,7 @@ export function looksLikeGithubOwner(name: string): boolean {
 
 /** A repository as `owner/repo`: the rule of the Control Room and agentbox/workflow_grant.py
  * (REPOSITORY), which check it for real. */
-export const GITHUB_REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
+export const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
 
 /** Whether a repository's owner is one of the VM's GitHub owners (case aside, as GitHub). */
 export function ownerAllowed(repository: string, owners: string[]): boolean {

@@ -28,8 +28,9 @@ from .footprint import workflow_grant_file
 
 DEFAULT_MINUTES, MAX_MINUTES = 5, 60
 SERVICE_GROUP = "agentbox-gh"       # the token service; it reads the file (rpm/agentbox.sysusers)
-# what the token service accepts as a request (agentbox-gh-tokend's REPO_RE)
-REPOSITORY = re.compile(r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})")
+# what the token service accepts as a request (agentbox-gh-tokend's REPO_RE), with an owner as GitHub
+# names one (credentials.OWNER: no leading hyphen, so the argument never looks like an option)
+REPOSITORY = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})")
 LINE = re.compile(rb"(UNTIL|REPO)=(.*)")
 
 

@@ -98,6 +98,7 @@ class AllowWorkflowsTest(GrantTest):
              "likt0r is not a GitHub owner of the VM work (agentbox set-owners)"),
             (("priv", "likt0r"), "invalid_repository", "the repository must be <owner>/<repo>"),
             (("priv", "likt0r/askos/x"), "invalid_repository", "the repository must be <owner>/<repo>"),
+            (("priv", "-likt0r/askos"), "invalid_repository", "the repository must be <owner>/<repo>"),
             (("priv", "likt0r/askos", "0"), "invalid_workflow_minutes", "minutes must be from 1 to 60"),
             (("priv", "likt0r/askos", "61"), "invalid_workflow_minutes", "minutes must be from 1 to 60"),
             (("priv", "likt0r/askos", "5m"), "invalid_workflow_minutes", "minutes must be from 1 to 60"),
@@ -174,7 +175,9 @@ class TokenServiceGrantTest(GrantTest):
         if path.endswith("/installation"):
             return io.BytesIO(json.dumps({"id": int(app) * 10}).encode())
         if "workflows" in body["permissions"] and app in self.refuse_workflows:
-            raise urllib.error.HTTPError(req.full_url, 422, "x", {}, None)
+            raise urllib.error.HTTPError(req.full_url, 422, "x", {}, io.BytesIO(
+                b'{"message": "The permissions requested are not granted to this installation.", '
+                b'"documentation_url": "https://docs.github.com/rest/apps/apps"}'))
         return io.BytesIO(json.dumps({"token": f"ghs_from_{app}", "expires_at": "2026-12-17T13:00:00Z"}).encode())
 
     def request(self, line, vm="priv"):
@@ -259,15 +262,26 @@ class TokenServiceGrantTest(GrantTest):
         entry = self.entry(log)
         self.assertEqual((entry["reason"], entry["params"]["app_id"]), ("workflows-not-granted", "9"))
 
-    def test_422_without_a_grant_stays_github_status(self):
-        def unprocessable(req, timeout=None):
-            if req.full_url.endswith("/installation"):
-                return io.BytesIO(b'{"id": 90}')
-            raise urllib.error.HTTPError(req.full_url, 422, "x", {}, None)
-        self.urlopen = unprocessable
-        answer, log = self.request("likt0r/askos")
-        self.assertEqual(answer, {"error": "GitHub answered 422 (GitHub App 9)"})
-        self.assertIn(" github-status status=422 app_id=9: ", log)
+    def test_another_422_stays_github_status(self):
+        """Without a grant, and during one when GitHub's message is not about permissions (a
+        repository the installation cannot reach), or there is none."""
+        bodies = [b'{"message": "The permissions requested are not granted to this installation."}',
+                  b'{"message": "There is at least one repository that does not exist or is not accessible '
+                  b'to the parent installation."}', b"", b"<html>no JSON</html>"]
+        for grant in (False, True):
+            for body in bodies[0 if not grant else 1:]:
+                with self.subTest(grant=grant, body=body):
+                    def unprocessable(req, timeout=None):
+                        if req.full_url.endswith("/installation"):
+                            return io.BytesIO(b'{"id": 90}')
+                        raise urllib.error.HTTPError(req.full_url, 422, "x", {}, io.BytesIO(body))
+                    self.urlopen = unprocessable
+                    if grant:
+                        self.grant(f"UNTIL={int(time.time()) + 300}\nREPO=likt0r/askos\n")
+                    answer, log = self.request("likt0r/askos")
+                    self.assertEqual(answer, {"error": "GitHub answered 422 (GitHub App 9)"})
+                    self.assertEqual(log, "[priv] refused: 'likt0r/askos': github-status status=422 app_id=9: "
+                                          "GitHub answered 422 (GitHub App 9)\n")
 
 
 if __name__ == "__main__":

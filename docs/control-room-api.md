@@ -678,7 +678,7 @@ reason and an error by its `message`.
 | `not-installed` | no GitHub App is installed on the repository (a missing Installation): every App answered 404; with the parameter `app_id` when that App's installation was gone by the time it asked for the token |
 | `github-status` | GitHub answered with another error; parameters `status`, GitHub's HTTP status, and `app_id`, the App that got it. The Apps after it are not asked |
 | `app-key` | the key of the App `app_id` (a parameter) cannot sign: its file is missing or broken. The Apps after it are not asked |
-| `workflows-not-granted` | during a Workflow grant, GitHub answered 422 to the token with workflows: the installation of the App `app_id` (a parameter) has not accepted the Workflows permission, or the App lacks it. No token without workflows is issued in its place, and the Apps after it are not asked |
+| `workflows-not-granted` | during a Workflow grant, GitHub answered 422 to the token with workflows, with its message about the permissions requested: the installation of the App `app_id` (a parameter) has not accepted the Workflows permission, or the App lacks it. No token without workflows is issued in its place, and the Apps after it are not asked |
 
 ### Claude requests in Activity
 

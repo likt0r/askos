@@ -982,7 +982,9 @@ sees](#what-detection-sees) below).
   never depend on it. Such a token's log line ends in `with workflows`, which Activity and
   `github-tokens` show. The App needs the Workflows permission (read and write) and each
   installation must accept it; until then GitHub answers 422 and the request is refused with
-  `workflows-not-granted` and the App ID, never answered with a token without workflows.
+  `workflows-not-granted` and the App ID, never answered with a token without workflows. The
+  token service tells that 422 by GitHub's message, which names the permissions; another 422
+  (a repository the installation cannot reach) stays `github-status`.
   `agentbox end-workflows <vm>` removes the file, so the next token has no workflows right;
   deleting the VM removes it as well. A token issued during the grant stays valid for its
   hour: the end of a grant stops only new tokens with workflows.
