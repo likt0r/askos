@@ -1,19 +1,19 @@
-# A root helper for the Control Room on Linux and macOS (research)
+# A command helper for the Control Room on Linux and macOS (research)
 
 Researched on 2026-12-17 for the question: should the Control Room stop using `sudo` and talk to
-a small root helper over a Unix socket (option C), and how would that look on Fedora, Ubuntu and
+a small root service, the command helper, over a Unix socket (option C), and how would that look on Fedora, Ubuntu and
 a native macOS Host ([ADR 0028](../adr/0028-a-mac-becomes-a-host-natively.md))? Every claim has
 a source. Repo files are cited as `path:line`. Source code on GitHub/GitLab is cited at the commit
 read that day. **Unverified** marks anything not traced to a primary source.
 
-What was decided is in [ADR 0029](../adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md), which calls the helper the **command helper**
-(`agentbox-command.socket`/`.service`; "root helper" stays the name of `agentbox watch`). Where
+What was decided is in [ADR 0029](../adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md), with the units `agentbox-command.socket` and `.service`. This file says "the helper" for
+the command helper throughout; "root helper" is the name of `agentbox watch` (GLOSSARY). Where
 it differs from the proposals below, the ADR holds; each such place carries a note
 "Superseded by ADR 0029".
 
 ## Summary and recommendation
 
-**One design works on both platforms:** a root helper, written as part of the `agentbox` package
+**One design works on both platforms:** a command helper, written as part of the `agentbox` package
 (standard library only, `python3 -I`, [ADR 0006](../adr/0006-agentbox-is-a-dependency-free-python-package.md)),
 listening on a Unix stream socket. For every connection it:
 
@@ -36,12 +36,13 @@ listening on a Unix stream socket. For every connection it:
 What differs per platform is only how the helper gets its socket and what can confine it:
 
 - **Linux.** A systemd socket unit with `ListenStream=/run/…/helper.sock`, `SocketGroup=agentbox-web`
-  and `SocketMode=0660` (or `SocketUser=agentbox-web` with `0600`), and `Accept=no`. The helper
+  and `SocketMode=0660` (or `SocketUser=agentbox-web` with `0600`; _decided in ADR 0029:
+  `root:agentbox-web` `0660` in a root-owned `0755` directory_), and `Accept=no`. The helper
   takes fd 3 from `LISTEN_FDS`, as `proxy/agentbox-proxy:954-958` already does. Give the helper unit
   only the hardening that the root `agentbox` already runs under today, inside
   `agentbox-web.service`: `ProtectHome`, `PrivateTmp`, `ProtectKernelTunables` and
-  `ProtectControlGroups`. The big gain is on the other side: `agentbox-web.service` no longer
-  needs a setuid `sudo`, so it can get `NoNewPrivileges=yes` and an empty `CapabilityBoundingSet=`.
+  `ProtectControlGroups`. The big gain is on the other side: without a setuid `sudo`,
+  `agentbox-web.service` can get `NoNewPrivileges=yes` and an empty `CapabilityBoundingSet=`.
 - **macOS.** A plain LaunchDaemon plist in `/Library/LaunchDaemons`, installed by an ordinary
   installer package. Its `Sockets` key uses `SockPathName`, `SockPathMode`, `SockPathOwner` and
   `SockPathGroup`. The helper gets the socket with `launch_activate_socket()` through `ctypes`.
@@ -55,6 +56,7 @@ rule line per command with `*` as the last argument (`/usr/bin/agentbox start *`
 arguments element by element, so this is even stricter than classic sudo's joined-string match.
 That would unblock Ubuntu without new code. It does not help macOS 13 (whose sudo 1.9.5p2 has no
 regex) and it keeps the setuid dependency.
+_Not taken (ADR 0029): the owner chose option C now, for every kind of Host._
 
 ## 1. Linux: the helper itself
 
@@ -348,12 +350,14 @@ vocabulary. A minimal design (my proposal, not taken from a source):
   - `build-log` is a one-shot `run_json` call in the backend (`web/agentbox-web:2068`), so it
     needs no streaming.
   - Cap stdout and stderr (for example 16 MiB and 64 KiB). Kill the child on overflow.
-    _Superseded by ADR 0029: no kill; past the cap the output is dropped, the command finishes,
-    and the answer is `output_too_large` with its exit code._
+    _Superseded by ADR 0029: no kill. Past its cap stdout is dropped, the command finishes, and
+    the answer is `output_too_large` with its exit code; of stderr the head and the tail are
+    kept, since the backend reads agentbox's `--json` failure from its last lines._
 - **Time limits.** Today the client chooses timeouts of up to 600 s (`web/agentbox-web:1485`). The
   helper should enforce its own ceiling for everything except `watch`.
-  _Superseded by ADR 0029: no wall-clock ceiling, since a kill halfway through a `create` leaves
-  half a state; a hung mutating command holds its slot until the owner acts._
+  _Superseded by ADR 0029: a ceiling for read-only commands only (120 s, the longest the backend
+  waits for one); mutating commands get none, since a kill halfway through a `create` leaves
+  half a state, and a hung one holds its slot until the owner ends it._
   - When the client disconnects, the helper closes the child's stdin. Whether it should also kill
     a mutating command is an open point.
     _Superseded by ADR 0029: `watch` is killed on disconnect; every other command finishes._
@@ -410,9 +414,11 @@ vocabulary. A minimal design (my proposal, not taken from a source):
     (`rpm/units/agentbox-web.service:13`) and get `NoNewPrivileges=yes`,
     `CapabilityBoundingSet=` and `RestrictSUIDSGID=yes`. (ADR 0029: the first two decided by the
     owner, `RestrictSUIDSGID=yes` proposed.)
-  - Root work no longer runs inside the web unit's cgroup and namespaces.
+  - Root work runs in the helper's unit, apart from the web unit's cgroup and namespaces.
   - argv is matched as a vector.
   - The command list has one source.
+    _Superseded by ADR 0029: the helper keeps its own list, held equal to the declarations by a
+    test, so that it stays a fence independent of `agentbox`'s own check._
   - There is no dependency on which sudo the OS ships (sudo-rs, sudo.ws, Apple's 1.9.5p2 to
     1.9.17p2). The package drops `BuildRequires`, `Requires` and `Requires(post): sudo >= 1.9.10`
     (`rpm/agentbox.spec:29-35, 63-64`).
@@ -432,7 +438,7 @@ proposed in review, not stated by the owner.
 | 1 | Option C now, or option B (per-command sudo-rs lines) for Ubuntu first and C later? | Owner: option C now |
 | 2 | `Accept=no` with one helper process for both platforms, or `Accept=yes` on Linux? | Owner: one long-running helper; `Accept=no` proposed |
 | 3 | Socket ownership: `SocketUser=agentbox-web` with `0600`, or `root:agentbox-web` with `0660`? | Owner: `root:agentbox-web` `0660` in a root-owned `0755` directory; the client refuses a node not owned by root |
-| 4 | Kill the running `agentbox` on disconnect or at a ceiling, or let it finish? | Owner: `watch` is killed on disconnect, every other command finishes; no wall-clock ceiling proposed |
+| 4 | Kill the running `agentbox` on disconnect or at a ceiling, or let it finish? | Owner: `watch` is killed on disconnect, every other command finishes; proposed: a 120 s ceiling for read-only commands only, none for mutating ones |
 | 5 | New error codes; rename `sudo_failed`? | Owner: `sudo_failed` stays for the CLI's own refusals, new codes for the helper |
 | 6 | Hardening beyond the four options proven today | Owner: helper `NoNewPrivileges` only after an SELinux test; `agentbox-web.service` `NoNewPrivileges=yes` and no capabilities |
 | 7a | macOS: the service user's name and UID policy | Open until the hardware test (#303) |
