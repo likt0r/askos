@@ -1,9 +1,7 @@
-// English strings of the VM detail views (#13, #3, #19): overview, lifecycle, Image,
-// create and delete dialogs, Log and Pair tabs. Keep the keys in sync with de/vm.ts.
+// English strings of the VM detail views (#13, #3, #19): overview, configuration,
+// lifecycle, Image, create and delete dialogs, Log and Pair tabs. Keep the keys in sync with de/vm.ts.
 export default {
   overview: {
-    show: 'Show overview',
-    hide: 'Hide overview',
     state: 'State',
     memory: 'Memory',
     memoryUsed: '{used} GiB in use of {limit} GiB',
@@ -56,6 +54,10 @@ export default {
     noOwners: 'none',
     created: 'Created',
   },
+  config: {
+    behaviour: 'Behaviour',
+    memoryLimit: 'Memory limit',
+  },
   actions: {
     start: 'Start',
     wake: 'Wake',
@@ -65,6 +67,7 @@ export default {
     focus: 'Focus',
     focusOff: 'Focus off',
     delete: 'Delete',
+    more: 'More actions',
     failed: 'The action failed',
     pausedOthers: 'Paused: {names}',
     done: {

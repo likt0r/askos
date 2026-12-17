@@ -252,6 +252,7 @@ export default {
     },
   },
   watchlist: {
+    tabs: { label: 'Watchlist sections', lists: 'Lists', feedTrouble: 'A Feed is missing, out of date or could not be fetched' },
     check: {
       title: 'Check a domain',
       intro: 'Its Signals and why: Watchlist, Feeds and patterns. Nothing is contacted.',
@@ -558,7 +559,6 @@ export default {
     },
   },
   githubApp: {
-    title: 'GitHub Apps',
     intro: 'The token service asks the Apps in ascending App ID for an Installation on the repository; the first one installed there issues the token. One App per trust boundary: for example an organisation\'s App, whose key its admins may hold, and a personal App for private repositories.',
     copyFailed: 'Copying failed. Select the link and copy it by hand.',
     missingApp: 'Add one with App ID and private key.',
@@ -577,6 +577,8 @@ export default {
       title: 'Installations',
       none: 'The App is not installed anywhere yet.',
       allRepos: 'all repositories',
+      organization: 'An organisation\'s account',
+      user: 'A user\'s account',
       someRepos: 'selected repositories',
       suspended: 'suspended',
       vms: 'VMs: {vms}',

@@ -491,7 +491,7 @@ definition at once and says when the limit applies: a VM that is off gets it at 
 start; a running VM keeps running with its current memory until its next Restart or Reset
 (`agentbox restart <name>`), or until a reboot inside it turns it off (above). A paused VM is
 refused, because its saved memory belongs to the old definition: start it first. The Control
-Room changes it on the VM's overview (`PUT /api/v1/vms/<name>/memory`).
+Room changes it in the VM's Configuration tab (`PUT /api/v1/vms/<name>/memory`).
 
 `agentbox set-env <name> NAME=VALUE [NAME=VALUE ...]` adds or changes **VM variables**:
 environment variables for `orca serve`, the agents and terminals it starts, and login shells
@@ -506,7 +506,7 @@ Image's `DefaultEnvironment`, ...), so a VM variable never switches a Safeguard 
 names, `npm_config_registry`, `UV_INDEX_URL` or proxy variables such as `HTTPS_PROXY` among
 them, are fine. At most 64 variables,
 names of `A-Z`, `a-z`, `0-9` and `_` up to 64 characters, values up to 4 KiB without line
-breaks. The Control Room edits them as a table on the VM's overview
+breaks. The Control Room edits them as a table in the VM's Configuration tab
 (`PUT /api/v1/vms/<name>/env`, which replaces the whole list; requests there are limited to
 8 KiB).
 
@@ -519,7 +519,7 @@ piped in), never from an argument, so it stays out of shell history and `ps`; `d
 names, the values live only in `/etc/agentbox/secrets/env-<name>`.
 `agentbox unset-secret <name> NAME` removes one. Secrets follow the name rules of VM variables,
 the 64 count both together, and no name is both a VM variable and a secret. The Control Room
-lists them as `••••` on the VM's overview and can set, replace or remove one, never read it
+lists them as `••••` in the VM's Configuration tab and can set, replace or remove one, never read it
 (`PUT` and `DELETE /api/v1/vms/<name>/secrets/<NAME>`). A secret protects the value on the
 Host, not from the agent in the VM: code there can read it, and send it out only where the
 Allowlist lets it. The Claude token is different: it never enters the VM.

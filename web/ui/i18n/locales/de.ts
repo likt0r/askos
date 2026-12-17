@@ -22,6 +22,8 @@ export default {
   app: { title: 'Control Room', host: 'Agent Box' },
   nav: {
     label: 'Navigation',
+    toggleSidebar: 'Seitenleiste ein- oder ausklappen',
+    openMenu: 'Navigation öffnen',
     vms: 'VMs',
     allowlist: 'Allowlist',
     watchlist: 'Watchlist',
@@ -87,7 +89,7 @@ export default {
     crashed: 'Abgestürzt',
     unknown: 'Unbekannt',
   },
-  tabs: { label: 'Bereiche der VM', web: 'Web', access: 'Zugriff', log: 'Log', pair: 'Koppeln' },
+  tabs: { label: 'Bereiche der VM', overview: 'Übersicht', web: 'Web', access: 'Zugriff', config: 'Konfiguration', log: 'Log', pair: 'Koppeln', marks: { openWeb: 'Offenes Web ist an', workflowGrant: 'Eine Workflow-Freigabe läuft' } },
   errors: {
     unknown: 'Etwas ist schiefgegangen.',
     network: 'Der Control Room ist nicht erreichbar. Prüfe die Verbindung.',

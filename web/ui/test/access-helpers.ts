@@ -10,7 +10,9 @@ import type { Call } from './fakes'
 type Answer = { status: number, body?: unknown, headers?: Record<string, string> }
 type Routes = Record<string, Answer | ((call: Call) => Answer | Promise<Answer>)>
 
+// a host that stays in the document would be found first by the next app's Teleport to the top bar
 const mounted: { unmount: () => void }[] = []
+const hosts: HTMLElement[] = []
 
 export function ok(body: unknown = {}): Answer {
   return { status: 200, body }
@@ -27,6 +29,7 @@ export async function openApp(route: string, routes: Routes, vms = [vm('work'), 
   document.body.appendChild(host)
   const wrapper = await mountSuspended(App, { route, attachTo: host })
   mounted.push(wrapper)
+  hosts.push(host)
   await flushPromises()
   const es = FakeEventSource.last
   es.emit('hello', { stream: 'x', resumed: false })
@@ -38,6 +41,7 @@ export async function openApp(route: string, routes: Routes, vms = [vm('work'), 
 
 export function unmountAll() {
   while (mounted.length) mounted.pop()!.unmount()
+  while (hosts.length) hosts.pop()!.remove()
 }
 
 /** Lets requests, renders and dialog transitions finish. */

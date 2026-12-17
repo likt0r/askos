@@ -69,12 +69,8 @@ async function update(vms: string[]) {
 </script>
 
 <template>
-  <section class="flex flex-col gap-3" data-testid="system-images" aria-labelledby="system-images-title">
-    <div class="flex flex-wrap items-center gap-3">
-      <h2 id="system-images-title" class="text-lg font-semibold text-highlighted">
-        {{ t('system.images.title') }}
-      </h2>
-      <span class="flex-1" />
+  <section class="flex flex-col gap-3" data-testid="system-images">
+    <div class="flex flex-wrap items-center justify-end gap-3">
       <UButton
         :color="anyUpdate ? 'primary' : 'neutral'"
         :variant="anyUpdate ? 'solid' : 'outline'"

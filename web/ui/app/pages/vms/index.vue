@@ -15,33 +15,17 @@ const shown = computed(() => {
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-3">
-      <UInput
-        v-model="filter"
-        icon="i-lucide-search"
-        :placeholder="t('vms.filter')"
-        :aria-label="t('vms.filter')"
-        class="w-full sm:w-64"
-        data-testid="vm-filter"
-      />
-      <span v-if="loaded" class="text-sm text-muted" data-testid="vm-count">
-        {{ t('vms.count', vms.length) }}
-      </span>
-      <span class="flex-1" />
-      <UButton icon="i-lucide-plus" :label="t('vm.create.open')" data-testid="vm-create" @click="createOpen = true" />
-    </div>
+    <PageBar>
+      <template #info>
+        <span v-if="loaded" class="truncate text-sm text-muted" data-testid="vm-count">
+          {{ t('vms.count', vms.length) }}
+        </span>
+      </template>
+      <template #actions>
+        <UButton icon="i-lucide-plus" :label="t('vm.create.open')" class="shrink-0" data-testid="vm-create" @click="createOpen = true" />
+      </template>
+    </PageBar>
     <VmCreateDialog v-model:open="createOpen" />
-
-    <p v-if="!loaded" class="text-sm text-muted" data-testid="vms-loading">
-      {{ t('vms.loading') }}
-    </p>
-    <p v-else-if="!vms.length" class="text-sm text-muted" data-testid="vms-empty">
-      {{ t('vm.create.empty') }}
-    </p>
-    <p v-else-if="!shown.length" class="text-sm text-muted">
-      {{ t('vms.noMatch', { filter }) }}
-    </p>
-    <VmList v-else :vms="shown" />
 
     <UAlert
       v-if="problems.length"
@@ -59,5 +43,25 @@ const shown = computed(() => {
         </ul>
       </template>
     </UAlert>
+
+    <UInput
+      v-model="filter"
+      icon="i-lucide-search"
+      :placeholder="t('vms.filter')"
+      :aria-label="t('vms.filter')"
+      class="w-full sm:w-64"
+      data-testid="vm-filter"
+    />
+
+    <p v-if="!loaded" class="text-sm text-muted" data-testid="vms-loading">
+      {{ t('vms.loading') }}
+    </p>
+    <p v-else-if="!vms.length" class="text-sm text-muted" data-testid="vms-empty">
+      {{ t('vm.create.empty') }}
+    </p>
+    <p v-else-if="!shown.length" class="text-sm text-muted">
+      {{ t('vms.noMatch', { filter }) }}
+    </p>
+    <VmList v-else :vms="shown" />
   </div>
 </template>

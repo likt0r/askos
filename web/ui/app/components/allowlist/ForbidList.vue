@@ -94,19 +94,11 @@ const targetVm = computed(() => target.value ? t('allowlist.scope.vm', { vm: tar
       </div>
       <div class="flex shrink-0 flex-wrap gap-1 max-sm:-ms-2">
         <template v-if="e.expires !== null">
-          <UTooltip :text="t('allowlist.entry.extend')">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-clock-plus" :aria-label="t('allowlist.entry.extend')" data-testid="forbid-extend" @click="openDialog('extend', e)" />
-          </UTooltip>
-          <UTooltip :text="t('allowlist.entry.makePermanent')">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-infinity" :aria-label="t('allowlist.entry.makePermanent')" data-testid="forbid-permanent" @click="openDialog('permanent', e)" />
-          </UTooltip>
+          <IconButton size="sm" icon="i-lucide-clock-plus" :label="t('allowlist.entry.extend')" data-testid="forbid-extend" @click="openDialog('extend', e)" />
+          <IconButton size="sm" icon="i-lucide-infinity" :label="t('allowlist.entry.makePermanent')" data-testid="forbid-permanent" @click="openDialog('permanent', e)" />
         </template>
-        <UTooltip :text="t('allowlist.entry.editNote')">
-          <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-pencil" :aria-label="t('allowlist.entry.editNote')" data-testid="forbid-note-edit" @click="openDialog('note', e)" />
-        </UTooltip>
-        <UTooltip :text="t('forbid.entry.remove')">
-          <UButton color="error" variant="ghost" size="sm" icon="i-lucide-trash-2" :aria-label="t('forbid.entry.remove')" data-testid="forbid-remove" @click="openDialog('remove', e)" />
-        </UTooltip>
+        <IconButton size="sm" icon="i-lucide-pencil" :label="t('allowlist.entry.editNote')" data-testid="forbid-note-edit" @click="openDialog('note', e)" />
+        <IconButton color="error" size="sm" icon="i-lucide-trash-2" :label="t('forbid.entry.remove')" data-testid="forbid-remove" @click="openDialog('remove', e)" />
       </div>
     </li>
   </ul>

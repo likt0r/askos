@@ -7,6 +7,7 @@ export default {
     later: 'Jetzt nicht',
   },
   notifications: {
+    tab: 'Benachrichtigungen',
     intro: 'Wähle, welche Ereignisse dieser Browser als Benachrichtigung zeigt, auch wenn der Tab im Hintergrund ist. Die Auswahl gilt nur für diesen Browser.',
     unsupported: 'Dieser Browser kann hier keine Benachrichtigungen zeigen (sie brauchen eine sichere Verbindung).',
     denied: 'Benachrichtigungen sind für diese Seite blockiert. Erlaube sie in den Website-Einstellungen des Browsers.',
@@ -14,7 +15,6 @@ export default {
     enableHint: 'Dein Browser fragt nach der Erlaubnis.',
     granted: 'Dieser Browser darf Benachrichtigungen zeigen.',
     title: {
-      section: 'Benachrichtigungen in diesem Browser',
       alert: 'Alert: {vm}',
       'alert-paused': 'Wegen Verdacht pausiert: {vm}',
       held: '{vm} will {domain}',

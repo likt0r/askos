@@ -5,6 +5,8 @@
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { UApp } from '#components'
 import SignIn from '~/pages/sign-in.vue'
 import { resetSessionForTests } from '~/composables/useSession'
 import { resetLiveForTests } from '~/composables/useLive'
@@ -14,7 +16,8 @@ import { fakeApi, SIGNED_IN, SIGNED_OUT } from './fakes'
 const mounted: { unmount: () => void }[] = []
 
 async function mount(route = '/sign-in?redirect=/vms/work') {
-  const wrapper = await mountSuspended(SignIn, { route })
+  // under UApp, as in the app: the language switch's tooltips need its provider
+  const wrapper = await mountSuspended(defineComponent({ setup: () => () => h(UApp, null, { default: () => h(SignIn) }) }), { route })
   mounted.push(wrapper)
   return wrapper
 }
@@ -60,7 +63,7 @@ describe('sign-in', () => {
     expect(post.body).toEqual({ password: 'correct horse' })
     expect(post.headers['x-agentbox']).toBe('1')
     expect(post.headers['content-type']).toBe('application/json')
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/web'))  // the VM's first tab
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/overview'))  // the VM's first tab
     expect(useSession().state.authenticated).toBe(true)
   })
 
@@ -134,7 +137,7 @@ describe('sign-in link', () => {
       },
     })
     await mount(`/sign-in?redirect=/vms/work#link=${TOKEN}`)
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/overview'))
     const posts = api.calls.filter(c => c.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(posts[0]!.path).toBe('/session')
@@ -201,7 +204,7 @@ describe('sign-in link', () => {
     await useNuxtApp().$i18n.setLocale('en')
     // the password still works, and the link is not sent again
     await submit(wrapper, 'correct horse')
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/overview'))
     expect(api.calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ link: TOKEN }, { password: 'correct horse' }])
   })
 
@@ -221,7 +224,7 @@ describe('sign-in link', () => {
     expect(wrapper.find('[data-testid="sign-in-link"]').exists()).toBe(false)
     // the link pasted into the same tab: the router keeps the page, only the fragment is new
     await useRouter().push(`/sign-in?redirect=/vms/work#link=${TOKEN}`)
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/overview'))
     expect(address).toBe('/sign-in?redirect=/vms/work')
     expect(api.calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ link: TOKEN }])
     expect(useSession().state.authenticated).toBe(true)
@@ -245,7 +248,7 @@ describe('sign-in link', () => {
     await flushPromises()
     expect(useRouter().currentRoute.value.fullPath).toBe('/sign-in?redirect=/vms/work')
     await useRouter().push(`/sign-in?redirect=/vms/work#link=${OTHER}`)
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.fullPath).toBe('/vms/work/overview'))
     expect(api.calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ link: TOKEN }, { link: OTHER }])
     expect(useSession().state.authenticated).toBe(true)
   })

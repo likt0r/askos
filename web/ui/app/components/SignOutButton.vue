@@ -20,14 +20,17 @@ async function signOut() {
 </script>
 
 <template>
-  <UButton
-    color="neutral"
-    variant="ghost"
-    icon="i-lucide-log-out"
-    :label="props.collapsed ? undefined : t('signOut')"
-    :aria-label="t('signOut')"
-    :loading="busy"
-    data-testid="sign-out"
-    @click="signOut"
-  />
+  <!-- collapsed, only the icon shows: the tooltip says what it is -->
+  <UTooltip :text="t('signOut')" :disabled="!props.collapsed">
+    <UButton
+      color="neutral"
+      variant="ghost"
+      icon="i-lucide-log-out"
+      :label="props.collapsed ? undefined : t('signOut')"
+      :aria-label="t('signOut')"
+      :loading="busy"
+      data-testid="sign-out"
+      @click="signOut"
+    />
+  </UTooltip>
 </template>

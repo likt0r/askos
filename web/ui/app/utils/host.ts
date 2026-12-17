@@ -75,7 +75,7 @@ export const HOST_KIND_ORDER = [
   'gpu_temp', 'gpu_load', 'gpu_memory', 'gpu_power', 'nvme_temp',
 ]
 
-/** What the collapsed bar always shows: the readings that say whether the Host is under strain. */
+/** What the host bar always shows: the readings that say whether the Host is under strain. */
 export const HOST_KEY_KINDS = ['cpu_load', 'cpu_temp', 'gpu_temp', 'memory']
 
 export function sortReadings(readings: HostReading[]): HostReading[] {
@@ -86,8 +86,8 @@ export function sortReadings(readings: HostReading[]): HostReading[] {
   return [...readings].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, undefined, { numeric: true }))
 }
 
-/** Readings of the collapsed bar: the key ones, and any other reading over its threshold
- * (an NVMe drive, GPU memory), so that overheating is never hidden by collapsing. */
+/** Readings of the host bar: the key ones, and any other reading over its threshold
+ * (an NVMe drive, GPU memory), so that overheating shows on every page. */
 export function barReadings(readings: HostReading[]): HostReading[] {
   const key = sortReadings(readings).filter(r => HOST_KEY_KINDS.includes(r.kind) && r.value !== null)
   // a GPU's temperature only once: the first GPU's reading; further GPUs show when over
@@ -99,6 +99,23 @@ export function barReadings(readings: HostReading[]): HostReading[] {
   })
   const extra = sortReadings(readings).filter(r => r.over && !shown.includes(r))
   return sortReadings([...shown, ...extra])
+}
+
+/** The device a reading belongs to: its kind is the device (`memory`) or `<device>_<what>`. */
+export function readingDevice(kind: string): string {
+  return kind.split('_')[0] || kind
+}
+
+/** The bar's readings by device, in the bar's order: one icon stands for a device, its values follow. */
+export function barGroups(readings: HostReading[]): { device: string, readings: HostReading[] }[] {
+  const groups: { device: string, readings: HostReading[] }[] = []
+  for (const r of readings) {
+    const device = readingDevice(r.kind)
+    const last = groups[groups.length - 1]
+    if (last && last.device === device) last.readings.push(r)
+    else groups.push({ device, readings: [r] })
+  }
+  return groups
 }
 
 export function overReadings(readings: HostReading[]): HostReading[] {

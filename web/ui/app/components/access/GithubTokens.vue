@@ -53,7 +53,7 @@ const stillValid = (until: string | null) => !!until && Date.parse(until) > now.
         </p>
       </div>
       <USelect v-model="period" :items="periods" size="sm" class="w-40" :aria-label="t('access.tokens.period')" data-testid="tokens-period" />
-      <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-refresh-cw" :loading="loading" :aria-label="t('access.common.refresh')" @click="tokens.retry()" />
+      <IconButton size="sm" icon="i-lucide-refresh-cw" :loading="loading" :label="t('access.common.refresh')" @click="tokens.retry()" />
     </div>
     <ReadFailure :resource="tokens" />
     <p v-if="tokens.loading.value" class="text-sm text-muted">

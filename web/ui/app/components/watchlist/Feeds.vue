@@ -3,7 +3,7 @@
 // hand-maintained Watchlist is HandList.
 import type { FeedState, Watchlist } from '~/utils/access'
 
-// the resource `watchlist`, an extra here: HandList shows its failure
+// the resource `watchlist`, an extra here: the page shows its failure above the tabs
 const list = useResource('watchlist', { extra: true })
 const watchlist = computed<Watchlist | null>(() => list.data.value ?? null)
 const { t, te, locale } = useI18n()
@@ -22,27 +22,22 @@ function feedName(name: string) {
 }
 
 function feedState(f: FeedState & { name: string }) {
-  if (!f.present) return { color: 'error' as const, label: t('watchlist.feeds.missing') }
-  if (f.error) return { color: 'warning' as const, label: t('watchlist.feeds.lastFailed') }
-  const interval = (watchlist.value?.feed_interval_hours ?? 12) * 3600
-  if (f.updated && now.value / 1000 - f.updated > 2 * interval + 3600) return { color: 'warning' as const, label: t('watchlist.feeds.stale') }
+  const problem = feedProblem(f, watchlist.value?.feed_interval_hours, now.value / 1000)
+  if (problem === 'missing') return { color: 'error' as const, label: t('watchlist.feeds.missing') }
+  if (problem === 'failed') return { color: 'warning' as const, label: t('watchlist.feeds.lastFailed') }
+  if (problem === 'stale') return { color: 'warning' as const, label: t('watchlist.feeds.stale') }
   return { color: 'success' as const, label: t('watchlist.feeds.ok') }
 }
 </script>
 
 <template>
   <section class="space-y-4" data-testid="watchlist-feeds">
-    <div>
-      <h3 class="font-medium text-highlighted">
-        {{ t('watchlist.feeds.title') }}
-      </h3>
-      <p class="text-sm text-muted">
-        {{ t('watchlist.feeds.intro') }}
-        <template v-if="watchlist">
-          {{ t('watchlist.feeds.interval', watchlist.feed_interval_hours) }}
-        </template>
-      </p>
-    </div>
+    <p class="text-sm text-muted">
+      {{ t('watchlist.feeds.intro') }}
+      <template v-if="watchlist">
+        {{ t('watchlist.feeds.interval', watchlist.feed_interval_hours) }}
+      </template>
+    </p>
 
     <div v-if="feeds.length" class="grid gap-3 sm:grid-cols-2">
       <div v-for="f in feeds" :key="f.name" class="space-y-1 rounded-lg border border-default p-3 text-sm" data-testid="feed" :data-feed="f.name">

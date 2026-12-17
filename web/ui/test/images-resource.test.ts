@@ -30,7 +30,7 @@ describe('one copy of the Images', () => {
   it('a VM\'s versions and its Image dialog share one read, and a build event changes both', async () => {
     let host = IMAGES
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => OK(host) })
-    const { es } = await openApp('/vms/work/web', [WORK])
+    const { es } = await openApp('/vms/work/config', [WORK])
     expect(byTestId('overview-versions').text()).toContain('1.4.0')
     await click('image-change')
     expect(pinnable()).toEqual(['__current__', '2', '1'])
@@ -53,14 +53,14 @@ describe('one copy of the Images', () => {
   it('the System page shows a VM created meanwhile when it is opened again', async () => {
     let host = IMAGES
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => OK(host) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     expect(reads(api)).toBe(1)
     await useRouter().push('/vms')
     await flushPromises()
     host = { ...IMAGES, images: [{ ...IMAGES.images[0]!, vms: ['work', 'new'] }] }
     es.emit('activity', { time: 't', vm: 'new', actor: 'owner', kind: 'action', action: 'create', code: 'create', outcome: 'ok', description: '' })
     await flushPromises()
-    await useRouter().push('/system')
+    await useRouter().push('/system?tab=images')
     await flushPromises()
     expect(reads(api)).toBe(2)
     expect(byTestId('system-images').text()).toContain('new')
@@ -69,7 +69,7 @@ describe('one copy of the Images', () => {
   it('a failed re-read\'s notice stays through a later Build event', async () => {
     let answers = 0
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => (++answers === 2 ? FAILED : OK(IMAGES)) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     es.emit('activity', { time: 't', vm: null, actor: 'timer', kind: 'action', action: 'maintenance.versions', code: 'maintenance.versions', outcome: 'ok', description: '' })
     await flushPromises()
     expect(failure()).toBe('stale')
@@ -103,7 +103,7 @@ describe('a failed read of the Images', () => {
   it('nothing read yet: the System page shows what and why in place of the section, with Retry', async () => {
     let answers = 0
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => (++answers === 1 ? FAILED : OK(IMAGES)) })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     const section = byTestId('system-images').element
     expect(failure(section)).toBe('failed')
     expect(section.textContent).toContain('Could not read the Images.')
@@ -119,7 +119,7 @@ describe('a failed read of the Images', () => {
   it('data shown already: it stays, with a notice that it could not be refreshed and Retry', async () => {
     let answers = 0
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => (++answers === 2 ? FAILED : OK(IMAGES)) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     const section = byTestId('system-images').element
     es.emit('activity', { time: 't', vm: null, actor: 'timer', kind: 'action', action: 'maintenance.versions', code: 'maintenance.versions', outcome: 'ok', description: '' })
     await flushPromises()
@@ -135,7 +135,7 @@ describe('a failed read of the Images', () => {
   it('in the Image dialog, with Retry', async () => {
     let fail = true
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => (fail ? FAILED : OK(IMAGES)), 'GET /settings': OK({ settings: {} }) })
-    await openApp('/vms/work/web', [WORK])
+    await openApp('/vms/work/config', [WORK])
     await click('image-change')
     const dialog = byTestId('image-dialog').element
     expect(failure(dialog)).toBe('failed')
@@ -187,7 +187,7 @@ describe('a failed read of the Images', () => {
 
   it('a VM\'s versions are an extra: they show unknown, nothing else', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': FAILED })
-    await openApp('/vms/work/web', [WORK])
+    await openApp('/vms/work/config', [WORK])
     expect(failure(byTestId('overview-versions').element)).toBeNull()
     expect(byTestId('overview-versions').text()).toContain('unknown')
   })
@@ -195,7 +195,7 @@ describe('a failed read of the Images', () => {
   it('a page that loads while the Control Room is out of reach reads again with the first hello', async () => {
     let answers = 0
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /github-app': OK({ apps: [], missing: [] }), 'GET /images': () => (++answers === 1 ? OFFLINE() : OK(IMAGES)) })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     expect(reads(api)).toBe(2)
     expect(failure()).toBeNull()
     expect(byTestId('system-images').element.querySelectorAll('[data-testid="image-card"]')).toHaveLength(1)
@@ -204,7 +204,7 @@ describe('a failed read of the Images', () => {
   it('with the connection down only the connection notice speaks; the read happens again when it is back', async () => {
     let offline = false
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /github-app': OK({ apps: [], missing: [] }), 'GET /images': () => (offline ? OFFLINE() : OK(IMAGES)) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     const section = byTestId('system-images').element
     offline = true
     es.emit('activity', { time: 't', vm: null, actor: 'timer', kind: 'action', action: 'maintenance.versions', code: 'maintenance.versions', outcome: 'ok', description: '' })
@@ -226,7 +226,7 @@ describe('a failed read of the Images', () => {
     let answer: () => unknown = () => OK(IMAGES)
     let release!: () => void
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /github-app': OK({ apps: [], missing: [] }), 'GET /images': () => answer() as never })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     answer = OFFLINE
     es.emit('activity', { time: 't', vm: null, actor: 'timer', kind: 'action', action: 'maintenance.versions', code: 'maintenance.versions', outcome: 'ok', description: '' })
     es.drop()
@@ -244,7 +244,7 @@ describe('a failed read of the Images', () => {
   it('a read that cannot reach the Control Room while the stream is live shows Retry', async () => {
     let offline = true
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => (offline ? OFFLINE() : OK(IMAGES)) })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     const section = byTestId('system-images').element
     expect(exists('connection-notice')).toBe(false)
     expect(failure(section)).toBe('failed')
@@ -281,7 +281,7 @@ describe('a failed read of the Images', () => {
   it('in German', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': FAILED })
     await useNuxtApp().$i18n.setLocale('de')
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     expect(byTestId('system-images').text()).toContain('Konnte die Images nicht lesen.')
     expect(byTestId('images-error').find('button').text()).toBe('Erneut versuchen')
   })

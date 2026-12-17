@@ -72,7 +72,7 @@ describe('a failed change through the app', () => {
   it('without a form: a toast that stays, with Details of the code and message, not the detail', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES),
       'POST /builds': refusal(502, 'action_failed', 'agentbox failed', 'VM secret: hunter2') })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     await click('images-rebuild-all')
     expect(toasts().map(t => [t.title, t.duration])).toEqual([['The Build could not be started', 0]])
     await vi.waitFor(() => expect(exists('failure-text')).toBe(true))
@@ -85,7 +85,7 @@ describe('a failed change through the app', () => {
   it.each([['build_running', 'A Build is running already.'], ['update_running', 'An update of the Images is running already.']])(
     'a refusal the view words itself (%s): beside its buttons, no toast', async (code, words) => {
       fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /builds': refusal(409, code) })
-      await openApp('/system', [WORK])
+      await openApp('/system?tab=images', [WORK])
       await click('images-rebuild-all')
       expect(byTestId('images-start-error').text()).toContain(words)
       expect(toasts()).toEqual([])
@@ -95,7 +95,7 @@ describe('a failed change through the app', () => {
     let answer!: () => void
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES),
       'POST /builds': () => new Promise(resolve => { answer = () => resolve(refusal(409, 'build_running')) }) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     await click('images-rebuild-all')
     es.emit('build', { image: 'base', build: '3', status: 'running', step: 'source', started: 't', finished: null, error: null, problems: [], actor: 'timer', unit: 'u' })
     await flushPromises()
@@ -106,7 +106,7 @@ describe('a failed change through the app', () => {
 
   it('the Control Room out of reach while the stream still connects: the toast says it', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /builds': OFFLINE })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     es.fail()                      // gave up: asks the session, then connects anew
     await flushPromises()
     useLive().state.connection = 'connecting'
@@ -117,7 +117,7 @@ describe('a failed change through the app', () => {
 
   it('from a dialog: in the dialog, with Details, never a toast', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /updates': refusal(409, 'update_running', 'An update runs') })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     await click('images-update-now')
     await click('confirm-ok')
     const dialog = byTestId('update-now-dialog').element
@@ -128,7 +128,7 @@ describe('a failed change through the app', () => {
 
   it('the Control Room out of reach while the connection is down: only the connection notice', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /builds': OFFLINE })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     es.drop()
     await flushPromises()
     await click('images-rebuild-all')
@@ -139,7 +139,7 @@ describe('a failed change through the app', () => {
 
   it('the Control Room out of reach while the stream is live: the toast says it', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /builds': OFFLINE })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     await click('images-rebuild-all')
     expect(toasts()).toHaveLength(1)
     await vi.waitFor(() => expect(exists('failure-text')).toBe(true))
@@ -148,7 +148,7 @@ describe('a failed change through the app', () => {
 
   it('a change and its own Activity entry read the resource once', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /updates': { status: 202, body: { started: true } } })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     const reads = () => api.calls.filter(c => c.method === 'GET' && c.path === '/images').length
     await click('images-update-now')
     await click('confirm-ok')
@@ -160,7 +160,7 @@ describe('a failed change through the app', () => {
 
   it('a failure keeps the place it got when it failed, also after the connection came back', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /updates': OFFLINE })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=images', [WORK])
     await click('images-update-now')
     await click('confirm-ok')
     const dialog = () => byTestId('update-now-dialog').element
@@ -184,7 +184,7 @@ describe('a failed change through the app', () => {
   it('in German', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'POST /builds': refusal(502, 'action_failed', 'agentbox failed') })
     await useNuxtApp().$i18n.setLocale('de')
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=images', [WORK])
     await click('images-rebuild-all')
     expect(toasts().map(t => t.title)).toEqual(['Der Build konnte nicht gestartet werden'])
   })
@@ -204,7 +204,7 @@ describe('the GitHub App\'s changes', () => {
   it('a refused remove shows in its confirm dialog with Details, no toast; the list is not read again by the view', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'GET /github-app': OK(APPS),
       'DELETE /github-app/777': refusal(409, 'github_app_in_use', 'The App is in use') })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=github', [WORK])
     const reads = () => api.calls.filter(c => c.method === 'GET' && c.path === '/github-app').length
     expect(reads()).toBe(1)
     await click('app-remove-open')
@@ -219,7 +219,7 @@ describe('the GitHub App\'s changes', () => {
   it('a removed App is read again through its Activity entry, once', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'GET /github-app': OK(APPS),
       'DELETE /github-app/777': OK({ id: 777, removed: true }) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=github', [WORK])
     const reads = () => api.calls.filter(c => c.method === 'GET' && c.path === '/github-app').length
     await click('app-remove-open')
     await click('confirm-action')
@@ -233,7 +233,7 @@ describe('the GitHub App\'s changes', () => {
   it('a saved App is read again through its Activity entry, once', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'GET /github-app': OK(APPS),
       'PUT /github-app': OK({ id: 777, added: false }) })
-    const { es } = await openApp('/system', [WORK])
+    const { es } = await openApp('/system?tab=github', [WORK])
     const reads = () => api.calls.filter(c => c.method === 'GET' && c.path === '/github-app').length
     await click('app-replace-open')
     await byTestId('app-key').setValue('-----BEGIN RSA PRIVATE KEY-----\nMIIEsecret\n-----END RSA PRIVATE KEY-----')
@@ -251,7 +251,7 @@ describe('the GitHub App\'s changes', () => {
   it('a key file too large replaces a refusal shown before, never both', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES), 'GET /github-app': OK(APPS),
       'PUT /github-app': refusal(422, 'github_app_rejected') })
-    await openApp('/system', [WORK])
+    await openApp('/system?tab=github', [WORK])
     await click('app-replace-open')
     await byTestId('app-key').setValue('-----BEGIN RSA PRIVATE KEY-----\nMIIEsecret\n-----END RSA PRIVATE KEY-----')
     await flushPromises()
@@ -297,7 +297,7 @@ describe('a VM\'s changes', () => {
     let answer!: () => void
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK(IMAGES),
       'PUT /vms/work/image': () => new Promise(resolve => { answer = () => resolve(OKAY({})) }) })
-    await openApp('/vms/work/web', [vm('work', 'running', { reset_due: false, image: 'base', build_pin: null })])
+    await openApp('/vms/work/config', [vm('work', 'running', { reset_due: false, image: 'base', build_pin: null })])
     await click('image-change')
     await byTestId('image-dialog').find('[role="radio"][value="2"]').trigger('click')
     await flushPromises()
@@ -335,7 +335,7 @@ describe('a VM\'s changes', () => {
   it('a secret\'s value is not kept once the change is done', async () => {
     const VALUE = 'sk-very-secret-value-1234'
     fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/secrets/API_KEY': OKAY({ applies: 'next_start' }) })
-    await openApp('/vms/work/web', [vm('work', 'stopped', { reset_due: false, libvirt_state: null, secrets: [] })])
+    await openApp('/vms/work/config', [vm('work', 'stopped', { reset_due: false, libvirt_state: null, secrets: [] })])
     await click('secret-add')
     await byTestId('secret-name').setValue('API_KEY')
     await byTestId('secret-value').setValue(VALUE)

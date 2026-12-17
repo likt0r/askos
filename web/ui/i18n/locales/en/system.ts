@@ -1,10 +1,16 @@
 // Host bar, host tiles and the System page (host, Host reboot, Images and Builds, services).
 export default {
   hostBar: {
-    title: 'Host',
     readings: 'Host readings',
-    expand: 'Show host details',
-    collapse: 'Hide host details',
+    tip: 'Host: readings of this machine',
+    all: 'All readings with their history',
+    vmMemory: 'Memory each VM uses now',
+    device: {
+      cpu: 'CPU',
+      memory: 'Memory (RAM) of the Host',
+      gpu: 'GPU',
+      nvme: 'NVMe drive',
+    },
   },
   host: {
     waiting: 'Waiting for the first readings…',
@@ -49,6 +55,7 @@ export default {
     historyNote: 'The lines show the last {minutes} minutes.',
   },
   system: {
+    tabs: { label: 'System sections', github: 'GitHub App', badBuild: 'The newest Build of an Image failed or was rejected' },
     host: { title: 'Host' },
     reboot: {
       title: 'Host reboot',

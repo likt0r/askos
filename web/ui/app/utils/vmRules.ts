@@ -264,26 +264,6 @@ export function formatTime(iso: string | null | undefined, locale: string, withS
   }).format(d)
 }
 
-/** A yes/no remembered in this browser (private mode: the default). */
-export function storedFlag(key: string, fallback: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key)
-    return v === null ? fallback : v === '1'
-  }
-  catch {
-    return fallback
-  }
-}
-
-export function storeFlag(key: string, value: boolean) {
-  try {
-    localStorage.setItem(key, value ? '1' : '0')
-  }
-  catch {
-    // private mode: for this page only
-  }
-}
-
 // --- the VM list (the resource `vms`) -------------------------------------------
 
 /** VMs by network, then name. */

@@ -7,6 +7,7 @@ export default {
     later: 'Not now',
   },
   notifications: {
+    tab: 'Notifications',
     intro: 'Choose which events this browser shows as notifications, also while the tab is in the background. The choice is kept in this browser only.',
     unsupported: 'This browser cannot show notifications here (they need a secure connection).',
     denied: 'Notifications are blocked for this site. Allow them in the browser\'s site settings to use them.',
@@ -14,7 +15,6 @@ export default {
     enableHint: 'Your browser will ask for permission.',
     granted: 'This browser may show notifications.',
     title: {
-      section: 'Notifications in this browser',
       alert: 'Alert: {vm}',
       'alert-paused': 'Paused by an Alert: {vm}',
       held: '{vm} wants {domain}',

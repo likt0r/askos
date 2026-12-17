@@ -1,6 +1,6 @@
-// The VM detail page against a fake backend: the overview follows the stream, the
-// lifecycle actions send the right requests (with the CSRF header) and ask first where
-// they destroy something, the Image dialog pins a Build, the memory limit says when it
+// The VM detail page against a fake backend: the top bar and the tabs, the overview follows
+// the stream, the lifecycle actions send the right requests (with the CSRF header) and ask
+// first where they destroy something, the Image dialog pins a Build, the memory limit says when it
 // applies, create and delete keep the CLI's rules.
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,12 +19,19 @@ const WORK = vm('work', 'running', {
   agents: { working: 1, waiting: 2 }, devices: [{ address: '192.0.2.36', connections: 2 }],
 })
 const HOST = { time: 't', readings: [], vms: { work: { memory_bytes: 12.5 * 1024 ** 3 } } }
+// the "more actions" menu of the top bar, which Nuxt UI renders into document.body when open
+async function openMenu() {
+  await byTestId('vm-more').trigger('click')
+  await flushPromises()
+}
+const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menu"] [data-testid]')].map(el => el.dataset.testid)
 const POSTPONED = OK({ entries: [{ action: 'reset.postponed', reason: 'agents-working', kind: 'reset', vm: 'work' }] })
 
 describe('VM overview', () => {
-  it('shows state, memory, agents, devices, System disk, Image and Build, and why a Reset waits', async () => {
+  it('shows state, memory, agents, devices, System disk and why a Reset waits; Image and Build in Configuration', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /activity?kind=reset&vm=work&since=-14d&lines=1': POSTPONED })
-    await openApp('/vms/work/web', [WORK], HOST)
+    await openApp('/vms/work/overview', [WORK], HOST)
+    expect(byTestId('overview-state').find('[data-testid="vm-state"]').attributes('data-state')).toBe('running')
     expect(text('overview-memory')).toContain('12.5 GiB in use of 26 GiB')
     expect(text('overview-agents')).toBe('1 working · 2 waiting')
     expect(text('overview-devices')).toContain('192.0.2.36')
@@ -34,15 +41,22 @@ describe('VM overview', () => {
     expect(disk).toContain('Reset due')
     expect(disk).toContain('from Build 20261020 of Image base')
     expect(text('overview-postponed')).toBe('Automatic Reset postponed: agents are working')
+    expect(api.calls.some(c => c.path.startsWith('/activity'))).toBe(true)
+    // nothing to change here: that is the Configuration tab
+    expect(document.body.querySelector('[data-testid="vm-overview"] button:not([data-testid="vm-state"])')).toBeNull()
+    expect(exists('overview-image')).toBe(false)
+    await useRouter().push(byTestId('tab-config').attributes('href')!)
+    await flushPromises()
     expect(text('overview-pin')).toContain('none, always the current Build')
     expect(text('overview-next-reset')).toContain('20261102-1200')
     expect(text('overview-next-reset')).toContain('Reset changes the Build')
-    expect(api.calls.some(c => c.path.startsWith('/activity'))).toBe(true)
+    expect(text('config-memory-limit')).toBe('Memory limit: 26 GiB')
+    expect(exists('vm-overview')).toBe(false)
   })
 
   it('says why a Reset waits as soon as its Activity entry comes, without reading again', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /activity?kind=reset&vm=work&since=-14d&lines=1': OK({ entries: [] }) })
-    const { es } = await openApp('/vms/work/web', [WORK])
+    const { es } = await openApp('/vms/work/overview', [WORK])
     expect(exists('overview-postponed')).toBe(false)
     es.emit('activity', { time: '2026-11-03T12:00:00Z', vm: 'work', actor: 'timer', kind: 'reset', action: 'reset.postponed',
       outcome: 'ok', description: 'postponed', reason: 'agents-working' })
@@ -57,7 +71,7 @@ describe('VM overview', () => {
       'GET /activity?kind=reset&vm=work&since=-14d&lines=1':
         OK({ entries: [{ action: 'reset.postponed', reason: 'ssh-connected', kind: 'reset', vm: 'work' }] }),
     })
-    await openApp('/vms/work/web', [{ ...WORK, devices: [{ address: '192.0.2.36', kind: 'orca', connections: 2 },
+    await openApp('/vms/work/overview', [{ ...WORK, devices: [{ address: '192.0.2.36', kind: 'orca', connections: 2 },
       { address: '192.0.2.36', kind: 'ssh', connections: 1 }] }])
     expect(text('overview-postponed')).toBe('Automatic Reset postponed: an SSH session is open')
     const devices = byTestId('overview-devices').findAll('li')
@@ -73,7 +87,7 @@ describe('VM overview', () => {
 
   it('shows SSH sessions without any Orca device apart, and none without one', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [{ ...WORK, reset_due: false, devices: [{ address: '192.0.2.7', kind: 'ssh', connections: 3 }] }])
+    const { es } = await openApp('/vms/work/overview', [{ ...WORK, reset_due: false, devices: [{ address: '192.0.2.7', kind: 'ssh', connections: 3 }] }])
     expect(text('overview-devices')).toBe('none')
     expect(byTestId('overview-ssh-sessions').text()).toContain('192.0.2.7')
     es.emit('vm', { ...WORK, reset_due: false, devices: [] })
@@ -83,36 +97,171 @@ describe('VM overview', () => {
 
   it('follows vm events: state, buttons and pin change without reloading', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /activity?kind=reset&vm=work&since=-14d&lines=1': POSTPONED })
-    const { es } = await openApp('/vms/work/web', [WORK])
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').attributes('data-state')).toBe('running')
+    const { es } = await openApp('/vms/work/overview', [WORK])
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').attributes('data-state')).toBe('running')
+    expect(byTestId('overview-state').find('[data-testid="vm-state"]').attributes('data-state')).toBe('running')
     expect(exists('action-pause')).toBe(true)
     expect(exists('action-start')).toBe(false)
 
     es.emit('vm', { ...WORK, state: 'paused', build_pin: '20261020', next_build: '20261020', reset_changes_build: false, reset_due: false, agents: {} })
     await flushPromises()
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').attributes('data-state')).toBe('paused')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').attributes('data-state')).toBe('paused')
+    expect(byTestId('overview-state').find('[data-testid="vm-state"]').attributes('data-state')).toBe('paused')
     expect(exists('action-pause')).toBe(false)
     expect(text('action-start')).toBe('Wake')
-    expect(text('overview-pin')).toBe('20261020')
-    expect(text('overview-next-reset')).toContain('the Build it runs now')
     expect(exists('overview-reset-due')).toBe(false)
     expect(exists('overview-postponed')).toBe(false)
     expect(text('overview-agents')).toBe('none')
+    expect(text('vm-image')).toBe('base @ 20261020')
+
+    await useRouter().push('/vms/work/config')
+    await flushPromises()
+    expect(text('overview-pin')).toBe('20261020')
+    expect(text('overview-next-reset')).toContain('the Build it runs now')
 
     es.emit('vm', { ...WORK, state: 'stopped' })
     await flushPromises()
     expect(text('action-start')).toBe('Start')
   })
+})
 
-  it('can be folded away and remembers it', async () => {
+describe('the VM detail page', () => {
+  const TABS = [['overview', 'Overview'], ['web', 'Web'], ['access', 'Access'], ['config', 'Configuration'], ['log', 'Log'], ['pair', 'Pair']]
+  const tabs = () => [...byTestId('page-tabs').element.querySelectorAll<HTMLAnchorElement>('a[data-testid^="tab-"]')]
+
+  it('marks the Web tab while Open web is on and the Access tab while a Workflow grant is active, in every tab', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    localStorage.removeItem('agentbox-vm-overview')
-    await openApp('/vms/work/log', [{ ...WORK, reset_due: false }])
+    const soon = new Date(Date.now() + 15 * 60000).toISOString()
+    const past = new Date(Date.now() - 60000).toISOString()
+    const { es } = await openApp('/vms/work/overview', [{ ...WORK, open_web_until: soon, workflow_grant: { repository: 'likt0r/askos', until: soon } }])
+    expect(byTestId('tab-web-mark').attributes('aria-label')).toBe('Open web is on')
+    expect(byTestId('tab-access-mark').attributes('aria-label')).toBe('A Workflow grant is active')
+    // over, or never on: no mark
+    es.emit('state', { vms: [{ ...WORK, open_web_until: past, workflow_grant: null }], problems: [] })
+    await flushPromises()
+    expect(exists('tab-web-mark')).toBe(false)
+    expect(exists('tab-access-mark')).toBe(false)
+  })
+
+  it('marks the open tab also for an address with a trailing slash', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work/config/', [WORK])
+    expect(exists('vm-config')).toBe(true)
+    expect(byTestId('tab-config').attributes('data-active')).toBe('true')
+  })
+
+  it('opens on the Overview tab', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work', [{ ...WORK, reset_due: false }])
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/work/overview'))
+    await flushPromises()
     expect(exists('vm-overview')).toBe(true)
-    await click('overview-toggle')
-    expect(exists('vm-overview')).toBe(false)
-    expect(localStorage.getItem('agentbox-vm-overview')).toBe('0')
-    localStorage.removeItem('agentbox-vm-overview')
+    expect(byTestId('tab-overview').attributes('data-active')).toBe('true')
+    expect(byTestId('tab-overview').attributes('aria-current')).toBe('page')
+  })
+
+  it('has six tabs in order, each a link to its page, the open one marked', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
+    expect(byTestId('page-tabs').find('nav').attributes('aria-label')).toBe('VM sections')
+    expect(tabs().map(a => [a.dataset.testid, a.textContent!.trim(), a.getAttribute('href')]))
+      .toEqual(TABS.map(([key, label]) => [`tab-${key}`, label, `/vms/work/${key}`]))
+    expect(tabs().filter(a => a.dataset.active === 'true').map(a => a.dataset.testid)).toEqual(['tab-config'])
+    expect(byTestId('page-tabs').element.querySelector('[role="tablist"], [role="tab"]')).toBeNull()
+    await useRouter().push(byTestId('tab-log').attributes('href')!)
+    await flushPromises()
+    expect(tabs().filter(a => a.dataset.active === 'true').map(a => a.dataset.testid)).toEqual(['tab-log'])
+  })
+
+  it('in German', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await useNuxtApp().$i18n.setLocale('de')
+    await openApp('/vms/work/overview', [{ ...WORK, reset_due: false }])
+    expect(tabs().map(a => a.textContent!.trim())).toEqual(['Übersicht', 'Web', 'Zugriff', 'Konfiguration', 'Log', 'Koppeln'])
+    expect(byTestId('vm-more').attributes('aria-label')).toBe('Weitere Aktionen')
+    await useNuxtApp().$i18n.setLocale('en')
+  })
+
+  it('puts the state, the Image and the actions into the top bar, without a title or back link of its own', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work/web', [{ ...WORK, reset_due: false, build_pin: '20261020' }])
+    const info = byTestId('page-bar-info')
+    expect(info.find('[data-testid="vm-state"]').text()).toBe('Running')
+    expect(info.find('[data-testid="vm-image"]').text()).toBe('base @ 20261020')
+    const actions = byTestId('page-bar-actions')
+    expect(actions.find('[data-testid="vm-actions"]').exists()).toBe(true)
+    for (const id of ['action-pause', 'action-restart', 'action-reset', 'action-focus', 'vm-more'])
+      expect(actions.find(`[data-testid="${id}"]`).exists()).toBe(true)
+    // Delete is in the menu, not beside Pause
+    expect(exists('action-delete')).toBe(false)
+    expect(byTestId('vm-more').attributes('aria-label')).toBe('More actions')
+    expect(byTestId('vm-more').attributes('aria-haspopup')).toBe('menu')
+    expect(text('vm-crumb')).toContain('work')
+    expect(byTestId('vms-back').attributes('href')).toBe('/vms')
+    expect(byTestId('vm-detail').find('h2').exists()).toBe(false)
+    expect(exists('overview-toggle')).toBe(false)
+  })
+
+  it('keeps Delete in the "more actions" menu, and below xl Restart, Reset and Focus too', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }, vm('priv', 'paused', { network: 2 })])
+    // from xl up beside Pause, below xl hidden there
+    for (const id of ['action-restart', 'action-reset', 'action-focus', 'action-focus-off'])
+      expect(byTestId(id).classes()).toContain('max-xl:hidden')
+    expect(byTestId('action-pause').classes()).not.toContain('max-xl:hidden')
+    await openMenu()
+    expect(menuItems()).toEqual(['menu-restart', 'menu-reset', 'menu-focus', 'menu-focus-off', 'action-delete'])
+    for (const id of ['menu-restart', 'menu-reset', 'menu-focus', 'menu-focus-off'])
+      expect(byTestId(id).classes()).toContain('xl:hidden')
+    expect(byTestId('action-delete').classes()).not.toContain('xl:hidden')
+    expect(text('action-delete')).toBe('Delete')
+  })
+
+  it('offers only what the state allows in the menu', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    await openApp('/vms/work/web', [{ ...WORK, state: 'stopped', reset_due: false }])
+    await openMenu()
+    expect(menuItems()).toEqual(['menu-reset', 'menu-focus', 'action-delete'])
+  })
+
+  it('restarts from the menu, asked first like the button', async () => {
+    const api = fakeApi({ 'GET /session': SIGNED_IN, 'POST /vms/work/restart': OK() })
+    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openMenu()
+    await click('menu-restart')
+    expect(api.calls.some(c => c.path === '/vms/work/restart')).toBe(false)
+    await submit('restart-dialog')
+    expect(api.calls.filter(c => c.path === '/vms/work/restart')).toHaveLength(1)
+  })
+
+  it('shows on the menu\'s button that an action started from the menu runs (below xl its own button is hidden)', async () => {
+    let answer!: (a: ReturnType<typeof OK>) => void
+    fakeApi({ 'GET /session': SIGNED_IN, 'POST /vms/work/focus': () => new Promise<ReturnType<typeof OK>>((resolve) => { answer = resolve }) })
+    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    const spinning = () => byTestId('vm-more').find('.animate-spin').exists()
+    expect(spinning()).toBe(false)
+    await openMenu()
+    await click('menu-focus')
+    expect(spinning()).toBe(true)
+    answer(OK())
+    await flushPromises()
+    expect(spinning()).toBe(false)
+  })
+
+  it.each(['overview', 'web', 'access', 'config', 'log', 'pair'])('shows the Alert that paused it and a VM that does not respond above the tabs, in %s', async (tab) => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const PAUSED = { ...WORK, state: 'paused', agents: null, reset_due: false,
+      paused_by_alert: { time: '2026-11-19T10:15:00Z', domain: 'upload.exfil.example', signals: ['exfil'] } }
+    const { es } = await openApp(`/vms/work/${tab}`, [PAUSED])
+    const detail = byTestId('vm-detail').element
+    const tabsRow = byTestId('page-tabs').element
+    const before = (el: Element) => (el.compareDocumentPosition(tabsRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    expect(detail.contains(byTestId('vm-paused-by-alert').element)).toBe(true)
+    expect(before(byTestId('vm-paused-by-alert').element)).toBe(true)
+    es.emit('vm', { ...WORK, state: 'not_responding', reset_due: false, agents: null,
+      responding: { guest_agent: false, orca: false, since: null }, failed_wakes: { count: 0, last: null, address: null } })
+    await flushPromises()
+    expect(before(byTestId('vm-not-responding').element)).toBe(true)
   })
 })
 
@@ -134,7 +283,7 @@ describe('a VM that does not respond (#54)', () => {
   it('says what does not answer, since when, the failed connections, and what to do', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     await openApp('/vms/work/web', [STUCK])
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').text()).toBe('Not responding')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').text()).toBe('Not responding')
     const alert = byTestId('vm-not-responding')
     expect(alert.attributes('data-what')).toBe('system')
     expect(alert.text()).toContain('The system did not boot: neither Orca nor the guest agent answers.')
@@ -161,7 +310,7 @@ describe('a VM that does not respond (#54)', () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     await useNuxtApp().$i18n.setLocale('de')
     await openApp('/vms/work/web', [{ ...STUCK, failed_wakes: { count: 0, last: null, address: null } }])
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').text()).toBe('Antwortet nicht')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').text()).toBe('Antwortet nicht')
     expect(byTestId('vm-not-responding').text()).toContain('Das System ist nicht hochgefahren')
     expect(exists('not-responding-wakes')).toBe(false)
     expect(text('not-responding-hint')).toContain('Starte die VM zuerst neu.')
@@ -174,7 +323,7 @@ describe('a VM that does not respond (#54)', () => {
     expect(exists('vm-not-responding')).toBe(true)
     es.emit('vm', { ...STUCK, state: 'starting' })
     await flushPromises()
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').attributes('data-state')).toBe('starting')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').attributes('data-state')).toBe('starting')
     expect(exists('vm-not-responding')).toBe(false)
     expect([exists('action-restart'), exists('action-reset'), exists('action-start')]).toEqual([true, true, false])
     es.emit('vm', { ...STUCK, state: 'running', responding: { guest_agent: null, orca: true, since: null } })
@@ -207,7 +356,7 @@ describe('a VM paused by an Alert (#11)', () => {
   it('says which destination paused it, with its Signals and when, and offers Start', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     await openApp('/vms/work/web', [ALERTED])
-    const state = byTestId('vm-detail').find('[data-testid="vm-state"]')
+    const state = byTestId('page-bar-info').find('[data-testid="vm-state"]')
     expect(state.text()).toBe('Paused by Alert')
     expect(state.attributes('data-state')).toBe('paused')
     expect(state.attributes('data-by-alert')).toBe('true')
@@ -222,7 +371,7 @@ describe('a VM paused by an Alert (#11)', () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     await useNuxtApp().$i18n.setLocale('de')
     await openApp('/vms/work/web', [ALERTED])
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').text()).toBe('Wegen Verdacht pausiert')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').text()).toBe('Wegen Verdacht pausiert')
     expect(text('paused-by-alert-what')).toContain('Die VM wollte upload.exfil.example')
     await useNuxtApp().$i18n.setLocale('en')
   })
@@ -230,7 +379,7 @@ describe('a VM paused by an Alert (#11)', () => {
   it('is an ordinary Pause without the mark, and goes away once the VM runs again', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     const { es } = await openApp('/vms/work/web', [{ ...ALERTED, paused_by_alert: null }])
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').text()).toBe('Paused')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').text()).toBe('Paused')
     expect(exists('vm-paused-by-alert')).toBe(false)
     es.emit('vm', ALERTED)
     await flushPromises()
@@ -238,7 +387,7 @@ describe('a VM paused by an Alert (#11)', () => {
     es.emit('vm', { ...ALERTED, state: 'running' })
     await flushPromises()
     expect(exists('vm-paused-by-alert')).toBe(false)
-    expect(byTestId('vm-detail').find('[data-testid="vm-state"]').text()).toBe('Running')
+    expect(byTestId('page-bar-info').find('[data-testid="vm-state"]').text()).toBe('Running')
   })
 })
 
@@ -335,7 +484,7 @@ describe('Image and Build pin', () => {
 
   it('pins the VM to an earlier Build, applied at the next Reset', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': IMAGES, 'PUT /vms/work/image': OK({ vm: 'work', image: 'base', build: '20261020' }) })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('image-change')
     const dialog = byTestId('image-dialog')
     // Images without a Build cannot be chosen; failed Builds cannot be pinned
@@ -354,7 +503,7 @@ describe('Image and Build pin', () => {
 
   it('moves to another Image at its current Build', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': IMAGES, 'PUT /vms/work/image': OK() })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false, build_pin: '20261020' }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false, build_pin: '20261020' }])
     await click('image-change')
     await byTestId('image-dialog').find('[role="radio"][value="rust"]').trigger('click')
     await flushPromises()
@@ -379,7 +528,7 @@ describe('tool versions in the VM (#104)', () => {
 
   it('shows the versions of the Build its System disk came from next to what is available', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': IMAGES })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     const versions = byTestId('overview-versions')
     expect(versions.text()).toContain('In this VM')
     expect(rows().map(r => r.querySelector('[data-testid="tool-installed"]')!.textContent!.trim()))
@@ -394,13 +543,13 @@ describe('tool versions in the VM (#104)', () => {
   it('counts the package updates of the current Build the VM runs', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': IMAGES })
     const disk = { since: '2026-11-02T13:00:00Z', age_days: 1, file: 'base-20261102-1200.qcow2', image: 'base', build: '20261102-1200' }
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false, reset_changes_build: false, system_disk: disk }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false, reset_changes_build: false, system_disk: disk }])
     expect(byTestId('overview-versions').find('[data-testid="tool-packages"]').text()).toContain('3 updates available')
   })
 
   it('shows unknown when the Images cannot be read', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     expect(rows().map(r => r.querySelector('[data-testid="tool-installed"]')!.textContent!.trim())).toEqual(Array(6).fill('unknown'))
     expect(exists('overview-versions-hint')).toBe(false)
   })
@@ -412,7 +561,7 @@ describe('memory limit', () => {
 
   it('changes the limit of a running VM for its next Restart, which can follow right away', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/memory': SET('next_restart'), 'POST /vms/work/restart': OK({ vm: 'work', state: 'running' }) })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('memory-change')
     expect(text('memory-current')).toContain('26624 MiB (= 26 GiB)')
     expect(text('memory-applies')).toBe('Applies at the next Restart or Reset. Until then the running VM keeps its memory.')
@@ -437,7 +586,7 @@ describe('memory limit', () => {
 
   it('can leave the Restart for later', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/memory': SET('next_restart') })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('memory-change')
     await type('memory-input', '32768')
     await submit('memory-dialog')
@@ -448,7 +597,7 @@ describe('memory limit', () => {
 
   it('applies to a stopped VM at its next start, without a Restart', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/memory': SET('next_start') })
-    await openApp('/vms/work/web', [{ ...WORK, state: 'stopped', reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, state: 'stopped', reset_due: false }])
     await click('memory-change')
     expect(text('memory-applies')).toBe('Applies when the VM starts next.')
     await type('memory-input', '32768')
@@ -461,7 +610,7 @@ describe('memory limit', () => {
 
   it('is not changed while the VM is paused', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/memory': SET('next_restart') })
-    await openApp('/vms/work/web', [{ ...WORK, state: 'paused', reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, state: 'paused', reset_due: false }])
     await click('memory-change')
     expect(text('memory-paused')).toContain('Wake it first, then change the limit.')
     expect(exists('memory-applies')).toBe(false)
@@ -476,7 +625,7 @@ describe('memory limit', () => {
       'GET /session': SIGNED_IN,
       'PUT /vms/work/memory': { status: 400, body: { error: { code: 'invalid_memory', message: 'x', field: 'memory_mib', detail: 'Speichergrenze' } } },
     })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('memory-change')
     await type('memory-input', '999999')
     await submit('memory-dialog')
@@ -494,7 +643,7 @@ describe('Container image cleanup', () => {
 
   it('shows after N days or off, and on / 7 days when the VM object has no keys', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    const { es } = await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     expect(shown()).toBe('Container image cleanup: after 7 days')
     es.emit('vm', { ...WORK, reset_due: false, container_image_cleanup: true, container_image_cleanup_days: 14 })
     await flushPromises()
@@ -506,7 +655,7 @@ describe('Container image cleanup', () => {
 
   it('shows the value in German', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false, container_image_cleanup: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false, container_image_cleanup: false }])
     await useNuxtApp().$i18n.setLocale('de')
     await flushPromises()
     expect(shown()).toBe('Container-Images aufräumen: aus')
@@ -514,7 +663,7 @@ describe('Container image cleanup', () => {
 
   it('changes the days alone, checks them first, and sends only what changed', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/container-image-cleanup': SET(true, 14) })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('container-image-cleanup-change')
     expect(isOn()).toBe('true')
     expect((byTestId('container-image-cleanup-days').element as HTMLInputElement).value).toBe('7')
@@ -536,7 +685,7 @@ describe('Container image cleanup', () => {
 
   it('turns it off and keeps the days, which come back when it is turned on', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/container-image-cleanup': SET(false, 14) })
-    const { es } = await openApp('/vms/work/web', [{ ...WORK, reset_due: false, container_image_cleanup_days: 14 }])
+    const { es } = await openApp('/vms/work/config', [{ ...WORK, reset_due: false, container_image_cleanup_days: 14 }])
     await click('container-image-cleanup-change')
     await flip()
     expect(isOn()).toBe('false')
@@ -551,7 +700,7 @@ describe('Container image cleanup', () => {
 
   it('sends both values when both changed', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/container-image-cleanup': SET(false, 30) })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('container-image-cleanup-change')
     await flip()
     await type('container-image-cleanup-days', '30')
@@ -564,7 +713,7 @@ describe('Container image cleanup', () => {
       'GET /session': SIGNED_IN,
       'PUT /vms/work/container-image-cleanup': { status: 400, body: { error: { code: 'invalid_cleanup_days', message: 'x', field: 'days', detail: 'Tage' } } },
     })
-    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     await click('container-image-cleanup-change')
     await type('container-image-cleanup-days', '30')
     await submit('container-image-cleanup-dialog')
@@ -585,7 +734,7 @@ describe('hold time (#39)', () => {
 
   it('shows the Setting\'s or the VM\'s own, follows vm events, and in German', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [BY_SETTING])
+    const { es } = await openApp('/vms/work/config', [BY_SETTING])
     expect(shown()).toBe('Hold for an entry: 30 s (from the Settings)')
     es.emit('vm', OWN)
     await flushPromises()
@@ -603,7 +752,7 @@ describe('hold time (#39)', () => {
 
   it('gives the VM its own, checks the range first and sends the seconds', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/hold-time': SET(10, null) })
-    await openApp('/vms/work/web', [BY_SETTING])
+    await openApp('/vms/work/config', [BY_SETTING])
     await click('hold-time-change')
     expect(isOn()).toBe('false')
     expect(text('hold-time-setting')).toBe('The Setting “Hold for an entry” applies: 30 s.')
@@ -627,7 +776,7 @@ describe('hold time (#39)', () => {
 
   it('takes 0, which refuses at once', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/hold-time': SET(0, 10) })
-    await openApp('/vms/work/web', [OWN])
+    await openApp('/vms/work/config', [OWN])
     await click('hold-time-change')
     expect(isOn()).toBe('true')
     expect((byTestId('hold-time-seconds').element as HTMLInputElement).value).toBe('10')
@@ -639,7 +788,7 @@ describe('hold time (#39)', () => {
 
   it('removes the VM\'s own, so the Setting applies', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'DELETE /vms/work/hold-time': SET(null, 10) })
-    await openApp('/vms/work/web', [OWN])
+    await openApp('/vms/work/config', [OWN])
     await click('hold-time-change')
     await flip()
     expect(text('hold-time-setting')).toBe('The Setting “Hold for an entry” applies.')
@@ -656,7 +805,7 @@ describe('hold time (#39)', () => {
       'GET /session': SIGNED_IN,
       'PUT /vms/work/hold-time': { status: 400, body: { error: { code: 'invalid_hold_seconds', message: 'x', field: 'seconds', detail: 'Sekunden' } } },
     })
-    await openApp('/vms/work/web', [BY_SETTING])
+    await openApp('/vms/work/config', [BY_SETTING])
     await click('hold-time-change')
     await flip()
     await type('hold-time-seconds', '20')
@@ -674,7 +823,7 @@ describe('VM variables', () => {
 
   it('lists them in the overview, none when there are none', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [WITH])
+    const { es } = await openApp('/vms/work/config', [WITH])
     expect(text('overview-env-list')).toContain('DATABASE_URL')
     expect(text('overview-env-list')).toContain('postgres://db/x')
     es.emit('vm', { ...WITH, env: {} })
@@ -684,7 +833,7 @@ describe('VM variables', () => {
 
   it('marks a variable the record keeps but agentbox no longer passes on, in the overview and the dialog', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [WITH])
+    const { es } = await openApp('/vms/work/config', [WITH])
     expect(exists('overview-env-refused-NODE_ENV')).toBe(false)
     es.emit('vm', { ...WITH, env_refused: ['NODE_ENV'] })
     await flushPromises()
@@ -698,7 +847,7 @@ describe('VM variables', () => {
   it('saves the whole table for the next Restart, which can follow right away', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/env': SET({ NODE_ENV: 'test', FLAG: 'a "b" $c' }, 'next_restart'),
       'POST /vms/work/restart': OK({ vm: 'work', state: 'running' }) })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('env-change')
     expect(text('env-applies')).toBe('Applies at the next Restart or Reset. Until then the VM keeps the VM variables it started with.')
     expect(byTestId('env-save').attributes('disabled')).toBeDefined()     // nothing changed yet
@@ -721,7 +870,7 @@ describe('VM variables', () => {
 
   it('applies to a stopped VM at its next start; removing every row sends an empty list', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/env': SET({}, 'next_start') })
-    await openApp('/vms/work/web', [{ ...WITH, state: 'stopped' }])
+    await openApp('/vms/work/config', [{ ...WITH, state: 'stopped' }])
     await click('env-change')
     expect(text('env-applies')).toBe('Applies when the VM starts next.')
     await click('env-remove-1')
@@ -735,7 +884,7 @@ describe('VM variables', () => {
 
   it('says at the row what is wrong before sending', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('env-change')
     await type('env-name-0', 'NODE-ENV')
     expect(text('env-problem-0')).toBe('A-Z, a-z, 0-9 and _, not starting with a digit, at most 64 characters.')
@@ -748,7 +897,7 @@ describe('VM variables', () => {
 
   it('says when the list is too much for the Control Room and points to agentbox set-env', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('env-change')
     await type('env-value-0', 'x'.repeat(4000))
     await type('env-value-1', 'x'.repeat(4000))
@@ -768,7 +917,7 @@ describe('VM variables', () => {
       'GET /session': SIGNED_IN,
       'PUT /vms/work/env': { status: 400, body: { error: { code: 'env_name_reserved', message: 'x', field: 'env', params: { name: 'NODE_OPTIONS' } } } },
     })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('env-change')
     await click('env-add')
     await type('env-name-2', 'NODE_OPTIONS')
@@ -786,7 +935,7 @@ describe('VM secrets', () => {
 
   it('lists the names with •••• and never a value, none when there are none', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
-    const { es } = await openApp('/vms/work/web', [WITH])
+    const { es } = await openApp('/vms/work/config', [WITH])
     expect(text('overview-secret-API_KEY')).toContain('API_KEY')
     expect(text('overview-secret-API_KEY')).toContain('••••')
     expect(text('overview-secret-DB_PASSWORD')).toContain('••••')
@@ -802,7 +951,7 @@ describe('VM secrets', () => {
   it('adds one: the value goes in the body of a PUT once, and the form forgets it', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/secrets/TOKEN': CHANGED(['API_KEY', 'DB_PASSWORD', 'TOKEN'], 'next_restart'),
       'POST /vms/work/restart': OK({ vm: 'work', state: 'running' }) })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('secret-add')
     expect(text('secret-applies')).toBe('Applies at the next Restart or Reset. Until then the VM keeps the secrets it started with.')
     expect(byTestId('secret-value').attributes('type')).toBe('password')
@@ -823,7 +972,7 @@ describe('VM secrets', () => {
 
   it('replaces the value of one without asking for its name, and never shows the old one', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'PUT /vms/work/secrets/API_KEY': CHANGED(['API_KEY', 'DB_PASSWORD'], 'next_start') })
-    await openApp('/vms/work/web', [{ ...WITH, state: 'stopped' }])
+    await openApp('/vms/work/config', [{ ...WITH, state: 'stopped' }])
     await click('secret-replace-API_KEY')
     expect(exists('secret-name')).toBe(false)
     expect((byTestId('secret-value').element as HTMLInputElement).value).toBe('')
@@ -838,7 +987,7 @@ describe('VM secrets', () => {
 
   it('removes one with DELETE after asking', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'DELETE /vms/work/secrets/DB_PASSWORD': CHANGED(['API_KEY'], 'next_start') })
-    await openApp('/vms/work/web', [{ ...WITH, state: 'stopped' }])
+    await openApp('/vms/work/config', [{ ...WITH, state: 'stopped' }])
     await click('secret-remove-DB_PASSWORD')
     expect(text('secret-remove-text')).toContain('Its value is gone for good.')
     expect(exists('secret-value')).toBe(false)
@@ -851,7 +1000,7 @@ describe('VM secrets', () => {
 
   it('says what is wrong before sending: the form of the name, a VM variable or a secret of that name, a control character', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('secret-add')
     await type('secret-name', 'API-KEY')
     expect(text('secret-problem')).toBe('A-Z, a-z, 0-9 and _, not starting with a digit, at most 64 characters.')
@@ -872,7 +1021,7 @@ describe('VM secrets', () => {
       'GET /session': SIGNED_IN,
       'PUT /vms/work/secrets/NODE_OPTIONS': { status: 400, body: { error: { code: 'secret_name_reserved', message: 'x', field: 'name', params: { name: 'NODE_OPTIONS' } } } },
     })
-    await openApp('/vms/work/web', [WITH])
+    await openApp('/vms/work/config', [WITH])
     await click('secret-add')
     await type('secret-name', 'NODE_OPTIONS')
     await type('secret-value', VALUE)
@@ -889,6 +1038,7 @@ describe('deleting a VM', () => {
       'DELETE /vms/work': OK({ vm: 'work', data_disk: 'archived', archive: '/var/lib/agentbox/archive/work-data-x.qcow2', resumed: false }),
     })
     await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openMenu()
     await click('action-delete')
     expect(byTestId('confirm-ok', byTestId('delete-dialog').element).attributes('disabled')).toBeDefined()
     await type('confirm-typed', 'wor')
@@ -907,6 +1057,7 @@ describe('deleting a VM', () => {
   it('deletes the Data disk only when asked', async () => {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'DELETE /vms/work': OK({ vm: 'work', data_disk: 'deleted', archive: null }) })
     await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    await openMenu()
     await click('action-delete')
     expect(byTestId('delete-dialog').text()).toContain('the Data disk (repositories, Orca data, agent transcripts) is archived')
     await click('delete-data-disk')
@@ -966,7 +1117,7 @@ describe('creating a VM', () => {
       github_owners: ['likt0r', 'acme'], copy_allowlist_from: null, copy_ssh_keys_from: null })
     es.emit('state', { vms: [WORK, vm('lab', 'stopped', { network: 3 })], problems: [] })
     await flushPromises()
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/lab/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/lab/overview'))
     expect(document.body.textContent).toContain('Network 3, Orca port 6803.')
   })
 
@@ -1029,7 +1180,7 @@ describe('creating a VM', () => {
     await type('create-name', 'lab')
     await submit('create-dialog')
     await vi.waitFor(() => expect(api.calls.filter(c => c.method === 'GET' && c.path === '/vms')).toHaveLength(1))
-    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/lab/web'))
+    await vi.waitFor(() => expect(useRouter().currentRoute.value.path).toBe('/vms/lab/overview'))
     await vi.waitFor(() => expect(exists('vm-detail')).toBe(true))
   })
 
@@ -1075,7 +1226,7 @@ describe('tool versions follow the Activity', () => {
 
   async function open() {
     const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': OK({ images: [] }) })
-    const opened = await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    const opened = await openApp('/vms/work/config', [{ ...WORK, reset_due: false }])
     return { ...opened, loads: () => api.calls.filter(c => c.path === '/images').length }
   }
 

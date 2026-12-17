@@ -39,22 +39,34 @@ const counts = computed(() => ({
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-3">
-      <USelect
-        v-model="filter"
-        :items="filters"
-        icon="i-lucide-filter"
-        class="w-full sm:w-64"
-        :aria-label="t('allowlist.filter.label')"
-        data-testid="allowlist-filter"
-      />
-      <span v-if="loaded" class="text-sm text-muted" data-testid="allowlist-count">
-        {{ t('allowlist.count', counts.total) }}<template v-if="counts.temporary"> · {{ t('allowlist.temporaryCount', counts.temporary) }}</template>
-      </span>
-      <span class="flex-1" />
-      <UButton color="neutral" variant="ghost" icon="i-lucide-refresh-cw" :loading="list.fetching.value" :aria-label="t('access.common.refresh')" @click="list.retry()" />
-      <UButton icon="i-lucide-plus" :label="t('allowlist.add.open')" data-testid="allowlist-add-open" @click="adding = true" />
-    </div>
+    <PageBar>
+      <template #info>
+        <span v-if="loaded" class="truncate text-sm text-muted max-sm:hidden" data-testid="allowlist-count">
+          {{ t('allowlist.count', counts.total) }}<template v-if="counts.temporary"> · {{ t('allowlist.temporaryCount', counts.temporary) }}</template>
+        </span>
+      </template>
+      <template #actions>
+        <IconButton icon="i-lucide-refresh-cw" :label="t('access.common.refresh')" :loading="list.fetching.value" class="shrink-0" data-testid="allowlist-refresh" @click="list.retry()" />
+        <!-- on a phone only its icon (the tooltip names it): the bar is one row -->
+        <UTooltip :text="t('allowlist.add.open')">
+          <UButton icon="i-lucide-plus" :label="t('allowlist.add.open')" :aria-label="t('allowlist.add.open')" :ui="{ label: 'max-sm:hidden' }" class="shrink-0" data-testid="allowlist-add-open" @click="adding = true" />
+        </UTooltip>
+      </template>
+    </PageBar>
+
+    <USelect
+      v-model="filter"
+      :items="filters"
+      icon="i-lucide-filter"
+      class="w-full sm:w-64"
+      :aria-label="t('allowlist.filter.label')"
+      data-testid="allowlist-filter"
+    />
+
+    <!-- on a phone the top bar has no room for the count -->
+    <p v-if="loaded" class="text-sm text-muted sm:hidden" data-testid="allowlist-count-narrow">
+      {{ t('allowlist.count', counts.total) }}<template v-if="counts.temporary"> · {{ t('allowlist.temporaryCount', counts.temporary) }}</template>
+    </p>
 
     <p class="text-sm text-muted">
       {{ t('allowlist.intro') }}

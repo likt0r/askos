@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The Host's readings as tiles with their 30-minute history, and the memory of each VM.
-// Used by the expanded host bar and by the System page, which show a failed read of them.
+// On the System page's Host tab (the host bar leads there), which shows a failed read of them.
 import type { HostReading } from '~/utils/host'
 
 const { t, te } = useI18n()

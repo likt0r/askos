@@ -218,6 +218,15 @@ export interface FeedState {
   days: number | null
 }
 
+/** What needs a look at a Feed: its list is missing, its last fetch failed, or it was not
+ * fetched for more than two intervals and an hour (`stale`: the timer may have stopped). */
+export function feedProblem(f: FeedState, intervalHours: number | undefined, nowSeconds: number): 'missing' | 'failed' | 'stale' | null {
+  if (!f.present) return 'missing'
+  if (f.error) return 'failed'
+  if (f.updated && nowSeconds - f.updated > 2 * (intervalHours ?? 12) * 3600 + 3600) return 'stale'
+  return null
+}
+
 /** `GET /watchlist/check?domain=` */
 export interface DomainCheck {
   domain: string

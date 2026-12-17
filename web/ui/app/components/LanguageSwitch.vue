@@ -12,22 +12,21 @@ const next = computed(() => options.value.find(o => o.value !== locale.value)?.v
 
 <template>
   <template v-if="props.collapsed">
-    <UButton
-      color="neutral"
-      variant="ghost"
-      icon="i-lucide-languages"
-      :aria-label="t('language.label')"
-      :label="locale.toUpperCase()"
-      data-testid="language-toggle"
-      @click="choose(next)"
-    />
-    <UButton
+    <UTooltip :text="t('language.label')">
+      <UButton
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-languages"
+        :aria-label="t('language.label')"
+        :label="locale.toUpperCase()"
+        data-testid="language-toggle"
+        @click="choose(next)"
+      />
+    </UTooltip>
+    <IconButton
       v-if="chosen"
-      color="neutral"
-      variant="ghost"
       icon="i-lucide-undo-2"
-      :aria-label="t('language.auto')"
-      :title="t('language.auto')"
+      :label="t('language.auto')"
       data-testid="language-auto"
       @click="choose(AUTO_LANGUAGE)"
     />

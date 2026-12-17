@@ -101,12 +101,11 @@ async function remove() {
           <UBadge color="error" variant="subtle" size="sm" icon="i-lucide-ban" :label="t('regex.refused')" data-testid="entry-refused" />
         </UTooltip>
         <span class="min-w-0 flex-1 break-all font-mono text-sm">{{ entryValue(m) }}</span>
-        <UButton
+        <IconButton
           color="error"
-          variant="ghost"
           size="sm"
           icon="i-lucide-trash-2"
-          :aria-label="t('watchlist.harmless.unmarkOne', { domain: entryValue(m) })"
+          :label="t('watchlist.harmless.unmarkOne', { domain: entryValue(m) })"
           data-testid="harmless-remove"
           @click="askRemove(m)"
         />

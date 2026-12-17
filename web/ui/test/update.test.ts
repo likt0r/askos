@@ -54,7 +54,7 @@ const disabled = (name: string) => {
 
 async function openUpdate(routes: Record<string, unknown>) {
   const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images(), ...routes } as never)
-  await openApp('/system', [vm('work'), vm('priv'), vm('lab', 'stopped')])
+  await openApp('/system?tab=images', [vm('work'), vm('priv'), vm('lab', 'stopped')])
   await click('image-update-open')
   return api
 }
@@ -116,7 +116,7 @@ describe('updating an Image', () => {
   it('says when nothing new is known', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images({ update: false, updates: [], package_updates: 0,
       builds: [build('20261107-0300', { current: true })] }) })
-    await openApp('/system', [vm('work')])
+    await openApp('/system?tab=images', [vm('work')])
     await click('image-update-open')
     expect(text('update-changes')).toContain('Nothing new by the last check')
   })
@@ -124,14 +124,14 @@ describe('updating an Image', () => {
   it('says when it is not known', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images({ update: null, updates: [], package_updates: null,
       builds: [build('20261107-0300', { current: true })] }) })
-    await openApp('/system', [vm('work')])
+    await openApp('/system?tab=images', [vm('work')])
     await click('image-update-open')
     expect(text('update-changes')).toContain('Not known yet')
   })
 
   it('is not offered while a Build runs', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images({ running: { build: '20261108-0300', step: 'build', started: null } }) })
-    await openApp('/system', [vm('work')])
+    await openApp('/system?tab=images', [vm('work')])
     expect(byTestId('image-update-open').attributes('disabled')).toBeDefined()
   })
 

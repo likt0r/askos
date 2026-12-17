@@ -60,8 +60,23 @@ const patches = (calls: { method: string }[]) => calls.filter(c => c.method === 
 /** GET /settings so far (only the form asks; the language comes with GET /session). */
 const reads = (calls: { method: string, path: string }[]) => calls.filter(c => c.method === 'GET' && c.path === '/settings').length
 
-/** Types into a field and waits for the page. */
+/** The tab of a Setting's group (the page shows one group at a time). */
+const groupOf = (key: string) => SETTING_GROUPS.find(g => g.keys.includes(key))?.id ?? 'other'
+/** Opens a tab, unless it is open. */
+async function openTab(w: Page, id: string) {
+  if (w.find(`[data-testid="tab-${id}"]`).attributes('data-active') !== 'true') {
+    await w.find(`[data-testid="tab-${id}"]`).trigger('click')
+    // the tab is in the address: switching is a navigation
+    await vi.waitFor(() => expect(w.find(`[data-testid="tab-${id}"]`).attributes('data-active')).toBe('true'), { timeout: 4000 })
+    await flushPromises()
+  }
+}
+/** Opens the tab of a Setting. */
+const show = (w: Page, key: string) => openTab(w, groupOf(key))
+
+/** Types into a field (in its tab) and waits for the page. */
 async function type(w: Page, key: string, text: string) {
+  await show(w, key)
   await input(w, key).setValue(text)
   await flushPromises()
 }
@@ -172,11 +187,21 @@ describe('Settings page', () => {
     const { wrapper } = await openPage('/settings', {
       'GET /settings': ok(settingsBody({ reset_age_days: 14, rebuild_day: 'fri', temporary_entry_default: '8h', young_domain_days: 28, default_language: 'en' })),
     })
-    const rows = wrapper.findAll('[data-testid="setting"]')
-    expect(rows).toHaveLength(23)
-    expect(new Set(rows.map(r => r.attributes('data-key')))).toEqual(new Set(Object.keys(DEFAULTS)))
+    // each tab shows the settings of its group, in its order, and the note of those that apply later
+    const later: Record<string, ReturnType<typeof field>> = {}
+    const shownKeys: string[] = []
+    for (const group of SETTING_GROUPS) {
+      await openTab(wrapper, group.id)
+      const rows = wrapper.findAll('[data-testid="setting"]')
+      expect(rows.map(r => r.attributes('data-key')), group.id).toEqual(group.keys)
+      for (const r of rows) later[r.attributes('data-key')!] = r.find('[data-testid="setting-later"]')
+      shownKeys.push(...rows.map(r => r.attributes('data-key')!))
+    }
+    expect(new Set(shownKeys)).toEqual(new Set(Object.keys(DEFAULTS)))
+    expect(shownKeys).toHaveLength(23)
     expect(wrapper.find('[data-testid="settings-load-error"]').exists()).toBe(false)
 
+    await show(wrapper, 'reset_age_days')
     const age = field(wrapper, 'reset_age_days')
     expect(age.text()).toContain('Reset age')
     expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('14')
@@ -187,38 +212,45 @@ describe('Settings page', () => {
     // one time of day for the whole Maintenance window, first among Resets and Builds
     expect(field(wrapper, 'maintenance_time').text()).toContain('Maintenance window')
     expect(field(wrapper, 'maintenance_time').find('[data-testid="setting-default"]').text()).toBe('Default: 02:00')
-    expect(rows[0]!.attributes('data-key')).toBe('maintenance_time')
+    expect(wrapper.findAll('[data-testid="setting"]')[0]!.attributes('data-key')).toBe('maintenance_time')
 
     // choices show the translated option, also as the default
     expect((input(wrapper, 'rebuild_day').element as HTMLSelectElement).value).toBe('fri')
     expect(field(wrapper, 'rebuild_day').text()).toContain('Rebuild day')
     expect(field(wrapper, 'rebuild_day').find('[data-testid="setting-default"]').text()).toBe('Default: Sunday')
+    await show(wrapper, 'temporary_entry_default')
     expect(field(wrapper, 'temporary_entry_default').find('[data-testid="setting-default"]').text()).toBe('Default: 1 hour')
     expect((input(wrapper, 'young_domain_days').element as HTMLSelectElement).value).toBe('28')
     expect(field(wrapper, 'young_domain_days').find('[data-testid="setting-default"]').text()).toBe('Default: 14 days')
+    await show(wrapper, 'default_language')
     // the default language: `browser` by default, en and de by their names
     const language = input(wrapper, 'default_language').element as HTMLSelectElement
     expect(language.value).toBe('en')
     expect(field(wrapper, 'default_language').findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([['browser', 'Browser language'], ['en', 'English'], ['de', 'Deutsch']])
     expect(field(wrapper, 'default_language').find('[data-testid="setting-default"]').text()).toBe('Default: Browser language')
     expect(field(wrapper, 'default_language').find('[data-testid="setting-restore"]').exists()).toBe(true)
+    await show(wrapper, 'default_memory_mib')
     expect(field(wrapper, 'default_memory_mib').find('[data-testid="setting-default"]').text()).toBe('Default: 26624 MiB')
     expect(field(wrapper, 'default_data_disk_gib').find('[data-testid="setting-default"]').text()).toBe('Default: 300 GiB')
+    await show(wrapper, 'alert_action')
     // alert_action (#11): pause by default, a choice of pausing the VM and nothing
     expect((input(wrapper, 'alert_action').element as HTMLSelectElement).value).toBe('pause')
     expect(field(wrapper, 'alert_action').findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([['pause', 'Pause the VM'], ['none', 'Nothing']])
     expect(field(wrapper, 'alert_action').find('[data-testid="setting-default"]').text()).toBe('Default: Pause the VM')
     expect(field(wrapper, 'alert_action').text()).toContain('On an Alert with a strong Signal')
     expect(field(wrapper, 'alert_action').text()).toContain('Weak Signals')
+    await show(wrapper, 'auto_update')
     // auto_update: on by default, a choice of On and Off
     expect((input(wrapper, 'auto_update').element as HTMLSelectElement).value).toBe('true')
     expect(field(wrapper, 'auto_update').findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([['true', 'On'], ['false', 'Off']])
     expect(field(wrapper, 'auto_update').find('[data-testid="setting-default"]').text()).toBe('Default: On')
     expect(field(wrapper, 'auto_update').text()).toContain('Automatic updates')
+    await show(wrapper, 'default_memory_mib')
     // the Container image cleanup of new VMs: a choice of On and Off, and the days
     expect(field(wrapper, 'default_container_image_cleanup').findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([['true', 'On'], ['false', 'Off']])
     expect(field(wrapper, 'default_container_image_cleanup').text()).toContain('Container image cleanup of new VMs')
     expect(field(wrapper, 'default_container_image_cleanup_days').find('[data-testid="setting-default"]').text()).toBe('Default: 7')
+    await show(wrapper, 'orca_version')
     // orca_version: empty is automatic, also as the default
     expect((input(wrapper, 'orca_version').element as HTMLInputElement).value).toBe('')
     expect(input(wrapper, 'orca_version').attributes('placeholder')).toBe('automatic')
@@ -231,7 +263,6 @@ describe('Settings page', () => {
     expect(field(wrapper, 'playwright_version').text()).toContain('Playwright version')
 
     // exactly the settings the backend says apply later show the note, in English
-    const later = Object.fromEntries(rows.map(r => [r.attributes('data-key')!, r.find('[data-testid="setting-later"]')]))
     for (const key of Object.keys(DEFAULTS)) expect(later[key]!.exists(), key).toBe(key in LATER)
     expect(later.builds_kept!.text()).toBe('Applies from the next Build.')
     expect(later.default_image!.text()).toBe('Applies to new VMs only.')
@@ -239,6 +270,156 @@ describe('Settings page', () => {
     const text = wrapper.find('[data-testid="settings-page"]').text()
     for (const german of Object.values(LATER)) expect(text).not.toContain(german)
     expect(text).not.toContain('ganze Zahl')
+  })
+
+  describe('tabs', () => {
+    const tabs = (w: Page) => w.findAll('[role="tab"]').map(t => t.attributes('data-testid')!.replace('tab-', ''))
+    const mark = (w: Page, id: string) => w.find(`[data-testid="tab-${id}-mark"]`)
+    const panelOf = (w: Page, id: string) => w.find(`[role="tabpanel"][aria-labelledby="tab-${id}"]`)
+
+    it('has one tab per group in the groups\' order, then Notifications, and opens the first', async () => {
+      const { wrapper } = await openPage('/settings', { 'GET /settings': ok(settingsBody()) })
+      expect(tabs(wrapper)).toEqual(['schedule', 'newVms', 'access', 'controlRoom', 'notifications'])
+      expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['Resets and Builds', 'New VMs', 'Allowlist and detection', 'Control Room', 'Notifications'])
+      expect(wrapper.find('[data-testid="tab-schedule"]').attributes('data-active')).toBe('true')
+      expect(wrapper.find('[role="tablist"]').attributes('aria-label')).toBe('Settings sections')
+      // a card does not repeat the tab's label as its heading
+      expect(panelOf(wrapper, 'schedule').find('h2').exists()).toBe(false)
+      expect(panelOf(wrapper, 'schedule').findAll('[data-testid="setting"]').map(r => r.attributes('data-key'))).toEqual(SETTING_GROUPS[0]!.keys)
+      expect(wrapper.find('[data-testid="notification-prefs"]').exists()).toBe(false)
+    })
+
+    it('opens the tab named in the address', async () => {
+      const { wrapper } = await openPage('/settings?tab=access', { 'GET /settings': ok(settingsBody()) })
+      expect(wrapper.find('[data-testid="tab-access"]').attributes('data-active')).toBe('true')
+      expect(wrapper.findAll('[data-testid="setting"]').map(r => r.attributes('data-key'))).toEqual(SETTING_GROUPS[2]!.keys)
+      await openTab(wrapper, 'notifications')
+      expect(useRouter().currentRoute.value.query.tab).toBe('notifications')
+      expect(wrapper.find('[data-testid="notification-prefs"]').exists()).toBe(true)
+      expect(wrapper.findAll('[data-testid="setting"]')).toHaveLength(0)
+    })
+
+    it('keeps the draft across tabs and saves the changes of every tab with one Save', async () => {
+      const { wrapper, api } = await openPage('/settings', { 'GET /settings': ok(settingsBody()), 'PATCH /settings': ok(changedBody) })
+      await type(wrapper, 'reset_age_days', '9')
+      await type(wrapper, 'default_image', 'work')
+      await type(wrapper, 'hold_seconds', '60')
+      await openTab(wrapper, 'schedule')
+      expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('9')
+      await openTab(wrapper, 'newVms')
+      expect((input(wrapper, 'default_image').element as HTMLInputElement).value).toBe('work')
+      // one count for all tabs, whichever is open
+      expect(save(wrapper).text()).toBe('Save 3 changes')
+      await openTab(wrapper, 'notifications')
+      expect(save(wrapper).text()).toBe('Save 3 changes')
+      await save(wrapper).trigger('click')
+      await flushPromises()
+      expect(patches(api.calls)).toHaveLength(1)
+      expect(patches(api.calls)[0]!.body).toEqual({ reset_age_days: 9, default_image: 'work', hold_seconds: 60 })
+    })
+
+    it('puts Save and Discard into the top bar while something is changed, and takes them away after', async () => {
+      const { wrapper } = await openPage('/settings', { 'GET /settings': ok(settingsBody()) })
+      expect(wrapper.find('#page-bar-actions [data-testid="settings-save"]').exists()).toBe(false)
+      await type(wrapper, 'reset_age_days', '9')
+      expect(wrapper.find('#page-bar-actions [data-testid="settings-save"]').text()).toBe('Save 1 change')
+      expect(wrapper.find('#page-bar-actions [data-testid="settings-discard"]').attributes('aria-label')).toBe('Discard changes')
+      // nothing sticks to the foot of the page any more
+      expect(wrapper.find('[data-testid="settings-actions"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="settings-form"] [data-testid="settings-save"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="settings-discard"]').trigger('click')
+      await flushPromises()
+      expect(save(wrapper).exists()).toBe(false)
+      expect(wrapper.find('[data-testid="settings-discard"]').exists()).toBe(false)
+      expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('7')
+    })
+
+    it('marks a tab holding an unsaved change, and a tab holding a field with a problem (the problem wins)', async () => {
+      const { wrapper } = await openPage('/settings', { 'GET /settings': ok(settingsBody()), 'PATCH /settings': ok(changedBody) })
+      for (const id of ['schedule', 'newVms', 'access', 'controlRoom', 'notifications']) expect(mark(wrapper, id).exists(), id).toBe(false)
+      await type(wrapper, 'default_image', 'work')
+      await type(wrapper, 'session_hours', '0')
+      await openTab(wrapper, 'schedule')
+      expect(mark(wrapper, 'newVms').exists()).toBe(true)
+      expect(mark(wrapper, 'newVms').attributes('aria-label')).toBe('Unsaved change')
+      expect(mark(wrapper, 'newVms').classes()).toContain('bg-warning')
+      expect(mark(wrapper, 'controlRoom').attributes('aria-label')).toBe('Unsaved change')
+      expect(mark(wrapper, 'schedule').exists()).toBe(false)
+      expect(mark(wrapper, 'access').exists()).toBe(false)
+      expect(mark(wrapper, 'notifications').exists()).toBe(false)
+
+      // Save finds the bad value: that tab is marked as a problem, the other stays a change
+      await save(wrapper).trigger('click')
+      await flushPromises()
+      expect(mark(wrapper, 'controlRoom').attributes('aria-label')).toBe('Entry with a problem')
+      expect(mark(wrapper, 'controlRoom').classes()).toContain('bg-error')
+      expect(mark(wrapper, 'newVms').attributes('aria-label')).toBe('Unsaved change')
+
+      // corrected: the mark is a change again; discarded: none
+      await type(wrapper, 'session_hours', '8')
+      expect(mark(wrapper, 'controlRoom').attributes('aria-label')).toBe('Unsaved change')
+      await wrapper.find('[data-testid="settings-discard"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid$="-mark"]')).toHaveLength(0)
+    })
+
+    it('says the marks in German', async () => {
+      const { wrapper } = await openPage('/settings', { 'GET /settings': ok(settingsBody()) })
+      await useNuxtApp().$i18n.setLocale('de')
+      await flushPromises()
+      await type(wrapper, 'default_image', 'work')
+      await openTab(wrapper, 'schedule')
+      expect(mark(wrapper, 'newVms').attributes('aria-label')).toBe('Ungespeicherte Änderung')
+      await type(wrapper, 'default_image', 'Work')
+      await save(wrapper).trigger('click')
+      await flushPromises()
+      expect(mark(wrapper, 'newVms').attributes('aria-label')).toBe('Eingabe mit Fehler')
+    })
+
+    it('keeps the notices above every tab', async () => {
+      let stored = settingsBody()
+      const { wrapper, es } = await openPage('/settings', {
+        'GET /settings': () => ok(stored),
+        'PATCH /settings': () => { stored = settingsBody({ reset_age_days: 9 }); return ok({ changed: { reset_age_days: { from: 7, to: 9 } }, applies_later: {}, regenerated: null }) },
+      })
+      await type(wrapper, 'reset_age_days', '9')
+      await save(wrapper).trigger('click')
+      await flushPromises()
+      const above = (w: Page, id: string) => {
+        const notice = w.find(`[data-testid="${id}"]`)
+        const tabsRow = w.find('[data-testid="page-tabs"]')
+        // the notice comes before the tab row in the document
+        return notice.exists() && !!(notice.element.compareDocumentPosition(tabsRow.element) & Node.DOCUMENT_POSITION_FOLLOWING)
+      }
+      for (const id of ['schedule', 'controlRoom', 'notifications']) {
+        await openTab(wrapper, id)
+        expect(above(wrapper, 'settings-saved'), id).toBe(true)
+      }
+      // a problem count and a change from elsewhere too
+      await type(wrapper, 'session_hours', '0')
+      await save(wrapper).trigger('click')
+      await flushPromises()
+      await openTab(wrapper, 'notifications')
+      expect(above(wrapper, 'settings-problems')).toBe(true)
+      await type(wrapper, 'session_hours', '8')
+      stored = settingsBody({ reset_age_days: 9, builds_kept: 5 })
+      es.emit('activity', { time: '2026-11-03T12:00:00Z', vm: null, actor: 'root', kind: 'settings', action: 'set-settings', code: 'set-settings', outcome: 'ok', description: '' })
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="settings-changed-elsewhere"]').exists()).toBe(true))
+      await openTab(wrapper, 'access')
+      expect(above(wrapper, 'settings-changed-elsewhere')).toBe(true)
+    })
+
+    it('says what only the Host changes below the settings, not in Notifications', async () => {
+      const { wrapper } = await openPage('/settings', { 'GET /settings': ok(settingsBody()) })
+      const note = () => wrapper.find('[data-testid="settings-host-only"]')
+      for (const id of ['schedule', 'newVms', 'access', 'controlRoom']) {
+        await openTab(wrapper, id)
+        expect(note().exists(), id).toBe(true)
+        expect(panelOf(wrapper, id).element.compareDocumentPosition(note().element) & Node.DOCUMENT_POSITION_FOLLOWING, id).toBeTruthy()
+      }
+      await openTab(wrapper, 'notifications')
+      expect(note().exists()).toBe(false)
+    })
   })
 
   it('does not offer the password, the home network or the ports, and says why', async () => {
@@ -347,6 +528,7 @@ describe('Settings page', () => {
 
       // the form reloaded and shows what is stored now
       expect(reads(api.calls)).toBe(loaded + 1)
+      await show(wrapper, 'reset_age_days')
       expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('14')
       expect((input(wrapper, 'rebuild_day').element as HTMLSelectElement).value).toBe('fri')
       expect(save(wrapper).exists()).toBe(false)
@@ -954,6 +1136,19 @@ describe('Settings page', () => {
     })
   })
 
+  it('shows no tabs before the Settings are read, then the tab of the address', async () => {
+    let answer!: (a: ReturnType<typeof ok>) => void
+    const { wrapper } = await openPage('/settings?tab=access', { 'GET /settings': () => new Promise<ReturnType<typeof ok>>((resolve) => { answer = resolve }) })
+    expect(wrapper.find('[data-testid="settings-loading"]').exists()).toBe(true)
+    // not the one tab that needs no Settings, as if the address had named it
+    expect(wrapper.find('[data-testid="page-tabs"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="notification-prefs"]').exists()).toBe(false)
+    answer(ok(settingsBody()))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="tab-access"]').attributes('data-active')).toBe('true')
+    expect(field(wrapper, 'hold_seconds').exists()).toBe(true)
+  })
+
   describe('use default and discard', () => {
     it('"Use default" puts the default into the field', async () => {
       const { wrapper } = await openPage('/settings', {
@@ -964,10 +1159,12 @@ describe('Settings page', () => {
       expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('7')
       expect(field(wrapper, 'reset_age_days').find('[data-testid="setting-restore"]').exists()).toBe(false)
       await field(wrapper, 'rebuild_day').find('[data-testid="setting-restore"]').trigger('click')
+      await show(wrapper, 'young_domain_days')
       await field(wrapper, 'young_domain_days').find('[data-testid="setting-restore"]').trigger('click')
       await flushPromises()
-      expect((input(wrapper, 'rebuild_day').element as HTMLSelectElement).value).toBe('sun')
       expect((input(wrapper, 'young_domain_days').element as HTMLSelectElement).value).toBe('14')
+      await show(wrapper, 'rebuild_day')
+      expect((input(wrapper, 'rebuild_day').element as HTMLSelectElement).value).toBe('sun')
       expect(save(wrapper).text()).toBe('Save 3 changes')
     })
 
@@ -982,7 +1179,8 @@ describe('Settings page', () => {
       await flushPromises()
       expect((input(wrapper, 'reset_age_days').element as HTMLInputElement).value).toBe('14')
       expect((input(wrapper, 'maintenance_time').element as HTMLInputElement).value).toBe('02:00')
-      expect(wrapper.find('[data-testid="settings-actions"]').exists()).toBe(false)
+      expect(save(wrapper).exists()).toBe(false)
+      expect(wrapper.find('[data-testid="settings-discard"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="settings-problems"]').exists()).toBe(false)
       expect(wrapper.findAll('[data-testid="setting-error"]')).toHaveLength(0)
       expect(patches(api.calls)).toHaveLength(0)
@@ -1010,8 +1208,11 @@ describe('Settings page', () => {
       'GET /settings': ok(body),
       'PATCH /settings': ok(changedBody),
     })
+    // after the known groups, a tab of its own
+    expect(wrapper.findAll('[role="tab"]').map(t => t.attributes('data-testid'))).toEqual(['tab-schedule', 'tab-newVms', 'tab-access', 'tab-controlRoom', 'tab-other', 'tab-notifications'])
+    await openTab(wrapper, 'other')
     const rows = wrapper.findAll('[data-testid="setting"]')
-    expect(rows).toHaveLength(24)
+    expect(rows).toHaveLength(1)
     expect(rows.at(-1)!.attributes('data-key')).toBe('future_key')
     expect(rows.at(-1)!.text()).toContain('future_key')
     expect(rows.at(-1)!.find('[data-testid="setting-later"]').text()).toBe('beim naechsten Mal')
@@ -1034,11 +1235,18 @@ describe('Settings page', () => {
     expect(age.find('[data-testid="setting-restore"]').text()).toBe('Standard verwenden')
     expect(field(wrapper, 'rebuild_day').find('[data-testid="setting-default"]').text()).toBe('Standard: Sonntag')
     expect(field(wrapper, 'maintenance_time').text()).toContain('Wartungsfenster')
-    expect(field(wrapper, 'default_language').find('[data-testid="setting-default"]').text()).toBe('Standard: Sprache des Browsers')
-    expect(field(wrapper, 'default_language').find('option[value="browser"]').text()).toBe('Sprache des Browsers')
     expect(field(wrapper, 'builds_kept').find('[data-testid="setting-later"]').text()).toMatch(/^Gilt ab dem nächsten Build/)
     expect(wrapper.find('[data-testid="settings-host-only"]').text()).toContain('Das Passwort des Control Room')
-    expect(wrapper.text()).not.toContain('naechsten')
+    expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['Resets und Builds', 'Neue VMs', 'Allowlist und Erkennung', 'Control Room', 'Benachrichtigungen'])
+    await show(wrapper, 'default_language')
+    expect(field(wrapper, 'default_language').find('[data-testid="setting-default"]').text()).toBe('Standard: Sprache des Browsers')
+    expect(field(wrapper, 'default_language').find('option[value="browser"]').text()).toBe('Sprache des Browsers')
+    // no backend text in English or without its umlauts, in any tab
+    for (const group of SETTING_GROUPS) {
+      await openTab(wrapper, group.id)
+      expect(wrapper.find('[data-testid="settings-form"]').text(), group.id).not.toContain('naechsten')
+    }
+    await openTab(wrapper, 'schedule')
 
     await type(wrapper, 'reset_age_days', '0')
     expect(save(wrapper).text()).toBe('1 Änderung speichern')
@@ -1092,7 +1300,7 @@ describe('Notifications preferences', () => {
 
   const open = () => {
     resetNotificationsForTests()
-    return openPage('/settings', { 'GET /settings': ok(settingsBody()) })
+    return openPage('/settings?tab=notifications', { 'GET /settings': ok(settingsBody()) })
   }
 
   it('asks for permission with a button when the permission is still open', async () => {
@@ -1203,7 +1411,8 @@ describe('Notifications preferences', () => {
     const { wrapper } = await open()
     await useNuxtApp().$i18n.setLocale('de')
     await flushPromises()
-    expect(prefs(wrapper).text()).toContain('Benachrichtigungen in diesem Browser')
+    expect(wrapper.find('[data-testid="tab-notifications"]').text()).toBe('Benachrichtigungen')
+    expect(prefs(wrapper).text()).toContain('Die Auswahl gilt nur für diesen Browser')
     expect(prefs(wrapper).text()).toContain('Benachrichtigungen erlauben')
   })
 })

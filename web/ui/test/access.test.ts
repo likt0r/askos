@@ -82,6 +82,8 @@ describe('Access tab', () => {
     expect($$('[data-testid="owners-list"] [data-owner]').map(o => o.dataset.owner)).toEqual(['likt0r', 'acme-corp'])
     expect(must('[data-owner="acme-corp"]').querySelector('[data-testid="owner-missing"]')).not.toBeNull()
     expect(must('[data-owner="likt0r"]').querySelector('[data-testid="owner-missing"]')).toBeNull()
+    // the hint about a missing Installation links to the System page's GitHub App tab
+    expect(must('a[href="/system?tab=github"]')).not.toBeNull()
 
     await click('[data-testid="owners-edit"]')
     await click($$('[data-testid="owner-remove"]')[1]!)
@@ -204,7 +206,7 @@ describe('GitHub App section', () => {
   it('shows every App with its Installations, the VMs relying on each, missing ones and the install link', async () => {
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    await openApp('/system', { 'GET /github-app': ok(APP) })
+    await openApp('/system?tab=github', { 'GET /github-app': ok(APP) })
     const section = must('[data-testid="github-app"]')
     expect($$('[data-testid="app-info"]').map(a => a.dataset.appId)).toEqual(['777', '123456'])
     const titan = must('[data-testid="app-info"][data-app-id="123456"]')
@@ -227,7 +229,7 @@ describe('GitHub App section', () => {
   })
 
   it('adds an App only after confirmation; the key is gone from the page', async () => {
-    const { api } = await openApp('/system', {
+    const { api } = await openApp('/system?tab=github', {
       'GET /github-app': ok(APP),
       'PUT /github-app': ok({ id: 654321, slug: 'org-app', stored: true, added: true }),
     })
@@ -245,7 +247,7 @@ describe('GitHub App section', () => {
   })
 
   it('replaces the key of one App, its App ID fixed', async () => {
-    const { api } = await openApp('/system', {
+    const { api } = await openApp('/system?tab=github', {
       'GET /github-app': ok(APP),
       'PUT /github-app': ok({ id: 123456, slug: 'agentbox-titan', stored: true, added: false }),
     })
@@ -262,7 +264,7 @@ describe('GitHub App section', () => {
   })
 
   it('removes one App only after confirmation, closing a new key begun for it', async () => {
-    const { api } = await openApp('/system', { 'GET /github-app': ok(APP), 'DELETE /github-app/777': ok({ id: 777, removed: true }) })
+    const { api } = await openApp('/system?tab=github', { 'GET /github-app': ok(APP), 'DELETE /github-app/777': ok({ id: 777, removed: true }) })
     await click(inApp(777, 'app-replace-open'))
     expect($('[data-testid="app-replace"]')).not.toBeNull()
     await click(inApp(777, 'app-remove-open'))
@@ -274,7 +276,7 @@ describe('GitHub App section', () => {
   })
 
   it('says a key GitHub rejected changed nothing, and forgets it', async () => {
-    await openApp('/system', { 'GET /github-app': ok(APP), 'PUT /github-app': fail(422, 'github_app_rejected') })
+    await openApp('/system?tab=github', { 'GET /github-app': ok(APP), 'PUT /github-app': fail(422, 'github_app_rejected') })
     await click('[data-testid="app-replace-open"]')
     await type('[data-testid="app-key"]', KEY)
     await click('[data-testid="app-replace-submit"]')
@@ -286,7 +288,7 @@ describe('GitHub App section', () => {
   })
 
   it('says when no App is set up, or GitHub cannot be asked', async () => {
-    await openApp('/system', { 'GET /github-app': fail(409, 'github_app_missing') })
+    await openApp('/system?tab=github', { 'GET /github-app': fail(409, 'github_app_missing') })
     expect(must('[data-testid="app-error"]').textContent).toContain('No GitHub App is set up.')
     expect(must('[data-testid="app-add-open"]')).toBeTruthy()
   })
@@ -297,7 +299,7 @@ describe('GitHub App section follows the Activity', () => {
   const loads = (api: { calls: { path: string }[] }) => api.calls.filter(c => c.path === '/github-app').length
 
   it.each(['set-github-app', 'remove-github-app', 'set-owners', 'create', 'delete'])('%s loads the Apps again; others do not', async (code) => {
-    const { api, es } = await openApp('/system', { 'GET /github-app': ok(APP) })
+    const { api, es } = await openApp('/system?tab=github', { 'GET /github-app': ok(APP) })
     expect(loads(api)).toBe(1)
     es.emit('activity', entry('start'))
     await new Promise(r => setTimeout(r, 500))
@@ -307,7 +309,7 @@ describe('GitHub App section follows the Activity', () => {
   })
 
   it('loads after a reconnect without resume, not after one that resumed', async () => {
-    const { api, es } = await openApp('/system', { 'GET /github-app': ok(APP) })
+    const { api, es } = await openApp('/system?tab=github', { 'GET /github-app': ok(APP) })
     es.emit('hello', { stream: 'y', resumed: true })
     await new Promise(r => setTimeout(r, 500))
     expect(loads(api)).toBe(1)
@@ -316,7 +318,7 @@ describe('GitHub App section follows the Activity', () => {
   })
 
   it('keeps an open form and what was typed through a reload', async () => {
-    const { api, es } = await openApp('/system', { 'GET /github-app': ok(APP) })
+    const { api, es } = await openApp('/system?tab=github', { 'GET /github-app': ok(APP) })
     await click('[data-testid="app-add-open"]')
     await type('[data-testid="app-id"]', '654321')
     await type('[data-testid="app-key"]', KEY)
@@ -378,7 +380,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
 
   it('without an App the section says so in its own words, also after the last one was removed', async () => {
     let gone = false
-    const { es } = await openApp('/system', { 'GET /github-app': () => (gone ? fail(409, 'github_app_missing') : ok(APP)) })
+    const { es } = await openApp('/system?tab=github', { 'GET /github-app': () => (gone ? fail(409, 'github_app_missing') : ok(APP)) })
     expect($('[data-testid="app-info"]')).not.toBeNull()
     gone = true
     es.emit('activity', activity('remove-github-app'))
@@ -402,7 +404,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
     const { api } = await openApp('/vms/work/access', { ...ACCESS, 'GET /github-app': ok(APP) }, [workVm()])
     const reads = () => api.calls.filter(c => c.path === '/github-app').length
     expect(reads()).toBe(1)
-    await useRouter().push('/system')
+    await useRouter().push('/system?tab=github')
     await settle()
     expect(reads()).toBe(2)
     await useRouter().push('/vms/work/access')
@@ -412,7 +414,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
 
   it('a failed read shows the read-failure element; a failed read again keeps the overview with its notice; refresh reads again', async () => {
     let answer = () => ok(APP) as unknown
-    const { api, es } = await openApp('/system', { 'GET /github-app': () => answer() })
+    const { api, es } = await openApp('/system?tab=github', { 'GET /github-app': () => answer() })
     const section = () => must('[data-testid="github-app"]')
     expect(section().querySelector('[data-testid="app-info"]')).not.toBeNull()
     answer = () => fail(502, 'github_unavailable', 'GitHub answers 502')
@@ -428,7 +430,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
 
   it('keeps saying no App is set up while it reads again', async () => {
     let release: (() => void) | null = null
-    const { api, es } = await openApp('/system', { 'GET /github-app': () => (release === null
+    const { api, es } = await openApp('/system?tab=github', { 'GET /github-app': () => (release === null
       ? fail(409, 'github_app_missing')
       : new Promise(resolve => { const r = release!; release = () => { r(); resolve(fail(409, 'github_app_missing')) } })) as never })
     expect(must('[data-testid="app-error"]').textContent).toContain('No GitHub App is set up.')
@@ -451,7 +453,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
 
   it('a failed first read shows what could not be read, with Retry', async () => {
     let answer = () => fail(502, 'github_unavailable', 'GitHub answers 502') as unknown
-    const { api } = await openApp('/system', { 'GET /github-app': () => answer() })
+    const { api } = await openApp('/system?tab=github', { 'GET /github-app': () => answer() })
     const failed = must('[data-testid="github-app"] [data-read="failed"]')
     expect(failed.textContent).toContain('Could not read the GitHub Apps.')
     answer = () => ok(APP)
@@ -462,7 +464,7 @@ describe('the GitHub Apps through the resources module (#216)', () => {
 
   it('no App set up stays so when a later read fails: the removed Apps never come back', async () => {
     let answer = () => ok({ ...APP, missing: [{ owner: 'acme-corp', vms: ['work'] }] }) as unknown
-    const { es } = await openApp('/system', { 'GET /github-app': () => answer() })
+    const { es } = await openApp('/system?tab=github', { 'GET /github-app': () => answer() })
     expect($('[data-testid="app-info"]')).not.toBeNull()
     answer = () => fail(409, 'github_app_missing')
     es.emit('activity', activity('remove-github-app'))

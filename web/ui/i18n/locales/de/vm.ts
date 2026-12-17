@@ -2,8 +2,6 @@
 // Anlegen und Löschen, Tabs Log und Pair. Dieselben Schlüssel wie en/vm.ts.
 export default {
   overview: {
-    show: 'Übersicht zeigen',
-    hide: 'Übersicht ausblenden',
     state: 'Zustand',
     memory: 'Speicher',
     memoryUsed: '{used} GiB von {limit} GiB belegt',
@@ -56,6 +54,10 @@ export default {
     noOwners: 'keine',
     created: 'Angelegt',
   },
+  config: {
+    behaviour: 'Verhalten',
+    memoryLimit: 'Speichergrenze',
+  },
   actions: {
     start: 'Starten',
     wake: 'Aufwecken',
@@ -65,6 +67,7 @@ export default {
     focus: 'Fokus',
     focusOff: 'Fokus aus',
     delete: 'Löschen',
+    more: 'Weitere Aktionen',
     failed: 'Die Aktion ist fehlgeschlagen',
     pausedOthers: 'Pausiert: {names}',
     done: {

@@ -66,7 +66,7 @@ const disabled = (name: string) => {
 
 async function openUpdateNow(routes: Record<string, unknown>) {
   const api = fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images(), ...routes } as never)
-  await openApp('/system', [vm('work'), vm('priv'), vm('lab', 'stopped')])
+  await openApp('/system?tab=images', [vm('work'), vm('priv'), vm('lab', 'stopped')])
   await click('images-update-now')
   return api
 }
@@ -122,7 +122,7 @@ describe('Update now', () => {
 
   it('is not offered while an update runs, and says that one does', async () => {
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': images({ updating: true }) })
-    await openApp('/system', [vm('work')])
+    await openApp('/system?tab=images', [vm('work')])
     expect(byTestId('images-update-now').attributes('disabled')).toBeDefined()
     expect(byTestId('image-update-open').attributes('disabled')).toBeDefined()
     expect(text('images-updating')).toContain('An update is running')
@@ -131,7 +131,7 @@ describe('Update now', () => {
   it('follows the update in the services event, also while its unit stops, and reloads when it ends', async () => {
     let reads = 0
     fakeApi({ 'GET /session': SIGNED_IN, 'GET /images': () => { reads++; return images() } } as never)
-    const { es } = await openApp('/system', [vm('work')])
+    const { es } = await openApp('/system?tab=images', [vm('work')])
     expect(exists('images-updating')).toBe(false)
     // the backend says whether the update runs (`updating`), also while its unit still stops
     const unit = (active: string, sub: string, state: string, updating: boolean) =>
