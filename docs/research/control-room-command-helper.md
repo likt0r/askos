@@ -355,7 +355,7 @@ vocabulary. A minimal design (my proposal, not taken from a source):
     kept, since the backend reads agentbox's `--json` failure from its last lines._
 - **Time limits.** Today the client chooses timeouts of up to 600 s (`web/agentbox-web:1485`). The
   helper should enforce its own ceiling for everything except `watch`.
-  _Superseded by ADR 0029: a ceiling for read-only commands only (120 s, the longest the backend
+  _Superseded by ADR 0029: a ceiling for read-only commands only (a little above 120 s, the longest the backend
   waits for one); mutating commands get none, since a kill halfway through a `create` leaves
   half a state, and a hung one holds its slot until the owner ends it._
   - When the client disconnects, the helper closes the child's stdin. Whether it should also kill
@@ -438,7 +438,7 @@ proposed in review, not stated by the owner.
 | 1 | Option C now, or option B (per-command sudo-rs lines) for Ubuntu first and C later? | Owner: option C now |
 | 2 | `Accept=no` with one helper process for both platforms, or `Accept=yes` on Linux? | Owner: one long-running helper; `Accept=no` proposed |
 | 3 | Socket ownership: `SocketUser=agentbox-web` with `0600`, or `root:agentbox-web` with `0660`? | Owner: `root:agentbox-web` `0660` in a root-owned `0755` directory; the client refuses a node not owned by root |
-| 4 | Kill the running `agentbox` on disconnect or at a ceiling, or let it finish? | Owner: `watch` is killed on disconnect, every other command finishes; proposed: a 120 s ceiling for read-only commands only, none for mutating ones |
+| 4 | Kill the running `agentbox` on disconnect or at a ceiling, or let it finish? | Owner: `watch` is killed on disconnect, every other command finishes; proposed: a ceiling a little above 120 s for read-only commands only, none for mutating ones |
 | 5 | New error codes; rename `sudo_failed`? | Owner: `sudo_failed` stays for the CLI's own refusals, new codes for the helper |
 | 6 | Hardening beyond the four options proven today | Owner: helper `NoNewPrivileges` only after an SELinux test; `agentbox-web.service` `NoNewPrivileges=yes` and no capabilities |
 | 7a | macOS: the service user's name and UID policy | Open until the hardware test (#303) |
