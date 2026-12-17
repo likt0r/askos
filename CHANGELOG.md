@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.0](https://github.com/likt0r/askos/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+### Features
+
+* a VM's own hold time; a held notification opens the Allow dialog ([#39](https://github.com/likt0r/askos/issues/39)) ([#296](https://github.com/likt0r/askos/issues/296)) ([beccc81](https://github.com/likt0r/askos/commit/beccc81c088c331dd330af3daa57e10c3fad6473)), references [#176](https://github.com/likt0r/askos/issues/176)
+* a Workflow grant lets one VM change one repository's workflows for a few minutes ([#299](https://github.com/likt0r/askos/issues/299)) ([#300](https://github.com/likt0r/askos/issues/300)) ([2d26e60](https://github.com/likt0r/askos/commit/2d26e60532d1bcf329795b0bf39647efc21d9274))
+* agentbox watch records a device that pairs or goes, in Activity ([#237](https://github.com/likt0r/askos/issues/237)) ([#294](https://github.com/likt0r/askos/issues/294)) ([0243934](https://github.com/likt0r/askos/commit/0243934466b4a7bc102f5734eb40b32be452c162))
+
+### Bug Fixes
+
+* agent state names from the VM are cleaned ([#292](https://github.com/likt0r/askos/issues/292)) ([#293](https://github.com/likt0r/askos/issues/293)) ([e172229](https://github.com/likt0r/askos/commit/e172229b5b4838b82840082010fe4e5121768063))
+* agentbox watch ends on SIGTERM also while it writes a line ([#274](https://github.com/likt0r/askos/issues/274)) ([#279](https://github.com/likt0r/askos/issues/279)) ([f72ff33](https://github.com/likt0r/askos/commit/f72ff330fe47883e5cc916a9e5a8c6cb199c65f8))
+* name a lock by its whole path, not its file name ([#254](https://github.com/likt0r/askos/issues/254)) ([#257](https://github.com/likt0r/askos/issues/257)) ([8bc0132](https://github.com/likt0r/askos/commit/8bc0132e460982af193161f6355ad92f56e47d9b))
+* **rpm:** removing the package forgets a VM's SSH units too ([#273](https://github.com/likt0r/askos/issues/273)) ([#278](https://github.com/likt0r/askos/issues/278)) ([bb9e15b](https://github.com/likt0r/askos/commit/bb9e15b2727d8b6f82f7b9152b36c64e352e3e1b))
+
 ## [0.12.0](https://github.com/likt0r/askos/compare/v0.11.0...v0.12.0) (2026-12-03)
 
 ### Features
