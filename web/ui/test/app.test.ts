@@ -60,6 +60,35 @@ describe('app shell', () => {
     expect(FakeEventSource.instances).toHaveLength(0)
   })
 
+  it('puts the host bar at the foot of the page, below the page area', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const wrapper = await mountApp('/vms')
+    await flushPromises()
+    const main = wrapper.find('main').element
+    const bar = wrapper.find('[data-testid="host-bar"]').element
+    expect(main.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // siblings in the shell's column: the page area scrolls, the bar stays
+    expect(bar.parentElement).toBe(main.parentElement)
+    expect(bar.nextElementSibling).toBeNull()
+  })
+
+  it('names the top bar\'s lone icons and the way back from a VM in tooltips', async () => {
+    fakeApi({ 'GET /session': SIGNED_IN })
+    const wrapper = await mountApp('/vms/work/overview')
+    await flushPromises()
+    const tip = async (selector: string) => {
+      const el = wrapper.find(selector)
+      await el.trigger('focus')
+      await flushPromises()
+      const text = [...document.body.querySelectorAll('[role="tooltip"]')].map(t => t.textContent).join(' ')
+      await el.trigger('blur')
+      await flushPromises()
+      return text
+    }
+    expect(await tip('[data-testid="vms-back"]')).toContain('All VMs')
+    expect(await tip('[data-sidebar="collapse"], [data-slot="collapse"], button[aria-label*="sidebar" i]')).toContain('Collapse or expand the sidebar')
+  })
+
   it('shows the navigation and the live VM list', async () => {
     fakeApi({ 'GET /session': SIGNED_IN })
     const wrapper = await mountApp('/vms')

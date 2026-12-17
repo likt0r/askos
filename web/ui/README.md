@@ -64,9 +64,13 @@ app/
                            every other address (this page does not exist). /watchlist has the
                            tabs Alerts (with the Harmless marks; counts the open Alerts), Check a
                            domain, Lists (Watchlist entries, then the Legitimate domains) and
-                           Feeds; /system has Host, Images and Builds, GitHub App and Services
-                           (marked while a unit failed), with the Host reboot notice and the
-                           Host's warnings above the tabs. The open tab is `?tab=<key>`
+                           Feeds (marked while a Feed is missing, out of date or failed), with
+                           a Watchlist that cannot be read above the tabs; /system has Host,
+                           Images and Builds (marked while an Image's newest Build failed or
+                           was rejected), GitHub App and Services (marked while a unit failed),
+                           with the Host reboot notice and the Host's warnings above the tabs;
+                           a VM's Web tab is marked while Open web is on, its Access tab while
+                           a Workflow grant is active. The open tab is `?tab=<key>`
                            (useTabQuery; the first tab stays out of the address), so
                            `/system?tab=images` is a link. The check, Lists and Images tabs
                            stay mounted once opened (a typed domain and its result, an entry

@@ -82,8 +82,15 @@ describe('page tabs', () => {
     expect(open.value).toBe('alerts')
   })
 
+  it('shows an icon on every tab', async () => {
+    const { wrapper } = await tabs(ITEMS)
+    for (const t of wrapper.findAll('[role="tab"]')) expect(t.find('svg, .iconify').exists(), t.text()).toBe(true)
+  })
+
   it('scrolls sideways: a fade where more tabs lie, and the open tab brought into view', async () => {
     const { wrapper, tab } = await tabs(ITEMS)
+    // the bar is what scrolls (nothing is laid out here: the rule that lets it)
+    expect(wrapper.find('[data-testid="page-tabs"] > div').classes()).toContain('overflow-x-auto')
     // happy-dom lays nothing out: a row of 600 in a bar of 300, the last tab at 500 to 600
     const bar = wrapper.find('[data-testid="page-tabs"] > div').element as HTMLElement
     Object.defineProperties(bar, { scrollWidth: { value: 600 }, clientWidth: { value: 300 } })
