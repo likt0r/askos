@@ -174,9 +174,12 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
   and the units assume Fedora's tools: firewalld for the zone of the VM networks and the rules of
   Network mode, an RPM installed with `dnf`, and `dnf needs-restarting` for the Control Room's
   reboot notice; a second package would double the testing ([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).
-- **macOS as the Host:** the Host needs KVM, libvirt, systemd, nftables and firewalld, none of
-  which macOS has. It would need another hypervisor layer, a project of its own, not a package.
-  A Mac works as a laptop that drives a Host in Network mode, with Orca and a browser.
+- **macOS as the Host:** a Mac cannot be a Host today: the Host needs KVM, libvirt, systemd,
+  nftables and firewalld, none of which macOS has. A native Mac Host, with macOS's own services
+  in their place, is decided and not built ([ADR
+  0028](docs/adr/0028-a-mac-becomes-a-host-natively.md),
+  [#302](https://github.com/likt0r/askos/issues/302)). A Mac works as a laptop that drives a
+  Host in Network mode, with Orca and a browser.
 
 ### GitHub App
 
