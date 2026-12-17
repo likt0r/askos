@@ -68,10 +68,11 @@ app/
                            (marked while a unit failed), with the Host reboot notice and the
                            Host's warnings above the tabs. The open tab is `?tab=<key>`
                            (useTabQuery; the first tab stays out of the address), so
-                           `/system?tab=images` is a link. The check and Images and GitHub App
-                           tabs stay mounted once opened (a typed domain and its result, a
-                           running Build's log, a key being replaced: useVisited); the others
-                           mount while open. Every page follows one pattern: the shell's top bar
+                           `/system?tab=images` is a link. The check, Lists and Images tabs
+                           stay mounted once opened (a typed domain and its result, an entry
+                           not yet added, a running Build's log: useVisited); the others mount
+                           while open, the GitHub App's so that it is read again whenever it
+                           opens (ADR 0026). Every page follows one pattern: the shell's top bar
                            says where you are and holds the page's facts (the VM list's and the
                            Allowlist's count) and actions (New VM, refresh, Add entry, Settings'
                            Save and Discard) through PageBar; tabs below where a page has several

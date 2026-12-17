@@ -59,7 +59,7 @@ function tip(r: (typeof readings.value)[number]) {
         </span>
         <ul v-else class="flex items-center gap-x-4">
           <!-- on a phone the line is longer than the screen: what is over its threshold comes first -->
-          <li v-for="g in groups" :key="g.device" class="flex items-center gap-x-1.5" :class="g.readings.some(r => r.over) ? 'max-sm:order-first' : ''" data-testid="host-group" :data-device="g.device">
+          <li v-for="g in groups" :key="`${g.device}:${g.readings[0]?.id}`" class="flex items-center gap-x-1.5" :class="g.readings.some(r => r.over) ? 'max-sm:order-first' : ''" data-testid="host-group" :data-device="g.device">
             <InfoTip v-if="ICONS[g.device]" :text="deviceName(g.device)" class="shrink-0 text-dimmed" data-testid="host-device">
               <UIcon :name="ICONS[g.device]!" class="size-3.5" />
             </InfoTip>

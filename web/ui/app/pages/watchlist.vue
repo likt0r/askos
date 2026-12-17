@@ -12,11 +12,13 @@ definePageMeta({ titleKey: 'nav.watchlist' })
 
 const { t } = useI18n()
 const { unseen } = useAlerts()
-// the Watchlist itself, read here too: that it cannot be read (the proxy then lets nothing
-// through) shows above the tabs, and a Feed that is missing or failed marks its tab
-const list = useResource('watchlist', { extra: true })
+// the Watchlist itself, read here: a read of it that failed, and that the Host cannot read it
+// (the proxy then lets nothing through), show above the tabs, whichever is open; its sections
+// (HandList, Feeds) are extras. A Feed that needs a look marks its tab
+const list = useResource('watchlist')
+const now = useNow(60000)
 const unreadable = computed(() => list.data.value?.unreadable ?? null)
-const feedTrouble = computed(() => Object.values(list.data.value?.feeds ?? {}).some(f => !f.present || !!f.error))
+const feedTrouble = computed(() => Object.values(list.data.value?.feeds ?? {}).some(f => feedProblem(f, list.data.value?.feed_interval_hours, now.value / 1000) !== null))
 const tab = useTabQuery(['alerts', 'check', 'lists', 'feeds'])
 const visited = useVisited(tab)
 
@@ -47,6 +49,7 @@ watch([checker, pending], ([c, domain]) => {
 
 <template>
   <div class="space-y-4">
+    <ReadFailure :resource="list" data-testid="hand-list-error" />
     <UAlert v-if="unreadable" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('errors.watchlist_unreadable')" :description="unreadable" role="alert" data-testid="hand-list-unreadable" />
 
     <PageTabs v-model="tab" :items="tabs" :label="t('watchlist.tabs.label')" />

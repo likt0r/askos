@@ -82,6 +82,27 @@ describe('page tabs', () => {
     expect(open.value).toBe('alerts')
   })
 
+  it('scrolls sideways: a fade where more tabs lie, and the open tab brought into view', async () => {
+    const { wrapper, tab } = await tabs(ITEMS)
+    // happy-dom lays nothing out: a row of 600 in a bar of 300, the last tab at 500 to 600
+    const bar = wrapper.find('[data-testid="page-tabs"] > div').element as HTMLElement
+    Object.defineProperties(bar, { scrollWidth: { value: 600 }, clientWidth: { value: 300 } })
+    bar.getBoundingClientRect = () => ({ left: 0, right: 300 }) as DOMRect
+    tab('alerts').element.getBoundingClientRect = () => ({ left: 0 - bar.scrollLeft, right: 100 - bar.scrollLeft }) as DOMRect
+    tab('feeds').element.getBoundingClientRect = () => ({ left: 500 - bar.scrollLeft, right: 600 - bar.scrollLeft }) as DOMRect
+    const fades = () => wrapper.findAll('[data-testid="page-tabs"] > span').map(s => (s.element as HTMLElement).style.display !== 'none')
+    await wrapper.find('[data-testid="page-tabs"] > div').trigger('scroll')
+    expect(fades()).toEqual([false, true])
+    await tab('feeds').trigger('click')
+    await flushPromises()
+    expect(bar.scrollLeft).toBe(300)
+    expect(fades()).toEqual([true, false])
+    await tab('alerts').trigger('click')
+    await flushPromises()
+    expect(bar.scrollLeft).toBe(0)
+    expect(fades()).toEqual([false, true])
+  })
+
   it('renders links for tabs with a target and marks the one of this address', async () => {
     const items: PageTab[] = [
       { key: 'vms', label: 'VMs', icon: 'i-lucide-server', to: '/vms' },

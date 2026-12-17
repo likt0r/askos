@@ -234,6 +234,20 @@ describe('the VM detail page', () => {
     expect(api.calls.filter(c => c.path === '/vms/work/restart')).toHaveLength(1)
   })
 
+  it('shows on the menu\'s button that an action started from the menu runs (below xl its own button is hidden)', async () => {
+    let answer!: (a: ReturnType<typeof OK>) => void
+    fakeApi({ 'GET /session': SIGNED_IN, 'POST /vms/work/focus': () => new Promise<ReturnType<typeof OK>>((resolve) => { answer = resolve }) })
+    await openApp('/vms/work/web', [{ ...WORK, reset_due: false }])
+    const spinning = () => byTestId('vm-more').find('.animate-spin').exists()
+    expect(spinning()).toBe(false)
+    await openMenu()
+    await click('menu-focus')
+    expect(spinning()).toBe(true)
+    answer(OK())
+    await flushPromises()
+    expect(spinning()).toBe(false)
+  })
+
   it.each(['overview', 'web', 'access', 'config', 'log', 'pair'])('shows the Alert that paused it and a VM that does not respond above the tabs, in %s', async (tab) => {
     fakeApi({ 'GET /session': SIGNED_IN })
     const PAUSED = { ...WORK, state: 'paused', agents: null, reset_due: false,

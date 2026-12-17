@@ -10,7 +10,8 @@ import type { RegexCheck, Target, Watchlist, WatchlistEntry } from '~/utils/acce
 import { WATCHLIST_CATEGORIES, addedByHand } from '~/utils/access'
 
 // the resource `watchlist` (its Feeds show in Feeds.vue, from the same copy)
-const list = useResource('watchlist')
+// the resource `watchlist`, an extra here: the page shows its failure above the tabs
+const list = useResource('watchlist', { extra: true })
 const watchlist = computed<Watchlist | null>(() => list.data.value ?? null)
 const { t, te } = useI18n()
 const errorText = useErrorText()
@@ -115,7 +116,6 @@ function remove() {
     <p class="text-sm text-muted">
       {{ t('watchlist.hand.intro') }}
     </p>
-    <ReadFailure :resource="list" data-testid="hand-list-error" />
 
     <form class="grid gap-2 rounded-lg border border-default p-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,2fr)_minmax(0,2fr)_auto]" novalidate data-testid="watch-add" @submit.prevent="add">
       <AccessEntryKind v-model="kind" size="xs" class="sm:col-span-5" />

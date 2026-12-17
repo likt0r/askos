@@ -166,7 +166,8 @@ const diskBuild = computed(() => props.vm.system_disk?.build ?? null)
       @click="run('focus-off')"
     />
     <UDropdownMenu :items="more" :content="{ align: 'end' }">
-      <IconButton icon="i-lucide-ellipsis" :label="t('vm.actions.more')" size="sm" data-testid="vm-more" />
+      <!-- what the menu started spins here: below xl its own button is not shown -->
+      <IconButton icon="i-lucide-ellipsis" :label="t('vm.actions.more')" size="sm" :loading="!!busy && busy !== 'start' && busy !== 'pause'" data-testid="vm-more" />
     </UDropdownMenu>
 
     <VmConfirmDialog

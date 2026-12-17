@@ -26,6 +26,11 @@ describe('host readings (units)', () => {
     ])
   })
 
+  it('keeps the bar\'s order when a device comes twice (a reading of a newer backend sorts last)', () => {
+    const groups = barGroups(sortReadings([reading('cpu.load', 'cpu_load', 12), reading('memory', 'memory', 40), reading('cpu.fan', 'cpu_fan', 99)] as never))
+    expect(groups.map(g => [g.device, g.readings.map(r => r.id)])).toEqual([['cpu', ['cpu.load']], ['memory', ['memory']], ['cpu', ['cpu.fan']]])
+  })
+
   it('shows the swap flow next to the swap use and flags it over its threshold', () => {
     const swap = [reading('swap_activity', 'swap_activity', 12), reading('gpu0.temp', 'gpu_temp', 40), reading('swap', 'swap', 5)]
     expect(sortReadings(swap as never).map(r => r.id)).toEqual(['swap', 'swap_activity', 'gpu0.temp'])

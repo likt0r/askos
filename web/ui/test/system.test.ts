@@ -1036,6 +1036,19 @@ describe('System page: structure and language', () => {
     expect(bare.wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
   })
 
+  it('reads the GitHub App again whenever its tab opens (ADR 0026: no event says that it changed)', async () => {
+    const { wrapper, api } = await openSystem({ 'GET /github-app': ok({ apps: [], installations: [], missing: [] }) }, 'github')
+    const reads = () => api.calls.filter(c => c.path === '/github-app').length
+    const openTab = async (key: string) => {
+      await wrapper.find(`[data-testid="tab-${key}"]`).trigger('click')
+      await vi.waitFor(() => expect(wrapper.find(`[data-testid="tab-${key}"]`).attributes('data-active')).toBe('true'), { timeout: 4000 })
+    }
+    await vi.waitFor(() => expect(reads()).toBe(1))
+    await openTab('services')
+    await openTab('github')
+    await vi.waitFor(() => expect(reads()).toBe(2))
+  })
+
   it('opens the tab its address names, and an unknown one falls back to Host', async () => {
     for (const [tab, testid] of [['images', 'system-images'], ['github', 'github-app'], ['services', 'system-services']] as const) {
       const { wrapper } = await openSystem({ 'GET /github-app': ok({ apps: [], installations: [], missing: [] }) }, tab)

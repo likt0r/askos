@@ -173,6 +173,14 @@ describe('Watchlist view', () => {
       expect(loads().harmless).toBe(before.harmless)
     })
 
+    it('reads the Alerts again when their tab opens again (no event says that they changed)', async () => {
+      const { loads, before } = await open('alerts')
+      await openTab('feeds')
+      await openTab('alerts')
+      // at most once a second (their spacing)
+      await vi.waitFor(() => expect(loads().alerts).toBeGreaterThan(before.alerts), { timeout: 3000 })
+    })
+
     it('loads the Harmless marks and the Alerts of the open Alerts tab after a reconnect without resume', async () => {
       const { es, loads, before } = await open('alerts')
       es.emit('hello', { stream: 'y', resumed: false })
@@ -471,10 +479,10 @@ describe('Watchlist view', () => {
   })
 
   it('marks the Feeds tab while a Feed is missing or its last fetch failed, in every tab', async () => {
-    const fine = Object.fromEntries(Object.entries(WATCHLIST.feeds).map(([name, f]) => [name, { ...f, present: true, error: null }]))
+    const fine = Object.fromEntries(Object.entries(WATCHLIST.feeds).map(([name, f]) => [name, { ...f, present: true, error: null, updated: now() - 3600 }]))
     let feeds: Record<string, unknown> = { ...fine, 'newly-registered': { ...fine['newly-registered'], present: false } }
     const { es } = await openApp('/watchlist', routes({ 'GET /watchlist': () => ok({ ...WATCHLIST, feeds }) }))
-    await waitFor(() => expect(must('[data-testid="tab-feeds-mark"]').getAttribute('aria-label')).toBe('A Feed is missing or could not be fetched'))
+    await waitFor(() => expect(must('[data-testid="tab-feeds-mark"]').getAttribute('aria-label')).toBe('A Feed is missing, out of date or could not be fetched'))
     feeds = { ...fine, 'threat-intelligence': { ...fine['threat-intelligence'], error: 'HTTP 503' } }
     es.emit('hello', { stream: 'y', resumed: false })
     await settle()
@@ -482,6 +490,10 @@ describe('Watchlist view', () => {
     feeds = fine
     es.emit('hello', { stream: 'z', resumed: false })
     await waitFor(() => expect($('[data-testid="tab-feeds-mark"]')).toBeNull())
+    // not fetched for more than two intervals and an hour: the timer may have stopped, and nothing else says so
+    feeds = { ...fine, 'newly-registered': { ...fine['newly-registered'], updated: now() - (2 * WATCHLIST.feed_interval_hours + 2) * 3600 } }
+    es.emit('hello', { stream: 'q', resumed: false })
+    await waitFor(() => expect($('[data-testid="tab-feeds-mark"]')).not.toBeNull())
   })
 
   it('keeps an entry typed in the Lists tab through a look at another tab', async () => {
@@ -492,11 +504,16 @@ describe('Watchlist view', () => {
     expect((must('[data-testid="watch-add-domain"]') as HTMLInputElement).value).toBe('exfil.example')
   })
 
-  it('shows a failed read of the Watchlist once, at the hand-maintained list, not again at the Feeds', async () => {
-    await openApp('/watchlist?tab=lists', routes({ 'GET /watchlist': fail(502, 'action_failed') }))
-    expect(must('[data-testid="hand-list-error"]').textContent).toContain('Could not read the Watchlist.')
-    await openTab('feeds')
-    expect($('[data-testid="watchlist-feeds"] [data-read]')).toBeNull()
+  it('shows a failed read of the Watchlist once, above the tabs, in every tab', async () => {
+    await openApp('/watchlist', routes({ 'GET /watchlist': fail(502, 'action_failed') }))
+    for (const key of ['alerts', 'check', 'lists', 'feeds']) {
+      await openTab(key)
+      const failure = must('[data-testid="hand-list-error"]')
+      expect(failure.textContent).toContain('Could not read the Watchlist.')
+      expect(failure.compareDocumentPosition(must('[data-testid="page-tabs"]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // once: not again in the section that shows what was read
+      expect($$('[data-read]')).toHaveLength(1)
+    }
   })
 
   it('shows the command for the Host when a missing Watchlist would be created again', async () => {

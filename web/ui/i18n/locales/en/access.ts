@@ -252,7 +252,7 @@ export default {
     },
   },
   watchlist: {
-    tabs: { label: 'Watchlist sections', lists: 'Lists', feedTrouble: 'A Feed is missing or could not be fetched' },
+    tabs: { label: 'Watchlist sections', lists: 'Lists', feedTrouble: 'A Feed is missing, out of date or could not be fetched' },
     check: {
       title: 'Check a domain',
       intro: 'Its Signals and why: Watchlist, Feeds and patterns. Nothing is contacted.',
@@ -577,7 +577,7 @@ export default {
       title: 'Installations',
       none: 'The App is not installed anywhere yet.',
       allRepos: 'all repositories',
-      organization: 'An organization\'s account',
+      organization: 'An organisation\'s account',
       user: 'A user\'s account',
       someRepos: 'selected repositories',
       suspended: 'suspended',

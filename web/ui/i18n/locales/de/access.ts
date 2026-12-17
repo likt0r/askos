@@ -249,7 +249,7 @@ export default {
     },
   },
   watchlist: {
-    tabs: { label: 'Bereiche der Watchlist', lists: 'Listen', feedTrouble: 'Ein Feed fehlt oder konnte nicht geholt werden' },
+    tabs: { label: 'Bereiche der Watchlist', lists: 'Listen', feedTrouble: 'Ein Feed fehlt, ist veraltet oder konnte nicht geholt werden' },
     check: {
       title: 'Domain prüfen',
       intro: 'Ihre Merkmale und warum: Watchlist, Feeds und Muster. Es wird nichts kontaktiert.',

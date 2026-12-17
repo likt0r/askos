@@ -3,7 +3,7 @@
 // hand-maintained Watchlist is HandList.
 import type { FeedState, Watchlist } from '~/utils/access'
 
-// the resource `watchlist`, an extra here: HandList shows its failure
+// the resource `watchlist`, an extra here: the page shows its failure above the tabs
 const list = useResource('watchlist', { extra: true })
 const watchlist = computed<Watchlist | null>(() => list.data.value ?? null)
 const { t, te, locale } = useI18n()
@@ -22,10 +22,10 @@ function feedName(name: string) {
 }
 
 function feedState(f: FeedState & { name: string }) {
-  if (!f.present) return { color: 'error' as const, label: t('watchlist.feeds.missing') }
-  if (f.error) return { color: 'warning' as const, label: t('watchlist.feeds.lastFailed') }
-  const interval = (watchlist.value?.feed_interval_hours ?? 12) * 3600
-  if (f.updated && now.value / 1000 - f.updated > 2 * interval + 3600) return { color: 'warning' as const, label: t('watchlist.feeds.stale') }
+  const problem = feedProblem(f, watchlist.value?.feed_interval_hours, now.value / 1000)
+  if (problem === 'missing') return { color: 'error' as const, label: t('watchlist.feeds.missing') }
+  if (problem === 'failed') return { color: 'warning' as const, label: t('watchlist.feeds.lastFailed') }
+  if (problem === 'stale') return { color: 'warning' as const, label: t('watchlist.feeds.stale') }
   return { color: 'success' as const, label: t('watchlist.feeds.ok') }
 }
 </script>
