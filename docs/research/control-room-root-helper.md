@@ -6,9 +6,10 @@ a native macOS Host ([ADR 0028](../adr/0028-a-mac-becomes-a-host-natively.md))? 
 a source. Repo files are cited as `path:line`. Source code on GitHub/GitLab is cited at the commit
 read that day. **Unverified** marks anything not traced to a primary source.
 
-What was decided is in [ADR 0029](../adr/0029-the-control-room-runs-agentbox-through-a-root-helper.md);
-where it differs from the proposals below (the helper keeps its own command list instead of
-calling the CLI's check, and sets `SUDO_USER` instead of a new marker), the ADR holds.
+What was decided is in [ADR 0029](../adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md), which calls the helper the **command helper**
+(`agentbox-command.socket`/`.service`; "root helper" stays the name of `agentbox watch`). Where
+it differs from the proposals below, the ADR holds; each such place carries a note
+"Superseded by ADR 0029".
 
 ## Summary and recommendation
 
@@ -22,8 +23,12 @@ listening on a Unix stream socket. For every connection it:
 3. reads one bounded JSON request (argv, stdin);
 4. checks the command against `control_room_commands()` and refuses `--force`, using the same
    code that `agentbox` uses (`agentbox/cli.py:58-92`);
+   _Superseded by ADR 0029: the helper does not import the CLI; it keeps its own static list,
+   held equal to `control_room_commands()` by a test, and its own `--force` scan._
 5. runs `/usr/bin/agentbox` with a fixed environment and a marker that names the Control Room as
    the caller (this replaces `SUDO_USER`);
+   _Superseded by ADR 0029: no new marker; the helper sets `SUDO_USER`, `SUDO_UID` and
+   `SUDO_GID` itself, so the six readers (§6) stay as they are._
 6. streams stdout, stderr and the exit code back as JSON lines.
 
 `agentbox` keeps its own second check, as it does today.
@@ -343,10 +348,15 @@ vocabulary. A minimal design (my proposal, not taken from a source):
   - `build-log` is a one-shot `run_json` call in the backend (`web/agentbox-web:2068`), so it
     needs no streaming.
   - Cap stdout and stderr (for example 16 MiB and 64 KiB). Kill the child on overflow.
+    _Superseded by ADR 0029: no kill; past the cap the output is dropped, the command finishes,
+    and the answer is `output_too_large` with its exit code._
 - **Time limits.** Today the client chooses timeouts of up to 600 s (`web/agentbox-web:1485`). The
   helper should enforce its own ceiling for everything except `watch`.
+  _Superseded by ADR 0029: no wall-clock ceiling, since a kill halfway through a `create` leaves
+  half a state; a hung mutating command holds its slot until the owner acts._
   - When the client disconnects, the helper closes the child's stdin. Whether it should also kill
     a mutating command is an open point.
+    _Superseded by ADR 0029: `watch` is killed on disconnect; every other command finishes._
 - **Error codes** ([ADR 0012](../adr/0012-the-server-speaks-english-with-stable-codes.md)): the
   helper's own refusals need stable codes, for example `helper_unavailable` (in place of the
   backend's `sudo_failed` for sudo's own refusal, `web/agentbox-web:973, 1150`; the CLI also
@@ -365,6 +375,9 @@ vocabulary. A minimal design (my proposal, not taken from a source):
   Checks 3 and 4 call the same functions as `check_control_room` (`agentbox/cli.py:58-92`). That
   removes the duplicated list in the sudoers file and its test (`tests/test_control_room_sudo.py`).
   `agentbox` checks again itself.
+  _Superseded by ADR 0029: check 3 uses the helper's own static list (a test holds it equal to
+  the declarations), check 4 is the helper's own scan for `--force` only; the per-command options
+  stay `agentbox`'s check. Two independent fences, as sudoers and `agentbox` are today._
 - **The caller marker.** Today six places read the variables sudo sets: `check_control_room`
   and `activity.terminal_user()` trust `SUDO_USER` (`agentbox/cli.py:69`,
   `agentbox/activity.py:125`), and so do the `build_vm` refusal (`agentbox/settings.py:303`) and
@@ -381,20 +394,22 @@ vocabulary. A minimal design (my proposal, not taken from a source):
 - **Logging.** sudo logs every allowed and denied command to syslog by default (`log_allowed` and
   `log_denied` "on by default", [sudoers(5)](https://www.sudo.ws/docs/man/sudoers.man/); sudo-rs
   also logs to syslog). The helper should write one line per request to the journal (Linux) or the
-  chosen log (macOS): peer UID and PID, command, exit code. Never argv values beyond the command,
+  chosen log (macOS; which log a Mac Host uses is open, ADR 0028): peer UID and PID, command, exit code. Never argv values beyond the command,
   and never stdin.
   - Activity is unchanged: the backend passes `--actor=<device, address>` right after the command
     (`web/agentbox-web:1214-1215`), and `agentbox` records it (`agentbox/cli.py:195-209`).
 - **What is lost compared with sudo:**
   - sudo's long-reviewed matching and PAM session.
   - The syslog line, which must be rebuilt in the helper.
-  - New root code that parses input from an internet-facing service. It must stay small and be
-    tested like the proxy.
+  - New root code that parses input from a service on the network (the Control Room listens on
+    loopback, or in Network mode on the home network; it is not meant to face the internet). It
+    must stay small and be tested like the proxy.
   - A root process that runs permanently while `watch` is open.
 - **What is gained:**
   - `agentbox-web.service` can drop the comment "sudo needs new privileges"
     (`rpm/units/agentbox-web.service:13`) and get `NoNewPrivileges=yes`,
-    `CapabilityBoundingSet=` and `RestrictSUIDSGID=yes`.
+    `CapabilityBoundingSet=` and `RestrictSUIDSGID=yes`. (ADR 0029: the first two decided by the
+    owner, `RestrictSUIDSGID=yes` proposed.)
   - Root work no longer runs inside the web unit's cgroup and namespaces.
   - argv is matched as a vector.
   - The command list has one source.
@@ -409,19 +424,20 @@ vocabulary. A minimal design (my proposal, not taken from a source):
 
 ## Open points for the owner
 
-1. Option C now, or option B (per-command sudo-rs lines) for Ubuntu first and C later?
-2. `Accept=no` with one helper process for both platforms (recommended), or `Accept=yes` on Linux
-   for a process per connection?
-3. Socket path and ownership: `SocketUser=agentbox-web` with `0600`, or `root:agentbox-web` with
-   `0660`.
-4. When the client disconnects or the helper's ceiling is reached, does the helper kill the
-   running `agentbox` (risking a half-done `create`), or let it finish?
-5. The new error codes, and whether renaming `sudo_failed` is acceptable as an API change
-   (ADR 0012).
-6. Which extra hardening the helper unit gets beyond the four options proven today
-   (`NoNewPrivileges` after an SELinux test?).
-7. macOS: the service user's name (`_agentbox-web`?) and UID policy, and launchd socket activation
-   through `ctypes` versus a `KeepAlive` daemon that binds its own socket.
+As they stand after ADR 0029. "Owner" means decided by the owner on 2026-12-18; "proposed" means
+proposed in review, not stated by the owner.
+
+| # | Question | State |
+|---|---|---|
+| 1 | Option C now, or option B (per-command sudo-rs lines) for Ubuntu first and C later? | Owner: option C now |
+| 2 | `Accept=no` with one helper process for both platforms, or `Accept=yes` on Linux? | Owner: one long-running helper; `Accept=no` proposed |
+| 3 | Socket ownership: `SocketUser=agentbox-web` with `0600`, or `root:agentbox-web` with `0660`? | Owner: `root:agentbox-web` `0660` in a root-owned `0755` directory; the client refuses a node not owned by root |
+| 4 | Kill the running `agentbox` on disconnect or at a ceiling, or let it finish? | Owner: `watch` is killed on disconnect, every other command finishes; no wall-clock ceiling proposed |
+| 5 | New error codes; rename `sudo_failed`? | Owner: `sudo_failed` stays for the CLI's own refusals, new codes for the helper |
+| 6 | Hardening beyond the four options proven today | Owner: helper `NoNewPrivileges` only after an SELinux test; `agentbox-web.service` `NoNewPrivileges=yes` and no capabilities |
+| 7a | macOS: the service user's name and UID policy | Open until the hardware test (#303) |
+| 7b | macOS: launchd socket activation through `ctypes`, or a daemon that binds its own socket | Open until #303 |
+| 7c | macOS: which `python3` the Host uses | Open until #303 |
 
 ## To verify on a real Mac
 

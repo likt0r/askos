@@ -6,6 +6,10 @@ A machine (the Host) that runs coding agents inside isolated VMs, with outbound 
 The web interface on the Host for operating VMs, the allowlist, alerts and credentials (German UI: Leitstand).
 _Avoid_: dashboard, admin panel, web UI
 
+**Command helper**:
+The root service through which the Control Room runs `agentbox` ([ADR 0029](docs/adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md), built in #307). It takes one request per connection on a Unix socket that only `agentbox-web` may use, checks the command against its own list of the Control Room's commands, and refuses `--force`.
+_Avoid_: root helper (that is `agentbox watch`), sudo helper, daemon
+
 **Settings**:
 The one root-owned record (`/etc/agentbox/settings.json`) of what the owner can tune: Reset age, the time of the Maintenance window, rebuild day, Builds kept, defaults for new VMs, longest Open web, what an Alert with a strong Signal does (`alert_action`), default temporary-entry duration, young-domain threshold, feed interval, package minimum age, Orca version, automatic updates, Activity retention, session length and language (German UI: Einstellungen). Every value has a built-in default. The Control Room password and everything in the Host setup are not Settings; they change only on the Host.
 _Avoid_: config, preferences, options
