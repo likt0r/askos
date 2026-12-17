@@ -12,13 +12,24 @@ import { fakeApi, FakeEventSource, SIGNED_IN } from './fakes'
 
 type Routes = Parameters<typeof fakeApi>[0]
 
-// The app is attached to the document, and taken out of it after the test: a page puts its facts and
-// actions into the shell's top bar by Teleport to an id, which the document must find (and find
-// only once).
-const mounted: { host: HTMLElement }[] = []
+// The app is attached to the document, and unmounted and taken out of it after the test: a page
+// puts its facts and actions into the shell's top bar by Teleport to an id, which the document
+// must find only once; and an app left mounted would follow every later navigation of the file
+// (a tab switch is one), each test slower than the one before.
+const mounted: { host: HTMLElement, unmount: () => void }[] = []
+
+// Nuxt UI finds out the platform once for all its components (useKbd, a shared composable) and
+// forgets it when the last of them is gone, which now happens after every test. A test that
+// stands in for `navigator` would make the next finding-out fail, for the rest of the file: this
+// holds the first one.
+let platform: ReturnType<typeof effectScope> | null = null
 
 export function useFreshApp() {
   beforeEach(async () => {
+    if (!platform) {
+      platform = effectScope(true)
+      platform.run(() => useKbd())
+    }
     resetSessionForTests()
     resetLiveForTests()
     resetNotificationsForTests()
@@ -30,10 +41,9 @@ export function useFreshApp() {
   })
   afterEach(() => {
     while (mounted.length) {
-      // not unmounted (as before): unmounting an app here breaks the next one (Nuxt UI's shared
-      // keyboard state goes with the first). It only leaves the document, so the next one's
-      // top bar is the first
-      mounted.pop()!.host.remove()
+      const app = mounted.pop()!
+      app.unmount()
+      app.host.remove()
     }
     resetLiveForTests()
     resetSessionForTests()
@@ -45,7 +55,15 @@ export async function openPage(route: string, routes: Routes = {}) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const wrapper = await mountSuspended(App, { route, attachTo: host })
-  mounted.push({ host })
+  // once only: a test may unmount its app itself
+  const unmount = wrapper.unmount.bind(wrapper)
+  let gone = false
+  wrapper.unmount = () => {
+    if (gone) return
+    gone = true
+    unmount()
+  }
+  mounted.push({ host, unmount: wrapper.unmount })
   await flushPromises()
   const es = FakeEventSource.last
   es.emit('hello', { stream: 'abcd1234', resumed: false })

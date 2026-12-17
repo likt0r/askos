@@ -192,5 +192,10 @@ describe('icon button', () => {
     expect(button.element.tagName).toBe('BUTTON')
     expect(button.attributes('aria-label')).toBe('Read the list again')
     expect(button.text()).toBe('')
+    // and says so to the eye: its tooltip
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    await button.trigger('focus')
+    await flushPromises()
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Read the list again')
   })
 })

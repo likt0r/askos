@@ -66,9 +66,7 @@ const groupOf = (key: string) => SETTING_GROUPS.find(g => g.keys.includes(key))?
 async function openTab(w: Page, id: string) {
   if (w.find(`[data-testid="tab-${id}"]`).attributes('data-active') !== 'true') {
     await w.find(`[data-testid="tab-${id}"]`).trigger('click')
-    // the tab is in the address: switching is a navigation. The apps of earlier tests stay
-    // mounted (system-helpers) and follow it too, so late in the file and under load it takes
-    // longer than waitFor's default second
+    // the tab is in the address: switching is a navigation
     await vi.waitFor(() => expect(w.find(`[data-testid="tab-${id}"]`).attributes('data-active')).toBe('true'), { timeout: 4000 })
     await flushPromises()
   }

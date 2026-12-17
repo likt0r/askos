@@ -22,6 +22,8 @@ beforeEach(async () => {
   await useNuxtApp().$i18n.setLocale('en')
 })
 afterEach(() => {
+  // unmounted too: an app left mounted follows every later navigation of the file
+  while (apps.length) apps.pop()!.unmount()
   while (hosts.length) hosts.pop()!.remove()
   resetLiveForTests()
   resetSessionForTests()
@@ -29,11 +31,14 @@ afterEach(() => {
 
 // attached to the document: a page's top-bar content is teleported to an id the document must find
 const hosts: HTMLElement[] = []
-function mountApp(route: string) {
+const apps: { unmount: () => void }[] = []
+async function mountApp(route: string) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   hosts.push(host)
-  return mountSuspended(App, { route, attachTo: host })
+  const wrapper = await mountSuspended(App, { route, attachTo: host })
+  apps.push(wrapper)
+  return wrapper
 }
 
 function rows(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {

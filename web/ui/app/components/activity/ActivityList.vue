@@ -62,7 +62,7 @@ function detail(e: ActivityEntry, shown: string) {
             :title="detail(e, words(e))"
             data-testid="activity-text"
           >
-            <UTooltip v-if="e.outcome === 'failed'" :text="t('activity.failed')"><UIcon name="i-lucide-circle-x" class="me-1 size-4 align-text-bottom" aria-hidden="true" /></UTooltip>
+            <UTooltip v-if="e.outcome === 'failed'" :text="t('activity.failed')"><UIcon name="i-lucide-circle-x" class="me-1 inline-block size-4 align-text-bottom" aria-hidden="true" /></UTooltip>
             <span class="sr-only">{{ e.outcome === 'failed' ? t('activity.failed') : '' }}</span>
             {{ words(e) }}
           </span>

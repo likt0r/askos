@@ -5,12 +5,12 @@
 // of a strong category can only be removed or weakened on the Host with --force (ADR 0009);
 // their row shows the command instead.
 // While the list cannot be read (`unreadable`, the reason from the Host) the proxy keeps Open
-// web closed: the alert says so. The Feeds still show (Feeds.vue).
+// web closed: the page says so above its tabs (pages/watchlist.vue). The Feeds still show (Feeds.vue).
 import type { RegexCheck, Target, Watchlist, WatchlistEntry } from '~/utils/access'
 import { WATCHLIST_CATEGORIES, addedByHand } from '~/utils/access'
 
-// the resource `watchlist` (its Feeds show in Feeds.vue, from the same copy)
-// the resource `watchlist`, an extra here: the page shows its failure above the tabs
+// the resource `watchlist` (its Feeds show in Feeds.vue, from the same copy), an extra here: the
+// page shows its failure above the tabs
 const list = useResource('watchlist', { extra: true })
 const watchlist = computed<Watchlist | null>(() => list.data.value ?? null)
 const { t, te } = useI18n()

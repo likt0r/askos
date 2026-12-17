@@ -1036,6 +1036,20 @@ describe('System page: structure and language', () => {
     expect(bare.wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
   })
 
+  it('marks the Images tab while the newest Build of an Image failed or was rejected, in every tab', async () => {
+    // an older Build that failed does not count: the newest of `base` worked
+    const base = image('base', { base: true, current: '20261103-0300', builds: [build('20261103-0300', { current: true }), build('20261102-0300', { status: 'failed', step: 'build', error: 'x' })] })
+    const bad = image('ml', { current: '20261030-0300', builds: [build('20261104-0300', { status: 'rejected', step: 'check', error: 'safeguards weakened' }), build('20261030-0300', { current: true })] })
+    let images = [base, bad]
+    const { wrapper, es } = await openPage('/system', { 'GET /images': () => ok(overview(images)) })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="tab-images-mark"]').attributes('aria-label')).toBe('The newest Build of an Image failed or was rejected'))
+    expect(wrapper.find('[data-testid="tab-host"]').attributes('data-active')).toBe('true')
+    // a Build that worked is the newest again (its end reads the overview again): the mark goes
+    images = [base, { ...bad, builds: [build('20261105-0300', { current: true }), ...bad.builds] }]
+    es.emit('build', { ...build('20261105-0300', { status: 'ok' }), image: 'ml', unit: 'u' })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="tab-images-mark"]').exists()).toBe(false))
+  })
+
   it('reads the GitHub App again whenever its tab opens (ADR 0026: no event says that it changed)', async () => {
     const { wrapper, api } = await openSystem({ 'GET /github-app': ok({ apps: [], installations: [], missing: [] }) }, 'github')
     const reads = () => api.calls.filter(c => c.path === '/github-app').length
@@ -1064,15 +1078,15 @@ describe('System page: structure and language', () => {
   it('switches tabs in place and keeps the Images tab mounted once opened', async () => {
     const { wrapper } = await openSystem({}, 'host')
     await wrapper.find('[data-testid="tab-images"]').trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-images"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-images"]').exists()).toBe(true), { timeout: 4000 })
     expect(useRoute().query.tab).toBe('images')
     await wrapper.find('[data-testid="tab-services"]').trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(true), { timeout: 4000 })
     // Images hides (its Build log would go on running), Host and Services follow what is open
     expect(wrapper.find('[data-testid="system-images"]').element.parentElement!.style.display).toBe('none')
     expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(false)
     await wrapper.find('[data-testid="tab-host"]').trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="system-host"]').exists()).toBe(true), { timeout: 4000 })
     expect(useRoute().query.tab).toBeUndefined()
     expect(wrapper.find('[data-testid="system-services"]').exists()).toBe(false)
     expect(panel(wrapper).attributes('data-testid')).toBe('system-host')
@@ -1105,7 +1119,7 @@ describe('System page: structure and language', () => {
     await flushPromises()
     for (const tab of ['host', 'images', 'github', 'services']) {
       await wrapper.find(`[data-testid="tab-${tab}"]`).trigger('click')
-      await vi.waitFor(() => expect(wrapper.find(`[data-testid="tab-${tab}"]`).attributes('data-active')).toBe('true'))
+      await vi.waitFor(() => expect(wrapper.find(`[data-testid="tab-${tab}"]`).attributes('data-active')).toBe('true'), { timeout: 4000 })
       const order = wrapper.findAll('[data-testid="system-page"] > *').map(el => el.attributes('data-testid') ?? el.attributes('role'))
       expect(wrapper.find('[data-testid="system-reboot"]').attributes('data-needed'), tab).toBe('true')
       expect(wrapper.findAll('[data-testid="services-warning"]').map(w => w.attributes('data-code')), tab).toEqual(['builds_on_host', 'something_new'])

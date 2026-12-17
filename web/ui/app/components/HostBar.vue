@@ -63,12 +63,15 @@ function tip(r: (typeof readings.value)[number]) {
             <InfoTip v-if="ICONS[g.device]" :text="deviceName(g.device)" class="shrink-0 text-dimmed" data-testid="host-device">
               <UIcon :name="ICONS[g.device]!" class="size-3.5" />
             </InfoTip>
-            <!-- a width that fits every value: a changing number must not move the others -->
+            <!-- a width that fits every value: a changing number must not move the others. Its
+                 tooltip opens by hover or tap; the Tab key stops at the device's icon only, so the
+                 foot of every page is not a dozen stops -->
             <InfoTip
               v-for="r in g.readings"
               :key="r.id"
               :text="tip(r)"
               :label="`${tip(r)}: ${formatReading(r.value, r.unit)}`"
+              tabindex="-1"
               class="min-w-[6.5ch] gap-x-1 rounded px-1 tabular-nums"
               :class="r.over ? 'bg-error/15 font-medium text-error' : 'text-highlighted'"
               data-testid="host-chip"

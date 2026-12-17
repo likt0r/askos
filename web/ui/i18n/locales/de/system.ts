@@ -55,7 +55,7 @@ export default {
     historyNote: 'Die Linien zeigen die letzten {minutes} Minuten.',
   },
   system: {
-    tabs: { label: 'Bereiche des Systems', github: 'GitHub App' },
+    tabs: { label: 'Bereiche des Systems', github: 'GitHub App', badBuild: 'Der neueste Build eines Images ist gescheitert oder wurde abgelehnt' },
     host: { title: 'Host' },
     reboot: {
       title: 'Host-Neustart',
