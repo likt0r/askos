@@ -2505,8 +2505,16 @@ laptops.
   ([VMs](#vms), [ADR 0002](docs/adr/0002-vms-instead-of-containers.md)); a bug in KVM, in QEMU
   and its virtual devices, or in the CPU (side channels such as Spectre) can cross that
   boundary. libvirt confines each VM's QEMU process with SELinux (sVirt) where SELinux enforces,
-  as on Fedora by default; Agent Box adds no layer of its own and does not check that SELinux
-  enforces. Mitigation: the Host's updates of kernel, QEMU and firmware ([The Host](#the-host)).
+  as on Fedora by default; on Ubuntu, where sVirt's per-VM labels do not exist, it confines each
+  with AppArmor, by the profile `virt-aa-helper` writes for its domain from its XML. Agent Box
+  writes no profile of its own. On Ubuntu every QEMU runs as one user, so those per-domain
+  AppArmor path rules are all that separates one VM's QEMU from another's: what keeps one from
+  reading another VM's fw_cfg files (its VM secrets) is them alone. The rule of Agent Box's own,
+  `/run/agentbox/build-vm/*/virtiofs.sock rw,` in
+  `/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox`, lets a build VM's QEMU reach its
+  virtiofsd socket; libvirt's abstraction includes it in every profile, so every confined QEMU
+  on the Host may reach a build VM's socket while it exists. Mitigation: the Host's updates of
+  kernel, QEMU and firmware ([The Host](#the-host)).
 - **The services a VM reaches run on the Host.** A VM reaches the proxy, the token service and
   its Anthropic route on its network, all Agent Box's own Python, and libvirt's dnsmasq, its
   resolver and DHCP server ([Network](#network)). A hole in one of them runs code on the Host:

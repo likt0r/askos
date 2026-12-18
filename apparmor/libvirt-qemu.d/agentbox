@@ -1,0 +1,16 @@
+# Agent Box's rule for libvirt's QEMU profiles (#314, ADR 0031), installed as
+# /etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox: libvirt's abstraction
+# libvirt-qemu includes that directory, and every profile virt-aa-helper writes for a
+# domain includes the abstraction.
+#
+# A build VM's QEMU connects to the virtiofsd socket that serves its output directory
+# (agentbox/build_vm_run.py: virt_install_args names it as the filesystem's
+# source.socket, and systemd-run makes it for virtiofsd). Only those sockets are
+# allowed, nothing else under /run/agentbox: no broader rule for the build VMs' run
+# directory and nothing for the agent VMs' QEMUs of their own.
+#
+# The abstraction is shared, so on Ubuntu, where every QEMU runs as one user, every
+# confined QEMU on the Host may connect to a build VM's socket while it exists
+# (ARCHITECTURE.md, "The boundary of a VM"). That is the price of one rule instead of a
+# profile of Agent Box's own for the build VMs.
+/run/agentbox/build-vm/*/virtiofs.sock rw,
