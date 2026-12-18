@@ -1,6 +1,6 @@
 # Agent Box's own nft rules carry every port rule; an Adapter tells the Host firewall
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. Five of them await the owner's confirmation: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309. Not implemented; the work is tracked in #309.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. The owner confirmed five of them on 2026-12-18: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309 with a CI job against real firewalls. Not implemented; the work is tracked in #309.
 
 ## Context
 
@@ -36,10 +36,10 @@ The second place does not carry over to other Hosts:
 
 ## Follows from it, or proposed
 
-#309 may refine these. Points marked "awaiting the owner's confirmation" are not decided.
+#309 may refine these. Points marked "confirmed by the owner" are decided.
 
 - **Two layers.** The Adapter opens nothing beyond the home network. So a missing Own table still fails closed where the Host firewall's policy drops what is not opened. With no Host firewall the Own table is the only layer, which is why it is ordered before the ports.
-- **Names**, awaiting the owner's confirmation.
+- **Names**, confirmed by the owner on 2026-12-18.
   - The Own table is `inet agentbox_ports`, its file `/etc/agentbox/ports.nft`, and its unit `agentbox-ports.service`, shipped in the RPM.
   - The warning codes are `port_rules_not_loaded`, `host_firewall_not_told` and `host_firewall_unknown` (below).
   - No unit of a VM can take the unit's name: a VM's units are named `agentbox-<kind>-<vm>` (`footprint.UNIT_TEMPLATES`).
@@ -106,11 +106,11 @@ The second place does not carry over to other Hosts:
   - It tells each firewall it found. It changes nothing for `unknown` and calls nothing for `none`.
   - The setup step that opens the zone `libvirt` becomes "Host firewall" and says what it found. That step and `regenerate` run whether or not firewalld runs.
 - **firewalld** keeps the rich-rule strings that `agentbox/firewall.py` writes, rejects included. The rejects also cover a zone whose target accepts.
-  - The rules go into the zone of the interface that holds the bind address, or the default zone when no zone names that interface. This is awaiting the owner's confirmation.
+  - The rules go into the zone of the interface that holds the bind address, or the default zone when no zone names that interface. The owner confirmed this on 2026-12-18.
     - While firewalld runs, the zone comes from `firewall-cmd --get-zone-of-interface`.
     - While it is stopped, the zone comes from `firewall-offline-cmd --get-zone-of-interface`, or else the default zone. A zone that NetworkManager assigns at runtime is not in that configuration, so it is missed then.
   - Where that zone is the default one, which is the usual case, an updated Host keeps the rules it has. Elsewhere the rules already in the default zone stay there, and they accept only the home network.
-- **ufw**, which in #309 is complete in code and tested with a fake `ufw`, though no Host runs it until the Ubuntu tickets. That it lands in #309 is awaiting the owner's confirmation, since it is Ubuntu work inside "Fedora first".
+- **ufw**, which in #309 is complete in code and tested with a fake `ufw`, though no Host runs it until the Ubuntu tickets. The owner confirmed on 2026-12-18 that it lands in #309, although it is Ubuntu work inside "Fedora first".
   - `ufw allow from <home network> to any port <p> proto tcp`, with ranges written `6801:7054`.
   - For the VMs, `ufw allow in on abox-+ to any port <p> proto <tcp|udp>` for 67/udp, 53/udp, 53/tcp, and 443, 9100 and 9101 over TCP. That form was tested on Ubuntu 26.04 on 2026-12-17.
   - Each rule carries a comment naming Agent Box, and is noted and taken back as the rich rules are.
@@ -124,7 +124,7 @@ The second place does not carry over to other Hosts:
   - `host_firewall_unknown`: detection found `unknown`.
 
   Each goes into the API docs and both UI locales ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)). Host warnings pass through the backend as they are and are not in its error table. `agentbox watch` asks for warnings on every poll, so the firewall part may be cached for about a minute.
-- **The update to this Release** is awaiting the owner's confirmation.
+- **The update to this Release**, confirmed by the owner on 2026-12-18.
   - The unit is shipped. What an updated Host lacks is `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes. The update restarts `agentbox-web.service`, which then requires `agentbox-ports.service`, whose start fails without the file.
   - So the Control Room is unreachable after the update, also on loopback. Either of these fixes it: `sudo agentbox setup`, or `sudo agentbox regenerate` followed by `sudo systemctl restart agentbox-web.service`. An owner who reaches the Control Room over the network must log in at the Host to run them.
   - The firewalld rules the Host has hold meanwhile. The Orca and SSH ports keep working, since their units change only at the next `regenerate`.
@@ -137,7 +137,12 @@ The second place does not carry over to other Hosts:
   - That each reject ends the packet is asserted from the listing: the chain's last rule is a reject, with nothing after it. A veth pair between two user namespaces could also show it with real packets.
   - The shipped units pass `systemd-analyze verify`, a test that skips itself where that program is absent.
   - Each rewritten claim's test checks both layers.
-- `Requires: firewalld` stays in the spec until the Ubuntu package. This is awaiting the owner's confirmation.
+  - A CI job of its own runs against real firewalls, confirmed by the owner on 2026-12-18. The normal suite keeps the fakes, since it runs without root or services.
+    - It runs on GitHub's Ubuntu runner, with root and systemd: once with firewalld installed and running, once with ufw active.
+    - Agent Box sets up Network mode, and real packets come from two network namespaces, one in the home network and one outside it, over IPv4 and IPv6. The first reaches the ports, the second is rejected.
+    - It repeats with the Own table stopped, which shows what the Host firewall alone still keeps out.
+    - It tests firewalld from Ubuntu's package, not Fedora's build: the same code, not the same version.
+- `Requires: firewalld` stays in the spec until the Ubuntu package. The owner confirmed this on 2026-12-18.
 
 ## Trade-offs
 
