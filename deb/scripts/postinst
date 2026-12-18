@@ -1,7 +1,8 @@
 #!/bin/sh
 # The .deb's maintainer scripts (#317, ADR 0031): what rpm/agentbox.spec's scriptlets do,
-# mapped to dpkg's arguments. $2 is the most recently configured version, empty on a first
-# install (rpm's $1 -eq 1).
+# mapped to dpkg's arguments. $2 is the most recently configured version: empty on a first
+# install (rpm's $1 -eq 1), set on an update and on an install after `apt remove`, which kept
+# the configuration (and the Host's directories), so nocow does not run again.
 set -e
 
 # The AppArmor rule of #314 lies in an abstraction every libvirt profile includes: replace the

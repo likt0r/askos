@@ -62,7 +62,7 @@ Agent Box is delivered as **Releases**: one RPM per Fedora release ([ADR
 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)) and a `.deb` for Ubuntu 26.04 LTS
 ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)). A Release is attached
 to its GitHub release, unsigned, with a `SHA256SUMS` file, and anyone can download it. With `gh`
-logged in as any GitHub account, on the Host:
+logged in as any GitHub account, on the Host.
 
 On Fedora:
 
