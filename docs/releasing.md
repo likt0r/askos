@@ -97,6 +97,45 @@ sudo apt install ./agentbox_X.Y.Z_amd64.deb
 
 A new Host is set up afterwards with `sudo agentbox setup`.
 
+## Checking the whole Host on Ubuntu 26.04 by hand
+
+The `.deb`'s tests in CI (`deb/install-test.sh`, `deb/upgrade-test.sh`, in `ubuntu:26.04`
+containers) show that the package installs, updates and removes cleanly, and the Host steps a
+container can show. No container starts libvirt, a build VM or a VM, so the whole Host is
+checked by hand with [`deb/host-test.sh`](../deb/host-test.sh), on a throwaway VM: **before
+each Release that changes the Host side** (anything under `agentbox/`, `vm/`, `rpm/`, `deb/`
+or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed (#318).
+
+1. Make a fresh Ubuntu 26.04 LTS VM with nested KVM, the memory a Base Build needs (16 GiB,
+   ADR 0025) and enough disk for it (172 GiB free, its free-space rule). Snapshot it: the
+   script expects a fresh Host and refuses one that is set up already.
+2. Build the `.deb` of the commit in an Ubuntu 26.04 container ([deb/build.sh](../deb/build.sh),
+   with the Control Room UI), copy it and `deb/host-test.sh` into the VM, and run as root:
+
+   ```
+   sudo deb/host-test.sh agentbox_X.Y.Z_amd64.deb
+   ```
+
+   It installs the `.deb` with apt, runs `agentbox setup` in Local-only with ufw inactive and
+   again with ufw active, runs a Base Build in build VMs (recording the AppArmor evidence around
+   their virtiofsd and log sockets), creates and starts a VM and checks from inside it that DNS
+   answers every name with the Host, that the proxy allows `github.com` and holds or refuses
+   another name, that a direct IP is refused and that a VM secret arrives; then Activity in its
+   journald namespace, the Control Room on loopback, `agentbox import`, QEMU reading a `0640`
+   file of `agentbox-qemu`, the `libvirt-guests` and `nftables.service` facts, a Host reboot and
+   a Host poweroff. It stops at the first failed check, and every command and its output are
+   in `/var/lib/agentbox-host-test/host-test.log`.
+3. The reboot and the poweroff continue the run by themselves through a one-shot systemd unit
+   (`agentbox-host-test-resume.service`) once the VM is up again; after the poweroff, start the
+   VM again by hand. `--no-reboot` leaves both out, for a quicker run.
+4. Network mode is checked last: the port is reached from a home network and refused from
+   another. Both are network namespaces on the same VM (`aboxhome`, `aboxoutside`), not two
+   machines; `--home-network` and `--bind` choose the addresses.
+5. Attach the log to the pull request. README.md's "Unsupported platforms" changes only after
+   a recorded run has passed.
+
+The script runs only as root on Ubuntu 26.04 in a VM, and changes that VM: never run it on a real Host or laptop.
+
 ## Updating a Host
 
 A newer Release is downloaded and checked the same way and installed over the old one:

@@ -2727,3 +2727,12 @@ laptops.
   resolve a real name (the proxy's tests give it the addresses a name resolves to, and allowed
   tunnels go to a local server instead). What GitHub and Anthropic enforce, such as a token's
   scope, is checked only as the request Agent Box sends.
+- **A whole Ubuntu Host only by hand.** [`deb/host-test.sh`](deb/host-test.sh)
+  ([docs/releasing.md](docs/releasing.md)), run as root on a fresh Ubuntu 26.04 VM with nested
+  KVM before each Release that changes the Host side, is the only check of the Host on Ubuntu
+  beyond the `.deb`'s container tests: it installs the package, sets the Host up with ufw
+  inactive and active, runs a Base Build in real build VMs (recording the AppArmor evidence
+  around their virtiofsd and log sockets), boots a VM and checks its resolver, proxy, VM
+  secrets, Activity, Control Room and `import`, then reboots and powers off the Host
+  (libvirt-guests, the VM network rules) and checks Network mode from a home network and from
+  outside it, in two network namespaces on that VM.
