@@ -116,6 +116,9 @@ and no `agentbox` command runs.
   restart has no network until its next Restart, and `regenerate` names it. A socket whose
   unit changed is restarted on its new address, a VM's proxy stopped first.
 
+`rpm/upgrade-test.sh` checks the rest of this in CI: it updates an older Release on a Host in use to
+the RPM of the pull request, reinstalls it and removes it.
+
 ### Updating to the Release with the Own table and the command helper
 
 An updated Host lacks `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes, and
@@ -136,9 +139,6 @@ Host, over SSH or its console, to run it. Meanwhile the earlier Release's firewa
 and the Orca and SSH ports keep working, since their units change only at the next
 `regenerate`. There is no compatibility shim: Agent Box is alpha, and this break is accepted.
 The Release's notes say so too.
-
-`rpm/upgrade-test.sh` checks all of this in CI: it updates an older Release on a Host in use to
-the RPM of the pull request, reinstalls it and removes it.
 
 ### From a Host set up before 0.11.0
 
