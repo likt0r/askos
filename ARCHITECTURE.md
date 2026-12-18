@@ -1726,7 +1726,8 @@ answered its own `504 timeout` at 120 s; a command that changes something has no
 a kill halfway through a `create` would leave half a VM. A command whose client goes away or
 stops reading finishes, its further output dropped; `watch` is killed with its process group.
 Commands that change something write their output into unlinked files in
-`/var/lib/agentbox/command-output`, which the helper truncates past the cap, and read stdin from
+`/var/lib/agentbox/command-output`, which the helper truncates past the cap (an earlier helper's
+commands' files after a restart nobody truncates), and read stdin from
 a memfd; every command's temporary files go to `/var/lib/agentbox/command-tmp` (`TMPDIR`), since
 the helper's private `/tmp` goes when it stops. So such a command outlives a restart of the
 helper: an update restarts `agentbox-command.service` (`KillMode=process`), never its socket.

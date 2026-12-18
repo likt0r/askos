@@ -376,7 +376,8 @@ class OutputFile:
     truncates the file once it has read `bytes` of it; the child's next write lands at the start
     again. With lossless (stderr, whose tail counts), only when it has read all there is, or
     once the file holds twice `bytes`; else (stdout, past its cap then) at once. What the child
-    wrote that the helper has not read then is left out. So a writer faster than the reads does not grow
+    wrote that the helper has not read then is left out, and so is, uncounted, a write that lands
+    between the helper's look at the file and its truncate. So a writer faster than the reads does not grow
     the file without end either. Not RLIMIT_FSIZE: the child's own children, which write VM
     disks, would inherit it."""
 
@@ -387,6 +388,9 @@ class OutputFile:
                              | os.O_CLOEXEC, 0o600)
         try:
             self.fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except BaseException:
+            os.close(self.child)
+            raise
         finally:
             os.unlink(path)
         self.read_bytes = 0
@@ -555,22 +559,29 @@ class Run:
 
     def pipes(self, out, err):
         """Pass on what the child writes into its pipes, until both end and the child exited, or
-        DRAIN_SECONDS after it exited (a process it left behind may hold them)."""
+        once they stayed quiet DRAIN_SECONDS after it exited (a process it left behind may hold
+        them), WRITE_SECONDS more at most (a slow client may have held up the passing on)."""
         selector = selectors.DefaultSelector()
         selector.register(self.process.stdout, selectors.EVENT_READ, out)
         selector.register(self.process.stderr, selectors.EVENT_READ, err)
-        drained_by = None
+        drained_by = latest = None
         try:
             while selector.get_map():
+                read = False
                 for key, _ in selector.select(timeout=0.5):
                     data = os.read(key.fd, 65536)
                     if data:
                         key.data.feed(data)
+                        read = True
                     else:
                         selector.unregister(key.fileobj)
                 if self.exited.is_set():
-                    drained_by = drained_by or time.monotonic() + DRAIN_SECONDS
-                    if time.monotonic() > drained_by:
+                    now = time.monotonic()
+                    if latest is None:
+                        drained_by, latest = now + DRAIN_SECONDS, now + DRAIN_SECONDS + WRITE_SECONDS
+                    elif read:
+                        drained_by = min(now + DRAIN_SECONDS, latest)
+                    if now > drained_by:
                         break
             self.exited.wait()
             out.end()
