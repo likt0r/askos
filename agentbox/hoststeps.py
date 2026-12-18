@@ -106,9 +106,10 @@ def _login_user(user):
 
 def check_caller():
     """setup is the owner's, at the Host. Through sudo, the user who called it (SUDO_USER and
-    SUDO_UID, which sudo sets itself) must be root or a person: setup would put a service or
-    system user into libvirt (control of every VM) or let it change how the Host is exposed.
-    The Control Room's agentbox-web never gets here (cli.check_control_room). Reads only."""
+    SUDO_UID, which sudo sets itself, as the command helper does for agentbox-web) must be root or
+    a person: setup would put a service or system user into libvirt (control of every VM) or let it
+    change how the Host is exposed. The Control Room's agentbox-web never gets here (the command
+    helper's list, cli.check_control_room). Reads only."""
     name = os.environ.get("SUDO_USER")
     if not name:
         return

@@ -296,7 +296,7 @@ def _show(parsed):
 
 
 def refuse_off_from_control_room(changes):
-    """Called through sudo by the Control Room (SUDO_USER, as cli.check_control_room reads it):
+    """Run by the command helper for the Control Room (SUDO_USER, as cli.check_control_room reads it):
     no change of {key: text} turns a CONTROL_ROOM_OFF Setting off; `default` turns it on. Before
     anything is saved."""
     from .cli import CONTROL_ROOM_USER      # cli imports every command's module, this one too

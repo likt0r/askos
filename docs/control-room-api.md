@@ -208,7 +208,7 @@ before anything runs, apart from `command_timeout` and `output_too_large`:
 | 503 | `helper_busy` | the helper runs as many commands as it may (16 at once, 4 of them changing the Host, 2 `watch` streams), or as many connections wait for their request |
 | 504 | `command_timeout` | a read-only command ran longer than 130 s and was stopped; apart from `504 timeout`, which is the backend's own wait (120 s at most for a read) |
 | 502 | `output_too_large` | the command finished with exit `exit` (parameter), but its output was over 16 MiB and was not passed on; it is not known whether it succeeded |
-| 503 | `helper_unavailable` | the backend cannot reach the helper: no socket `/run/agentbox-command/socket`, its directory or node not root's or writable by others, a server that is not root, or a refused connection (`systemctl status agentbox-command.socket`) |
+| 503 | `helper_unavailable` | the backend cannot reach the helper: no socket `/run/agentbox-command/socket`, its directory or node not root's or writable by others, a server that is not root, a refused connection, or one closed before it took the request, so nothing ran (`systemctl status agentbox-command.socket`) |
 | 502 | `helper_no_answer` | the connection ended without the command's end, for example when the helper restarted: the action may have happened, or may still be running; check its result before repeating it |
 
 ### agentbox's failures

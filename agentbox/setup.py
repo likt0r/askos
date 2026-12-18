@@ -16,9 +16,9 @@ network on the Control Room's, the Orca and the SSH ports and rejects everything
 
 The owner user (--owner-user, else the user who ran sudo) is stored in the Host setup: they
 go into the group libvirt. It has to be a person's account, and setup refuses to run through
-sudo for a service or system user (the Control Room's sudo rule allows agentbox with any
-arguments). Builds need nothing of theirs: Orca comes from its GitHub release (#113), and an
-/etc/agentbox/build.conf an earlier setup wrote is no longer read.
+sudo for a service or system user, should another sudo rule let one run it. Builds need
+nothing of theirs: Orca comes from its GitHub release (#113), and an /etc/agentbox/build.conf
+an earlier setup wrote is no longer read.
 
 The password never goes onto a command line: it comes from a file, from stdin, or is asked
 for at a terminal (twice); one that is there already stays, also with --force, which replaces
@@ -283,7 +283,7 @@ def setup(parsed, say):
     """agentbox setup [options] [--json]: says each step as it is done (text mode); its result
     is the Host setup with the steps, for people where the Control Room is."""
     opts = _parse(parsed)
-    hoststeps.check_caller()        # not the Control Room or another service through its sudo rule
+    hoststeps.check_caller()        # not the Control Room or another service through sudo
     for field, value in (("--cert-name", opts["cert_name"]), ("--owner-user", opts["owner_user"])):
         if value is not None and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value):
             _usage(f"{field}: not a valid name: {value!r}", option=field)

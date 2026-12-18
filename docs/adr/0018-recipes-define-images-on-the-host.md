@@ -28,7 +28,7 @@ _Amended by [ADR 0019](0019-the-host-and-what-its-owner-writes-are-trusted.md) (
 
 _Amended by [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md) (#144, 2026-11-24):_ with the Setting `build_vm` on, its default, a Recipe Build runs in throwaway build VMs: the tar goes in on the first build VM's input disk as it is (the Host still never unpacks it) and `podman build -` reads it there. A Recipe written through a stolen Control Room session reaches the build VMs, the Image they make and the VMs reset onto it, each behind its own boundary, not root on the Host; the session cannot turn `build_vm` off, which only root on the CLI can. With `build_vm` off the amendment above holds as it stands.
 
-_Amended by [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (2026-12-18):_ the Control Room's backend is to call `agentbox` through the command helper on a Unix socket instead of its sudoers rule (#307); the Recipe commands go that way like every other Control Room action, and the rest of this record holds.
+_Amended by [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (2026-12-18):_ the Control Room's backend calls `agentbox` through the command helper on a Unix socket instead of a sudoers rule (#307); the Recipe commands go that way like every other Control Room action, and the rest of this record holds.
 
 ## Considered Options
 
