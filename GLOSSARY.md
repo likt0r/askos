@@ -81,7 +81,7 @@ One built and checked version of an Image, named by the time it was made; the ne
 _Avoid_: image version, tag
 
 **Build VM**:
-A throwaway VM a Build runs in instead of the Host: started from the signed Fedora Cloud image with new, empty disks, with open egress but nothing of the Host, the home network or other VMs, nobody logging in, and gone when it ends. Not a VM of the registry: it has no Allowlist, no Data disk and no name of the owner's. Builds and the version check's package count run in build VMs while the Setting `build_vm` is on, its default; off, they run as root on the Host.
+A throwaway VM a Build runs in instead of the Host: started from the signed Fedora Cloud image with new, empty disks, with open egress but nothing of the Host, the home network or other VMs, nobody logging in, and gone when it ends. Not a VM of the registry: it has no Allowlist, no Data disk and no name of the owner's. Builds and the version check's package count run in build VMs while the Setting `build_vm` is on, its default; off, they run as root on the Host, except on Ubuntu, where they run only in build VMs ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)).
 _Avoid_: builder, build container
 
 **System disk**:
