@@ -1,6 +1,6 @@
 # The Control Room runs agentbox through a command helper on a Unix socket, not through sudo
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-18. The proposals ("Follows from it, or proposed in review") are open to refinement in #307, and the point on the Control Room's port awaits the owner's confirmation. Not implemented; the work is tracked in #307. The research behind it, with its sources, is [docs/research/control-room-command-helper.md](../research/control-room-command-helper.md).
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-18. The proposals ("Follows from it, or proposed in review") are open to refinement in #307; the owner confirmed the point on the Control Room's port on 2026-12-18. Not implemented; the work is tracked in #307. The research behind it, with its sources, is [docs/research/control-room-command-helper.md](../research/control-room-command-helper.md).
 
 ## Context
 
@@ -87,7 +87,7 @@ Proposed in the research, the plan and the review of this record. The owner was 
   - The helper's unit has `PrivateTmp`, and a private `/tmp` goes when the service stops, even under a running `create`. So the children get `TMPDIR` on the state disk, for example `/var/lib/agentbox/command-tmp` (root, `0700`, made by tmpfiles). The CLI's temporary files come from Python's `tempfile` without `dir=` (`agentbox/virsh.py`, `agentbox/build_vm.py`, `agentbox/archive_import.py`, `agentbox/build_vm_run.py`), and `tempfile` honours `TMPDIR`.
   - `agentbox-web.service` orders itself after the socket.
 - **Hardening.** The helper's unit starts with the options under which root `agentbox` already runs inside `agentbox-web.service` today: `ProtectHome`, `PrivateTmp`, `ProtectKernelTunables` and `ProtectControlGroups`. `agentbox-web.service` also gets `RestrictSUIDSGID=yes`.
-- **The Control Room's port is 1024 or higher, awaiting the owner's confirmation.** With no capabilities, `agentbox-web.service` cannot bind a port below 1024. Today the Host setup accepts any port from 1 to 65535 (`agentbox/hostsetup.py`), and the default is 8800. The proposed way is that the Host setup refuses a `web_port` below 1024. The alternative is to keep `CAP_NET_BIND_SERVICE` for that unit, which departs from "no capabilities".
+- **The Control Room's port is 1024 or higher** (confirmed by the owner on 2026-12-18). With no capabilities, `agentbox-web.service` cannot bind a port below 1024. The Host setup accepts any port from 1 to 65535 (`agentbox/hostsetup.py`), and the default is 8800. The Host setup refuses a `web_port` below 1024 (#307). Keeping `CAP_NET_BIND_SERVICE` for that unit is not taken, since it departs from "no capabilities".
 - **The `SUDO_*` names stay**, although sudo does not set them for the Control Room.
 - **New codes** go into the backend's table, [docs/control-room-api.md](../control-room-api.md) and both UI locales ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)). One for every refusal and failure, for example:
   - `bad_request`: malformed JSON or argv, or an unknown `v`;
