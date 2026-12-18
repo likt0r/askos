@@ -9,3 +9,7 @@ d /run/systemd/journal.agentbox 0755 root systemd-journal -
 # (agentbox sign-in-link) but not list them, nobody else reaches them. Under /run, so none
 # outlives a boot.
 d /run/agentbox-sign-in-links 1730 agentbox-web libvirt -
+# The directory of the command helper's socket (agentbox-command.socket): root's, which the
+# Control Room checks before it connects. Not the unit's RuntimeDirectory=, which systemd removes
+# with the socket in it when the service stops.
+d /run/agentbox-command 0755 root root -

@@ -1,0 +1,19 @@
+# The command helper's socket (agentbox/command_helper.py, ADR 0029): the Control Room's backend
+# (agentbox-web) connects here to run agentbox as root, one request per connection. The node is
+# root:agentbox-web 0660 in root's directory /run/agentbox-command, which the package's tmpfiles
+# entry makes; the backend refuses a directory, node or server that is not root's. Enabled and
+# started by agentbox setup, before the Control Room. An update restarts agentbox-command.service,
+# never this socket: connections made meanwhile wait for the new helper.
+[Unit]
+Description=Agent Box command helper socket
+
+[Socket]
+ListenStream=/run/agentbox-command/socket
+SocketUser=root
+SocketGroup=agentbox-web
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target

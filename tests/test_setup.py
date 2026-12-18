@@ -32,8 +32,8 @@ LOCAL_RECORD = {"mode": "local", "bind": "127.0.0.1", "web_port": 8800, "owner_u
 NETWORK_ARGS = ["--mode", "network", "--bind", "192.0.2.8", "--home-network", "192.0.2.0/24"]
 LIBVIRT_GID = 975
 # the units setup enables itself; all of them run once it is done
-ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer",
-           "agentbox-vmnet.service",
+ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-command.socket",
+           "agentbox-container-image-cleanup.timer", "agentbox-vmnet.service",
            "agentbox-web.service",
            "libvirt-guests.service"]
 SEEDS = ("allowlist.json", "watchlist.json", "legitimate.json")
@@ -447,6 +447,7 @@ class NetworkModeTest(SetupTest):
             "network option in Local-only": (2, ["--bind", "192.0.2.8"]),
             "port as text": (2, [*NETWORK_ARGS, "--web-port", "https"]),
             "port out of range": (1, [*NETWORK_ARGS, "--web-port", "70000"]),
+            "port below 1024": (1, ["--web-port", "443"]),
         }
         for name, (exit_code, args) in cases.items():
             with self.subTest(name):
@@ -456,6 +457,17 @@ class NetworkModeTest(SetupTest):
                 self.assertFalse(os.path.exists(self.path("etc/agentbox/web/password")))
                 self.assertEqual(self.firewall_calls(), [])
                 self.assertEqual(self.calls("systemctl"), [])
+
+    def test_the_control_rooms_port_is_1024_or_higher(self):
+        """It runs without capabilities (ADR 0029), so it could not bind a lower one."""
+        code, out, err = self.setup_run("--web-port", "443", "--password-file", self.password_file, "--json")
+        self.assertEqual((code, out), (1, ""), err)
+        said = json.loads(err.strip().splitlines()[-1])
+        self.assertIn("web_port must be 1024 or higher, not 443: the Control Room runs without capabilities",
+                      said["message"])
+        self.assertFalse(os.path.exists(self.path("etc/agentbox/host.json")))
+        self.ok("--web-port", "1024", "--password-file", self.password_file)
+        self.assertEqual(json.loads(self.read("etc/agentbox/host.json"))["web_port"], 1024)
 
 
 class ExistingHostTest(SetupTest):
@@ -844,8 +856,13 @@ class HostStepsTest(SetupTest):
                      f"; watchlist.json: {len(self.seed('watchlist.json'))} entries from",
                      "Firewall zone libvirt: port 53/udp open",
                      "Network rules of the VMs: agentbox-vmnet.service enabled", "regenerate: Host setup written",
-                     "Control Room: agentbox-web.service enabled and restarted"):
+                     "Control Room: agentbox-command.socket enabled; agentbox-command.socket started; "
+                     "agentbox-web.service enabled and restarted"):
             self.assertIn(step, out)
+        # the command helper's socket before the Control Room, which runs agentbox through it
+        systemctl = [c["argv"] for c in self.calls("systemctl")]
+        self.assertLess(systemctl.index(["start", "agentbox-command.socket"]),
+                        systemctl.index(["enable", "agentbox-web.service"]))
 
     def test_the_steps_run_in_their_order(self):
         """ARCHITECTURE.md, "Setting a Host up": the self-test before anything changes, the lists

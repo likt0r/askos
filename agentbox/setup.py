@@ -399,11 +399,13 @@ def setup(parsed, say):
         return said + generate.report(result)
 
     def control_room():
+        # the command helper's socket first: the Control Room runs agentbox through it
+        said = hoststeps.enable(host_units.COMMAND_HELPER_SOCKET)
         if not generate.is_pending(CONTROL_ROOM_PENDING):
-            return hoststeps.enable(host_units.WEB)
+            return said + hoststeps.enable(host_units.WEB)
         programs.systemctl("enable", host_units.WEB)
         generate.apply_pending(CONTROL_ROOM_PENDING, "restart", host_units.WEB)
-        return [f"{host_units.WEB} enabled and restarted"]
+        return said + [f"{host_units.WEB} enabled and restarted"]
 
     steps.run("Certificate and password", certificate_and_password)
     steps.run("Firewall for the home network", _firewall, new, old)

@@ -20,6 +20,8 @@ PATH = paths.host("/etc/agentbox/host.json")
 LOCAL, NETWORK = "local", "network"
 LOOPBACK = "127.0.0.1"
 DEFAULT_WEB_PORT = 8800
+# agentbox-web.service has no capabilities (ADR 0029), so no CAP_NET_BIND_SERVICE for a lower port
+MIN_WEB_PORT = 1024
 FIELDS = ("mode", "bind", "web_port", "home_network", "cert_name", "owner_user")
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
@@ -72,6 +74,9 @@ def parse(raw):
     port = raw.get("web_port", DEFAULT_WEB_PORT)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         _bad(f"web_port must be a port number, not {port!r}")
+    if port < MIN_WEB_PORT:
+        _bad(f"web_port must be {MIN_WEB_PORT} or higher, not {port}: the Control Room runs without capabilities "
+             "and cannot bind a lower port")
     bind = _address(raw.get("bind", LOOPBACK), "bind")
     network = raw.get("home_network")
 

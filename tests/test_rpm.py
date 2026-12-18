@@ -1,7 +1,7 @@
 """The RPM (rpm/agentbox.spec, ADR 0009) and its installation test.
 
-PackageTest needs only the repository: the spec with the service users, units and sudoers
-rule it installs under the prefix /usr, what it requires, and scriptlets that enable, start
+PackageTest needs only the repository: the spec with the service users and units it installs
+under the prefix /usr, what it requires, and scriptlets that enable, start
 and open nothing. PackageScriptTest runs the subcommands of rpm/agentbox-package, which the
 scriptlets call, on a temporary directory.
 
@@ -46,7 +46,8 @@ SETUP = STATE and os.environ.get("AGENTBOX_RPM_SETUP") and os.geteuid() == 0 and
 STARTER = "#!/usr/bin/python3 -I"
 # the programs in libexec (agentbox-readings is loaded by agentbox-web, not run)
 PROGRAMS = {"agentbox-proxy": "proxy", "agentbox-suspicious": "proxy", "agentbox-feeds": "proxy",
-            "agentbox-gh-tokend": "github-app", "agentbox-claude-route": "github-app", "agentbox-web": "web"}
+            "agentbox-gh-tokend": "github-app", "agentbox-claude-route": "github-app", "agentbox-web": "web",
+            "agentbox-command": "web"}
 # what vm/Containerfile copies from outside vm/ (the build context is the repository)
 GUEST_TOOLS = ("agentbox-gh-token", "git-credential-agentbox", "gh")
 SEEDS = ("allowlist.json", "watchlist.json", "legitimate.json")
@@ -57,7 +58,9 @@ DIRECTORIES = {"/etc/agentbox": ("root", "root", 0o755),
                "/etc/agentbox/claude": ("root", "agentbox-claude", 0o750),
                "/var/lib/agentbox": ("root", "root", 0o755),
                "/var/lib/agentbox/images": ("root", "root", 0o711),
-               "/var/lib/agentbox/vms": ("root", "root", 0o711)}
+               "/var/lib/agentbox/vms": ("root", "root", 0o711),
+               "/var/lib/agentbox/command-tmp": ("root", "root", 0o700),
+               "/var/lib/agentbox/command-output": ("root", "root", 0o700)}
 # what the scriptlets do beyond rpm's macros (agentbox.paths.PACKAGE_SCRIPT)
 PACKAGE_SCRIPT = os.path.join(RPM, "agentbox-package")
 SCRIPTLETS = ("pre", "post", "preun", "postun", "pretrans", "posttrans", "preuntrans", "postuntrans")
@@ -114,18 +117,20 @@ class PackageTest(unittest.TestCase):
         cls.spec = read("rpm", "agentbox.spec")
 
     def test_the_package_brings_the_units_setup_enables(self):
-        """The Control Room, the rules of the VM networks, the Alert watch, the expiry timer, the
-        timer of the Container image cleanup and the drop-in of the Activity journal's sockets; agentbox setup
-        enables the units (libvirt-guests is
+        """The Control Room, the command helper and its socket, the rules of the VM networks, the
+        Alert watch, the expiry timer, the timer of the Container image cleanup and the drop-in of
+        the Activity journal's sockets; agentbox setup enables the units (libvirt-guests is
         libvirt's own). The Control Room's address and port come from the Host setup instead of
         its unit (agentbox setup), so the package's unit binds nothing on its own."""
         shipped = sorted(os.listdir(UNITS))
         self.assertEqual(shipped, ["agentbox-alert-watch.service",
                                    "agentbox-allowlist-expire.service", "agentbox-allowlist-expire.timer",
+                                   "agentbox-command.service", "agentbox-command.socket",
                                    "agentbox-container-image-cleanup.service", "agentbox-container-image-cleanup.timer",
                                    "agentbox-journal.conf", "agentbox-vmnet.service", "agentbox-web.service"])
         self.assertLessEqual({host_units.EXPIRY_TIMER, host_units.CONTAINER_IMAGE_CLEANUP_TIMER, host_units.ALERT_WATCH,
-                              host_units.VMNET, host_units.WEB}, set(shipped))
+                              host_units.VMNET, host_units.WEB, host_units.COMMAND_HELPER,
+                              host_units.COMMAND_HELPER_SOCKET}, set(shipped))
         self.assertNotIn("AGENTBOX_WEB_BIND", read("rpm", "units", host_units.WEB))
         # all of them installed, the journald drop-in where systemd looks for it
         for name in shipped:
@@ -140,8 +145,10 @@ class PackageTest(unittest.TestCase):
         """agentbox/host_units.py names every unit of the package: rpm/units holds them (beside the
         journald drop-in), the spec installs them and lists them in %files, and its scriptlets stop
         on removal and restart on update each that runs on its own, all but agentbox-vmnet (whose
-        rules keep the VM networks closed) and the services their timers start."""
-        named = [v for v in vars(host_units).values() if isinstance(v, str) and v.endswith((".service", ".timer"))]
+        rules keep the VM networks closed) and the services their timers start; of the command
+        helper an update restarts only its service, never the socket, which stays bound."""
+        named = [v for v in vars(host_units).values() if isinstance(v, str)
+                 and v.endswith((".service", ".timer", ".socket"))]
         self.assertEqual(sorted(named), sorted(host_units.SHIPPED + host_units.GENERATED))
         self.assertEqual(set(host_units.SHIPPED) & set(host_units.GENERATED), set())
         shipped = sorted(host_units.SHIPPED)
@@ -154,8 +161,10 @@ class PackageTest(unittest.TestCase):
         started_by_timers = {t.replace(".timer", ".service") for t in shipped if t.endswith(".timer")}
         running = sorted(set(shipped) - {host_units.VMNET} - started_by_timers)
         scriptlets = spec_sections(self.spec, SCRIPTLETS)
-        for macro in ("systemd_preun", "systemd_postun_with_restart"):
-            self.assertEqual(sorted(re.search(rf"^%{macro} (.*)$", scriptlets, re.MULTILINE).group(1).split()), running)
+        for macro, units in (("systemd_preun", running),
+                             ("systemd_postun_with_restart", sorted(set(running) - {host_units.COMMAND_HELPER_SOCKET}))):
+            self.assertEqual(sorted(re.search(rf"^%{macro} (.*)$", scriptlets, re.MULTILINE).group(1).split()), units)
+        self.assertIn(host_units.COMMAND_HELPER_SOCKET, running)
 
     def test_the_package_script_removes_the_units_host_units_names_generated(self):
         """rpm/agentbox-package's list of the units agentbox regenerate writes: each VM's (the templates
@@ -166,12 +175,54 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(sorted(listed), sorted(per_vm + list(host_units.GENERATED)))
 
     def test_the_units_name_the_files_of_the_package(self):
-        for name in ("agentbox-web.service", "agentbox-allowlist-expire.service", "agentbox-container-image-cleanup.service",
-                     "agentbox-alert-watch.service"):
+        for name in ("agentbox-web.service", "agentbox-command.service", "agentbox-allowlist-expire.service",
+                     "agentbox-container-image-cleanup.service", "agentbox-alert-watch.service"):
             text = read("rpm", "units", name)
             program = re.search(r"^ExecStart=(\S+)", text, re.MULTILINE).group(1)
-            self.assertIn(program, (paths.CLI, paths.LIBEXEC + "/agentbox-web"))
+            self.assertIn(program, (paths.CLI, paths.WEB_BACKEND, paths.COMMAND_HELPER))
             self.assertNotIn("/usr/local", text)
+        socket_unit = meaningful(read("rpm", "units", host_units.COMMAND_HELPER_SOCKET))
+        self.assertIn(f"ListenStream={paths.COMMAND_SOCKET}", socket_unit)
+
+    def test_the_command_helpers_socket_reaches_only_root_and_the_control_room(self):
+        """ADR 0029: the node root:agentbox-web 0660 in root's 0755 directory, which the package's
+        tmpfiles entry makes (no RuntimeDirectory=, which goes with the service and the socket with it)."""
+        socket_unit = meaningful(read("rpm", "units", host_units.COMMAND_HELPER_SOCKET))
+        for line in ("SocketUser=root", f"SocketGroup={activity.CONTROL_ROOM[0]}", "SocketMode=0660",
+                     "DirectoryMode=0755", "Accept=no", "WantedBy=sockets.target"):
+            self.assertIn(line, socket_unit)
+        self.assertIn(f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -",
+                      meaningful(read("rpm", "agentbox.tmpfiles")))
+        service = meaningful(read("rpm", "units", host_units.COMMAND_HELPER))
+        # a restart stops only the helper, whose commands finish; its log apart from Activity's
+        for line in ("KillMode=process", "Restart=on-failure", "SyslogIdentifier=agentbox-command",
+                     f"Requires={host_units.COMMAND_HELPER_SOCKET}", "ProtectHome=yes", "PrivateTmp=yes",
+                     "ProtectKernelTunables=yes", "ProtectControlGroups=yes"):
+            self.assertIn(line, service)
+        self.assertNotIn("RuntimeDirectory", "\n".join(service + socket_unit))
+        self.assertNotEqual(activity.IDENTIFIER, "agentbox-command")
+        self.assertIsNone(activity.SERVICE_UNIT.fullmatch(host_units.COMMAND_HELPER))
+        # its directories on the state disk are the package's, root's only
+        install = spec_sections(self.spec, ("install",))
+        self.assertIn("install -d -m 0700 %{buildroot}%{_sharedstatedir}/agentbox/command-tmp "
+                      "%{buildroot}%{_sharedstatedir}/agentbox/command-output", install)
+        files = spec_sections(self.spec, ("files",))
+        for directory in (paths.COMMAND_TMP, paths.COMMAND_OUTPUT):
+            self.assertIn(f"%dir %attr(0700,root,root) %{{_sharedstatedir}}{directory.removeprefix('/var/lib')}",
+                          files)
+
+    def test_the_control_room_runs_without_privileges(self):
+        """No sudo, no setuid: no new privileges, no capabilities (its port is 1024 or higher), and
+        the command helper's socket before it, which it needs not to start."""
+        web = meaningful(read("rpm", "units", host_units.WEB))
+        for line in ("NoNewPrivileges=yes", "CapabilityBoundingSet=", "RestrictSUIDSGID=yes",
+                     f"After=network-online.target {host_units.COMMAND_HELPER_SOCKET}",
+                     f"Wants=network-online.target {host_units.COMMAND_HELPER_SOCKET}"):
+            self.assertIn(line, web)
+        self.assertNotIn("Requires=", "\n".join(web))
+        self.assertFalse(os.path.exists(os.path.join(RPM, "agentbox-web.sudoers")))
+        self.assertNotIn("sudoers", self.spec)
+        self.assertNotIn("visudo", self.spec + read("rpm", "agentbox-package"))
 
     def test_the_service_users_are_those_agentbox_names(self):
         """The users of the Control Room, the proxies, the Feeds and the token service, the one
@@ -220,45 +271,18 @@ class PackageTest(unittest.TestCase):
         from agentbox import sign_in_links
         self.assertEqual(meaningful(read("rpm", "agentbox.tmpfiles")),
                          ["d /run/systemd/journal.agentbox 0755 root systemd-journal -",
-                          f"d {paths.SIGN_IN_LINKS} 1730 {activity.CONTROL_ROOM[0]} {sign_in_links.LIBVIRT} -"])
+                          f"d {paths.SIGN_IN_LINKS} 1730 {activity.CONTROL_ROOM[0]} {sign_in_links.LIBVIRT} -",
+                          f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -"])
         self.assertEqual(sign_in_links.LIBVIRT, hoststeps.LIBVIRT_GROUP)
-
-    def test_the_sudoers_rule_lets_the_control_room_run_only_the_packages_cli(self):
-        [rule] = meaningful(read("rpm", "agentbox-web.sudoers"))
-        # with the Control Room's commands as the first argument (test_control_room_sudo)
-        self.assertTrue(rule.startswith(f"agentbox-web ALL=(root) NOPASSWD: {paths.CLI} ^("), rule)
-        # its regular expression needs sudo 1.9.10
-        self.assertRegex(self.spec, r"(?m)^Requires:\s+sudo >= 1\.9\.10$")
-        self.assertRegex(self.spec, r"(?m)^BuildRequires:\s+sudo >= 1\.9\.10$")
-        # and agentbox-package's visudo checks it in %post, so an update brings that sudo before %post runs
-        self.assertRegex(self.spec, r"(?m)^Requires\(post\):\s+sudo >= 1\.9\.10$")
-        # checked when built and again when installed
-        self.assertIn("visudo -cqf rpm/agentbox-web.sudoers", spec_sections(self.spec, ("check",)))
-        self.assertIn("%{_libexecdir}/agentbox-package sudoers-check", spec_sections(self.spec, ("post",)))
-        script = meaningful(read("rpm", "agentbox-package"))
-        self.assertIn("rule=/etc/sudoers.d/agentbox-web", script)
-        self.assertIn('        if ! visudo -cqf "$rule"; then', script)
-
-    def test_visudo_takes_the_sudoers_rule(self):
-        """As the spec's %check runs it; where there is no visudo, or one without the regular
-        expressions the rule needs (sudo before 1.9.10, as on CI's Ubuntu), the build checks it."""
-        if not shutil.which("visudo"):
-            self.skipTest("no visudo")
-        with tempfile.TemporaryDirectory() as tmp:
-            probe = os.path.join(tmp, "probe")
-            with open(probe, "w") as f:
-                f.write("nobody ALL=(root) NOPASSWD: /usr/bin/true ^(a|b)$\n")
-            if subprocess.run(["visudo", "-cqf", probe], capture_output=True).returncode != 0:
-                self.skipTest("visudo without regular expressions in arguments")
-        r = subprocess.run(["visudo", "-cqf", os.path.join(RPM, "agentbox-web.sudoers")], capture_output=True,
-                           text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_it_requires_what_a_host_needs(self):
         requires = set(re.findall(r"^Requires:\s+(\S+)", self.spec, re.MULTILINE))
         # the dependencies the parent spec (#73) names
         self.assertLessEqual({"libvirt-daemon-kvm", "qemu-img", "virt-install", "podman", "nftables", "firewalld",
-                              "socat", "openssl", "python3", "sudo"}, requires)
+                              "socat", "openssl", "python3"}, requires)
+        # and no sudo: the Control Room reaches root through the command helper (ADR 0029)
+        self.assertNotIn("sudo", "".join(requires) + " ".join(re.findall(r"^(?:Build)?Requires\S*:\s+(\S+)",
+                                                                           self.spec, re.MULTILINE)))
         # and the programs agentbox setup runs for the Host steps (agentbox/hoststeps.py)
         self.assertLessEqual({"shadow-utils", "e2fsprogs", "systemd", "firewalld"}, requires)
         # and what checks the build VMs' image (agentbox/build_vm.py)
@@ -286,34 +310,35 @@ class PackageTest(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
         self.assertNotRegex(scriptlets, r"%systemd_(user_)?post\b")
         # beyond rpm's macros the scriptlets only call agentbox-package and systemd-update-helper
-        for forbidden in ("visudo", "chattr", "sha256sum", "rm ", "mv ", "/run/"):
+        for forbidden in ("chattr", "sha256sum", "rm ", "mv ", "/run/"):
             self.assertNotIn(forbidden, scriptlets)
         self.assertEqual(set(re.findall(r"agentbox-package ([a-z-]+)", scriptlets)),
-                         {"proxy-code-snapshot", "sudoers-check", "nocow-directories", "generated-units",
+                         {"proxy-code-snapshot", "nocow-directories", "generated-units",
                           "forget-generated-units", "proxy-code-restart"})
         self.assertIn("install -m 0755 rpm/agentbox-package %{buildroot}%{_libexecdir}/", self.spec)
         self.assertIn("%{_libexecdir}/agentbox-package", spec_sections(self.spec, ("files",)))
         self.assertEqual(paths.PACKAGE_SCRIPT, "/usr/libexec/agentbox-package")
-        units = ("agentbox-web.service agentbox-alert-watch.service agentbox-allowlist-expire.timer "
-                 "agentbox-container-image-cleanup.timer")
-        self.assertIn(f"%systemd_preun {units}", scriptlets)
-        self.assertIn(f"%systemd_postun_with_restart {units}", scriptlets)
+        self.assertIn("%systemd_preun agentbox-web.service agentbox-command.socket agentbox-command.service "
+                      "agentbox-alert-watch.service agentbox-allowlist-expire.timer "
+                      "agentbox-container-image-cleanup.timer", scriptlets)
+        self.assertIn("%systemd_postun_with_restart agentbox-web.service agentbox-command.service "
+                      "agentbox-alert-watch.service agentbox-allowlist-expire.timer "
+                      "agentbox-container-image-cleanup.timer", scriptlets)
 
 
 class PackageScriptTest(unittest.TestCase):
     """The subcommands of rpm/agentbox-package as the scriptlets call them, with its paths under a
-    temporary directory and stand-ins for systemctl, visudo and chattr that record their
-    arguments."""
+    temporary directory and stand-ins for systemctl and chattr that record their arguments."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
         self.units = os.path.join(self.dir, "etc", "systemd", "system")
-        for sub in ("etc/systemd/system", "etc/sudoers.d", "var/lib/agentbox/images", "var/lib/agentbox/vms", "run",
+        for sub in ("etc/systemd/system", "var/lib/agentbox/images", "var/lib/agentbox/vms", "run",
                     "usr/libexec", "usr/lib/agentbox/agentbox", "bin"):
             os.makedirs(os.path.join(self.dir, sub))
-        for name in ("systemctl", "visudo", "chattr"):
+        for name in ("systemctl", "chattr"):
             with open(os.path.join(self.dir, "bin", name), "w") as f:
                 # a program named in the file "fails" fails
                 f.write(f'#!/bin/sh\necho "{name} $*" >> "{self.dir}/calls"\n'
@@ -349,19 +374,6 @@ class PackageScriptTest(unittest.TestCase):
 
     def exists(self, rel):
         return os.path.exists(os.path.join(self.dir, rel))
-
-    def test_a_rule_visudo_rejects_is_set_aside(self):
-        self.write("etc/sudoers.d/agentbox-web")
-        self.assertEqual(self.run_script("sudoers-check"),
-                         (0, "", "", [f"visudo -cqf {self.dir}/etc/sudoers.d/agentbox-web"]))
-        self.assertTrue(self.exists("etc/sudoers.d/agentbox-web"))
-        self.fails("visudo")
-        code, _, err, _ = self.run_script("sudoers-check")
-        self.assertEqual(code, 0)
-        self.assertEqual(err, f"agentbox: visudo rejects {self.dir}/etc/sudoers.d/agentbox-web, set aside as "
-                              "agentbox-web.rejected\n")
-        self.assertFalse(self.exists("etc/sudoers.d/agentbox-web"))
-        self.assertTrue(self.exists("etc/sudoers.d/agentbox-web.rejected"))
 
     def test_only_empty_disk_directories_lose_copy_on_write(self):
         self.write("var/lib/agentbox/vms/work-data.qcow2")
@@ -501,12 +513,11 @@ class InstalledTest(unittest.TestCase):
                              installed)
 
     def test_owners_and_modes(self):
-        """Everything root's and writable only by root; the two directories the services read
-        are their group's, and the sudoers rule readable only by root."""
+        """Everything root's and writable only by root; the directories the services read are
+        their group's."""
         for path, (owner, group, mode) in DIRECTORIES.items():
             self.assertIn(path, self.files)
             self.assertOwned(path, owner, group, mode)
-        self.assertOwned("/etc/sudoers.d/agentbox-web", "root", "root", 0o440)
         for path in self.files:
             st = os.lstat(path)
             if path not in DIRECTORIES:
@@ -534,56 +545,6 @@ class InstalledTest(unittest.TestCase):
             self.assertIn(user.pw_shell, ("/usr/sbin/nologin", "/sbin/nologin"), name)
         for name in groups:
             self.assertLess(grp.getgrnam(name).gr_gid, 1000, name)
-
-    def test_the_sudoers_rule_is_in_place_and_valid(self):
-        with open("/etc/sudoers.d/agentbox-web", encoding="utf-8") as f:
-            self.assertEqual(f.read(), read("rpm", "agentbox-web.sudoers"))
-        r = subprocess.run(["visudo", "-c"], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_sudo_lets_the_control_room_run_only_its_commands_first(self):
-        """The installed sudo itself, asked as root whether agentbox-web may run these arguments
-        (sudo -l -U exits 1 for a call the rules do not allow)."""
-        def allowed(*args):
-            r = subprocess.run(["sudo", "-n", "-l", "-U", "agentbox-web", "/usr/bin/agentbox", *args],
-                               capture_output=True, text=True, timeout=60)
-            self.assertIn(r.returncode, (0, 1), r.stderr)
-            return r.returncode == 0
-        for args in (["watch"], ["start", "--actor=Firefox/Linux (192.0.2.1)", "work", "--json"],
-                     ["allow", "--actor=x", "all", "a.example", "--note=a, b: c = d # e", "--json"],
-                     ["start setup"]):        # one argument: agentbox knows no such command
-            with self.subTest(args=args):
-                self.assertTrue(allowed(*args))
-        for args in (["setup"], ["status", "--json"], ["import", "work", "/etc"], ["--actor=x", "start", "work"],
-                     ["--actor=Firefox/Linux (192.0.2.1) start", "setup"], ["startx"], ["--version"]):
-            with self.subTest(args=args):
-                self.assertFalse(allowed(*args))
-
-    def test_a_rule_visudo_rejects_is_set_aside(self):
-        """The install scriptlet as rpm ran it, on a Host whose visudo rejects the rule: the rule
-        goes to agentbox-web.rejected (sudo skips names with a dot) and sudo's configuration
-        stays valid. The rule is put back afterwards."""
-        post = subprocess.run(["rpm", "-q", "--qf", "%{POSTIN}", "agentbox"], capture_output=True, text=True,
-                              check=True).stdout
-        rule = "/etc/sudoers.d/agentbox-web"
-        with tempfile.TemporaryDirectory() as fake:
-            with open(os.path.join(fake, "visudo"), "w") as f:
-                f.write("#!/bin/sh\nexit 1\n")
-            os.chmod(os.path.join(fake, "visudo"), 0o755)
-            try:
-                # $1 = 2: as on an update, so the scriptlet leaves /var/lib/agentbox alone
-                r = subprocess.run(["/bin/sh", "-c", post, "post", "2"], capture_output=True, text=True,
-                                   env={"PATH": fake + ":/usr/bin:/usr/sbin"})
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("set aside as agentbox-web.rejected", r.stderr)
-                self.assertFalse(os.path.exists(rule))
-                with open(rule + ".rejected", encoding="utf-8") as f:
-                    self.assertEqual(f.read(), read("rpm", "agentbox-web.sudoers"))
-                check = subprocess.run(["visudo", "-c"], capture_output=True, text=True)
-                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            finally:
-                if os.path.exists(rule + ".rejected"):
-                    os.replace(rule + ".rejected", rule)
 
     def test_the_license_is_installed(self):
         """Also where documentation is left out (tsflags=nodocs, as in this container)."""
@@ -622,7 +583,8 @@ class InstalledTest(unittest.TestCase):
         self.assertEqual(sorted(p for p in after if p.startswith("/etc/agentbox/")),
                          ["/etc/agentbox/claude", "/etc/agentbox/github", "/etc/agentbox/web"])
         self.assertEqual(sorted(p for p in after if p.startswith("/var/lib/agentbox/")),
-                         ["/var/lib/agentbox/images", "/var/lib/agentbox/vms"])
+                         ["/var/lib/agentbox/command-output", "/var/lib/agentbox/command-tmp",
+                          "/var/lib/agentbox/images", "/var/lib/agentbox/vms"])
         self.assertFalse(any(p.startswith(("/etc/systemd/system/", "/etc/firewalld/")) and before.get(p) != after[p]
                              for p in after))
 

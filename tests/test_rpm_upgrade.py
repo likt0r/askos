@@ -36,8 +36,9 @@ RECORDS = ("/etc/agentbox", "/var/lib/agentbox")      # the Host's records and s
 SYSTEMD = "/etc/systemd"
 PACKAGE_UNITS = sorted(n for n in os.listdir(os.path.join(REPO, "rpm", "units")) if n.endswith((".service", ".timer")))
 # on every update (%postun)
-RESTARTED = {"agentbox-web.service", "agentbox-alert-watch.service", "agentbox-allowlist-expire.timer",
-             "agentbox-container-image-cleanup.timer"}
+# (of the command helper only its service: its socket stays bound, and its running commands finish)
+RESTARTED = {"agentbox-web.service", "agentbox-command.service", "agentbox-alert-watch.service",
+             "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer"}
 # on an update that changes the proxy code (%posttrans): the proxies that run, at once
 PROXY_RESTART = ["systemctl", "try-restart", "agentbox-proxy-*.service"]
 PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that failed, for the next update
@@ -255,9 +256,6 @@ class RemovedTest(StepTest):
         # the directories that hold the Host's records stay with them
         left = sorted(p for p in lines("files-current") if os.path.lexists(p) and not p.startswith(RECORDS))
         self.assertEqual(left, [])
-        self.assertFalse(os.path.exists("/etc/sudoers.d/agentbox-web"))
-        check = subprocess.run(["visudo", "-c"], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_the_records_and_state_of_the_host_stay(self):
         self.assertRecordsUntouched()

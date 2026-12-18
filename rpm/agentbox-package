@@ -4,8 +4,6 @@
 # scriptlets decide from rpm's count whether it is an install, an update or a removal and call
 # one subcommand each:
 #
-#   sudoers-check           %post: the installed sudoers rule of the Control Room, set aside
-#                           when visudo rejects it
 #   nocow-directories       %post, install only: the VM disk directories without copy-on-write
 #   proxy-code-snapshot     %pre, update only: the hash of the proxy code being replaced
 #   proxy-code-restart      %posttrans: the proxies restarted when their code changed
@@ -16,7 +14,6 @@
 # new files) and never enables, starts or opens anything: its only systemctl calls are the
 # proxies' try-restart and daemon-reload (tests/test_rpm.py).
 
-rule=/etc/sudoers.d/agentbox-web
 disks="/var/lib/agentbox/images /var/lib/agentbox/vms"
 # the proxy code: the proxy, the classifier it loads and what of the package both import (the
 # package itself and the leaf modules; tests/test_list_records.py checks this list against their
@@ -34,15 +31,6 @@ generated="agentbox-proxy-*.socket agentbox-proxy-*.service agentbox-ghvm-*.sock
            agentbox-build@.service agentbox-versions.service agentbox-versions-fetch.service"
 
 case $1 in
-    sudoers-check)
-        # The rule is checked at build time; a Host whose sudo reads it differently keeps a
-        # working sudo: the rule is set aside (sudo skips names with a dot) and the Control
-        # Room cannot act until it is fixed.
-        if ! visudo -cqf "$rule"; then
-            mv -f "$rule" "$rule.rejected"
-            echo "agentbox: visudo rejects $rule, set aside as agentbox-web.rejected" >&2
-        fi
-        ;;
     nocow-directories)
         # VM disks without copy-on-write, which slows them down on btrfs; only for directories
         # that are still empty, as on a new Host
@@ -102,7 +90,7 @@ case $1 in
         fi
         ;;
     *)
-        echo "Usage: agentbox-package sudoers-check|nocow-directories|proxy-code-snapshot|proxy-code-restart|generated-units|forget-generated-units" >&2
+        echo "Usage: agentbox-package nocow-directories|proxy-code-snapshot|proxy-code-restart|generated-units|forget-generated-units" >&2
         exit 2
         ;;
 esac

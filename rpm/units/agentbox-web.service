@@ -1,16 +1,20 @@
 # The Control Room (rpm/agentbox.spec). Not enabled by installing: agentbox setup writes the
 # Host setup, the password and the certificate, then enables and starts it. The address
-# and port come from the Host setup (/etc/agentbox/host.json), not from this unit.
+# and port (1024 or higher) come from the Host setup (/etc/agentbox/host.json), not from this
+# unit. It runs agentbox through the command helper (agentbox-command.socket): without the
+# socket it still serves and answers helper_unavailable.
 [Unit]
 Description=Agent Box Control Room
-After=network-online.target
-Wants=network-online.target
+After=network-online.target agentbox-command.socket
+Wants=network-online.target agentbox-command.socket
 
 [Service]
 User=agentbox-web
 SupplementaryGroups=agentbox-journal
 ExecStart=/usr/libexec/agentbox-web
-# sudo needs new privileges, so no NoNewPrivileges; otherwise narrow
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

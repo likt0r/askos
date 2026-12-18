@@ -1,0 +1,24 @@
+# The command helper (agentbox/command_helper.py, ADR 0029): runs /usr/bin/agentbox as root for the
+# Control Room, one request per connection on agentbox-command.socket, which starts it. Its log is
+# a line per request and a second when the command ends: journalctl -u agentbox-command.
+[Unit]
+Description=Agent Box command helper
+Requires=agentbox-command.socket
+After=agentbox-command.socket
+
+[Service]
+ExecStart=/usr/libexec/agentbox-command
+# not agentbox-activity, the identifier of Activity's entries
+SyslogIdentifier=agentbox-command
+# A restart (an update) stops only the helper: the commands it started run on and finish, as a
+# create stopped halfway would leave half a VM. The new helper does not count them.
+KillMode=process
+# with systemd's start limit (5 starts in 10 s): past it the service and its socket stay failed
+# (the Control Room says helper_unavailable) until systemctl reset-failed and a start of the socket
+Restart=on-failure
+# what root agentbox ran under inside agentbox-web.service before; NoNewPrivileges only once a test
+# shows that SELinux still lets its children (virsh, nft, podman) work under it
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes

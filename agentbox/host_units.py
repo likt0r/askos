@@ -10,6 +10,8 @@ import re
 
 # shipped in the RPM
 WEB = "agentbox-web.service"                                      # the Control Room
+COMMAND_HELPER_SOCKET = "agentbox-command.socket"                 # command_helper.py, which it starts
+COMMAND_HELPER = "agentbox-command.service"
 ALERT_WATCH = "agentbox-alert-watch.service"                      # alert_watch.py
 VMNET = "agentbox-vmnet.service"                                  # loads the VM networks' rules
 EXPIRY = "agentbox-allowlist-expire.service"
@@ -26,7 +28,7 @@ VERSIONS_FETCH = "agentbox-versions-fetch.service"                # its fetch, a
 MAINTENANCE = "agentbox-maintenance.service"
 MAINTENANCE_TIMER = "agentbox-maintenance.timer"                  # the Maintenance window
 
-SHIPPED = (WEB, ALERT_WATCH, VMNET, EXPIRY, EXPIRY_TIMER, CONTAINER_IMAGE_CLEANUP, CONTAINER_IMAGE_CLEANUP_TIMER)
+SHIPPED = (WEB, COMMAND_HELPER_SOCKET, COMMAND_HELPER, ALERT_WATCH, VMNET, EXPIRY, EXPIRY_TIMER, CONTAINER_IMAGE_CLEANUP, CONTAINER_IMAGE_CLEANUP_TIMER)
 GENERATED = (FEEDS, FEEDS_TIMER, BUILD, VERSIONS, VERSIONS_FETCH, MAINTENANCE, MAINTENANCE_TIMER)
 
 
