@@ -117,13 +117,17 @@ flowchart LR
   different home network never reaches another setup's Control Room port. The table is empty only while
   the recorded Host setup is Local-only and nothing is noted.
   A small **Adapter** tells the active Host firewall what these rules accept: the VM services
-  on the VM bridges, and in Network mode the home network on those ports. It carries no
+  on the VM bridges, in Network mode the home network on those ports, and the build network's
+  DHCP, DNS and forwarding on its bridge. It carries no
   security rule of its own. For firewalld it writes the rich rules (accepts and rejects) of
   `agentbox/firewall.py` into the zone of the interface that holds the bind address, or the
   default zone when no zone names it; when firewalld is enabled but stopped it uses
   `firewall-offline-cmd`. For an active ufw it writes `allow` rules for the same sources and
-  ports; an inactive ufw gets none. With no Host firewall it calls nothing, and with one it
-  cannot read it changes nothing and says so.
+  ports, and for the build network's bridge `aboxbuild` its DHCP and DNS openings and a `route
+  allow` for its NAT egress; an inactive ufw gets none. With no Host firewall it calls nothing,
+  and with one it cannot read it changes nothing and says so.
+  The build network's openings are noted like the home network's and taken back when the
+  network goes (`build_vm` off).
   `agentbox setup` notes a new Host setup, the Adapter openings it is about to add and those
   of a replaced Host setup that the new one does not need before it writes and loads the
   table and only then lets the Adapter open them. It writes and loads the table at the early
@@ -637,11 +641,15 @@ flowchart LR
   reach the Host only for DHCP (to `10.77.0.1` or broadcast) and DNS on `10.77.0.1`, drop what it sends over IPv6 or to
   private, shared, link-local, loopback, multicast and reserved addresses (the home network,
   the VMs, every address of the Host), and forward nothing to a build VM that it did not ask
-  for. Its bridge is outside the `abox-*` names of the VM networks' rules. A build VM's start
+  for. Its bridge is outside the `abox-*` names of the VM networks' rules. With an active ufw
+  the Adapter lets the bridge's DHCP and DNS reach the Host and lets ufw forward from it
+  (`route allow`); what a build VM reaches is still the build network's chains' to decide,
+  since their drop comes first. A build VM's start
   defines and starts the network when it is not there and refuses one of that name that is not
   it (another bridge, more than its one IPv4 address `10.77.0.1/24`, no NAT); no VM can be named
   `build`. It exists only while the Setting `build_vm` is on: `regenerate` (also after
-  `set-settings`) removes it while it is off, once no Build or count holds the run lock.
+  `set-settings`) removes it while it is off, once no Build or count holds the run lock, and
+  takes the ufw openings back with it.
 - Containers in a VM are behind the same limits. They run on rootless Podman: `docker` is
   Podman under that name, and `podman compose` and `docker compose` run Docker Compose, which
   builds and starts containers through the agent's Podman socket. `guest-setup` writes the
@@ -1421,6 +1429,9 @@ Host after every Build
     removes it while `build_vm` is off, but not while the run lock is held (a Build or a count may
     still use it; the next `regenerate` removes it). It is best effort: when libvirt fails there,
     `set-settings` and `regenerate` say so and fail nothing, and the next one tries again.
+    With an active ufw, the Adapter opens the build network's DHCP and DNS on the bridge and
+    lets ufw forward from it (`route allow`), noted like the home network's openings and taken
+    back with the network; the build network's own chains still decide what a build VM reaches.
 - What the Base image downloads, it downloads inside the Build container, where Fedora's
   packages, the npm tools and Orca are chosen, fetched and checked; no root process on the
   Host parses what the internet answers (#113). Orca comes from its GitHub release
@@ -2170,9 +2181,10 @@ capabilities) and does the Host steps, in this order
     plus everything noted and loaded; only then does the Adapter add its openings.
 15. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
     definitions from the VM registry. It writes and loads `ports.nft` from the recorded Host
-    setup plus everything noted, and adds the Adapter's SSH openings, before it writes any
-    socket unit. It loads the VM network rules before it brings up a VM network, so steps 6
-    and 7 and the rules are in place before any VM can start.
+    setup plus everything noted, adds the Adapter's SSH openings and, while `build_vm` is on,
+    the build network's ufw openings, before it writes any socket unit. It loads the VM network
+    rules before it brings up a VM network, so steps 6 and 7 and the rules are in place before
+    any VM can start.
 16. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
     running sockets with group and mode of the drop-in, in place; the proxies and the Control
     Room restart when a socket's group changed, and in the next run when that restart failed
@@ -2534,7 +2546,9 @@ laptops.
   `flush ruleset`, removes the Own table at boot after the sockets already listen, until it is
   loaded again, and a connection opened in that window stays accepted as established until it
   closes: `port_rules_not_loaded` is the only detection, and the next setup, `regenerate` or
-  `set-ssh` repairs it.
+  `set-ssh` repairs it. A drop-in for it (`rpm/nftables.service.d/agentbox.conf`, shipped by
+  the Ubuntu package, #317) reloads `agentbox-ports.service` and restarts
+  `agentbox-vmnet.service` after it starts, reloads or stops, which closes that window.
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,
