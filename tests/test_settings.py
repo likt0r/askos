@@ -219,6 +219,21 @@ class BuildVmTest(SettingsTest):
         self.assertEqual(self.stored(), {})
         self.assertEqual(json.loads(self.ok("status", "--json")).get("host_warnings"), None)
 
+    def test_on_ubuntu_off_is_refused_while_true_and_default_work(self):
+        """ADR 0031: Builds run only in build VMs on Ubuntu, so root cannot turn them off either."""
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.write(self.SETTINGS, '{"build_vm": false}')     # by hand or copied from another Host
+        self.assertIn("on Ubuntu Builds run only in build VMs", self.refused("set-settings", "build_vm=false"))
+        self.assertEqual(self.stored(), {"build_vm": False})      # nothing changed
+        self.assertIn("on Ubuntu Builds run only in build VMs",
+                      self.refused("set-settings", "build_vm=false", "reset_age_days=10"))
+        self.assertEqual(self.stored(), {"build_vm": False})      # the other change is not saved either
+        self.ok("set-settings", "build_vm=true")
+        self.assertEqual(self.stored(), {"build_vm": True})
+        self.ok("set-settings", "build_vm=default")
+        self.assertEqual(self.stored(), {})
+        self.assertTrue(self.settings()["build_vm"])
+
 
 class SetTest(SettingsTest):
     def test_saves_and_shows_the_values(self):

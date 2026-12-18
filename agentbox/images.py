@@ -910,10 +910,11 @@ def _run(target, actor, say):
         work = os.path.join(paths.IMAGES, f".build-source-{build_record.stamp()}")
         os.makedirs(work)
         try:
-            step, way = "source", None       # None: the Settings could not be read
+            step, way, setting = "source", None, None       # None: the Settings could not be read
             try:
                 values = settings.load()
-                way = build_ways.of(values["build_vm"])      # once per run: every Build of it goes this way
+                setting = values["build_vm"]
+                way = build_ways.of(values["build_vm"], paths.DISTRIBUTION)   # once per run: every Build of it goes this way
                 step = "pins"
                 pins = _pins(target in ("all", BASE) or BASE in (wanted or []), way, say)
                 step = "source"
@@ -926,9 +927,10 @@ def _run(target, actor, say):
                 build = build_record.stamp()
                 build_record.save(build_record.new(image, build, status="failed", step=step, started=started,
                                                    finished=int(time.time()), unit=unit(target), actor=actor,
-                                                   build_vm=None if way is None else way.setting,
+                                                   build_vm=setting,
                                                    error=f.message))
                 head = "No checked build VM image" if f.error == "build_vm_no_image" else \
+                    "No way to build" if f.error == "build_vm_required" else \
                     "Pinned images missing" if step == "pins" else "No sources"
                 say(f"== {head}: {f.message}")
                 say(f"The previous Build stays in use ({current(image) or 'none'})")

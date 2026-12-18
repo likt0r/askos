@@ -393,6 +393,21 @@ class CallerTest(ActivityTest):
                     self.assertNotIn("build_vm", {k for k, v in json.load(f).items() if v is False})
                 self.run_agentbox("set-settings", "build_vm=false")
 
+    def test_on_ubuntu_the_control_rooms_refusal_stays_and_root_cannot_turn_them_off(self):
+        """ADR 0031: setting_cli_only comes first for the Control Room's calls, as before; on
+        the CLI the Ubuntu refusal takes over, also for root."""
+        with open(self.path("etc/os-release"), "w") as f:
+            f.write('ID=ubuntu\nVERSION_ID="26.04"\n')
+        settings_file = self.path("etc/agentbox/settings.json")
+        code, out, err = self.through_helper("set-settings", f"--actor={FIREFOX}", "build_vm=false", "--json")
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertEqual(json.loads(err.strip().splitlines()[-1])["error"], "setting_cli_only")
+        code, out, err = self.run_agentbox("set-settings", "build_vm=false", "--json")
+        self.assertEqual((code, out), (1, ""), err)
+        said = json.loads(err.strip().splitlines()[-1])
+        self.assertEqual((said["error"], said["params"]), ("build_vm_required", {"setting": "build_vm"}))
+        self.assertFalse(os.path.exists(settings_file))
+
     def test_the_control_rooms_commands_run_and_their_activity_is_trusted(self):
         code, out, err = self.through_helper("allow", f"--actor={FIREFOX}", "work", "a.example", "--note=--force",
                                              "--json")

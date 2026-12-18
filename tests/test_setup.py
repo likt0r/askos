@@ -868,6 +868,55 @@ class BuildVmStepTest(SetupTest):
                 code, out, err = self.run_agentbox("status", "--json")
                 self.assertEqual([w["code"] for w in json.loads(out)["host_warnings"]], ["builds_on_host"])
 
+    def ubuntu(self):
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+
+    def test_on_ubuntu_an_unfit_host_writes_nothing_and_warns_with_the_reason(self):
+        """ADR 0031: on Ubuntu Builds run only in build VMs, so setup never writes build_vm
+        there; an unfit Host is warned about instead."""
+        for case, said in (("kvm", "the Host has no KVM (/dev/kvm)"),
+                           ("memory", "the Host has 11.4 GiB of memory, build VMs need a Host of 16 GiB"),
+                           ("unknown", "the Host's memory cannot be read (/proc/meminfo)")):
+            with self.subTest(case=case):
+                if self.stored() is not None:
+                    os.remove(self.path("etc/agentbox/settings.json"))
+                self.ubuntu()
+                self.write("dev/kvm", "")
+                self.write("proc/meminfo", "MemTotal:       12000000 kB\n" if case == "memory"
+                           else "MemTotal:       32768000 kB\n")
+                if case == "kvm":
+                    os.remove(self.path("dev/kvm"))
+                if case == "unknown":
+                    os.remove(self.path("proc/meminfo"))
+                first = not os.path.exists(self.path("etc/agentbox/host.json"))
+                out = self.ok(*(["--password-file", self.password_file] if first else []), "--json")
+                self.assertEqual(self.step(out), [])
+                self.assertIsNone(self.stored())
+                self.assertIn(f"Builds will fail: {said}; on Ubuntu Builds run only in build VMs",
+                              json.loads(out)["warnings"])
+
+    def test_on_ubuntu_a_stored_off_warns_that_builds_fail(self):
+        self.ubuntu()
+        os.makedirs(self.path("etc/agentbox"), exist_ok=True)
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": False}))
+        first = not os.path.exists(self.path("etc/agentbox/host.json"))
+        out = self.ok(*(["--password-file", self.password_file] if first else []), "--json")
+        self.assertEqual(self.step(out), [])
+        self.assertEqual(self.stored(), {"build_vm": False})
+        self.assertIn("build_vm is off, as stored: Builds fail until it is on (sudo agentbox set-settings "
+                      "build_vm=true): on Ubuntu Builds run only in build VMs", json.loads(out)["warnings"])
+
+    def test_on_ubuntu_a_stored_on_on_an_unfit_host_is_warned_about(self):
+        self.ubuntu()
+        os.remove(self.path("dev/kvm"))
+        os.makedirs(self.path("etc/agentbox"), exist_ok=True)
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": True}))
+        first = not os.path.exists(self.path("etc/agentbox/host.json"))
+        out = self.ok(*(["--password-file", self.password_file] if first else []), "--json")
+        self.assertEqual(self.stored(), {"build_vm": True})
+        self.assertIn("Builds will fail: the Host has no KVM (/dev/kvm); on Ubuntu Builds run only in build VMs",
+                      json.loads(out)["warnings"])
+
     def test_a_stored_value_is_never_changed(self):
         os.remove(self.path("dev/kvm"))         # a Host that could not run them keeps an owner's on, too
         for stored, warned in ((True, []), (False, ["build_vm is off, as stored: Builds run as root on the Host "

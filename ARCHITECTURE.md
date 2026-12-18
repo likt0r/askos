@@ -32,7 +32,9 @@ access its work needs, so that what goes wrong in one VM stays in it. It is buil
    Feeds), keeps those with strong Signals blocked, raises an Alert and pauses the VM
    ([Detection](#detection)). In the Build of an Image only the package minimum age and the pins
    stand against such code, and it runs in throwaway build VMs there, or as root on the Host
-   while the Setting `build_vm` is off ([Agent Box's own code](#agent-boxs-own-code)).
+   while the Setting `build_vm` is off (on Fedora only: on Ubuntu Builds run only in build
+   VMs, [ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md))
+   ([Agent Box's own code](#agent-boxs-own-code)).
 5. **Credentials leaked by accident.** A token ends up in a commit, a log, an issue or a web
    page. What a VM holds is narrow and, where it can be, short-lived.
 
@@ -1262,11 +1264,14 @@ Host after every Build
 - **The build VMs** (#144, [ADR 0025](docs/adr/0025-builds-run-in-a-throwaway-build-vm.md),
   `agentbox/build_vm_run.py`) run a Build instead of the Host: two per Build, one after the
   other. Builds run in them while the Setting `build_vm` is on, its built-in default
-  ([Settings](#settings)); with it off they run on the Host as described above. A Build run
+  ([Settings](#settings)); with it off they run on the Host as described above, except on
+  Ubuntu, where they run only in build VMs
+  ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)): a stored off fails
+  a Build with `build_vm_required`, where the way is chosen. A Build run
   reads it once at its start, like the other Settings it takes, so a change applies from the
   next run, and its record keeps it (`build_vm`, also in `GET /images`). Turning it off is root's
-  on the CLI only (`sudo agentbox set-settings build_vm=false`): the Control Room shows it and
-  turns it on, never off. The first, online, runs `podman build` and hands out an image archive;
+  on the CLI only (`sudo agentbox set-settings build_vm=false`), on Ubuntu nobody's: the
+  Control Room shows it and turns it on, never off. The first, online, runs `podman build` and hands out an image archive;
   the Host imports it and checks it; only then the second, offline, makes the disk from the image
   the Host checked, and the Host takes that disk only as a new file of its own. Such a Build
   records the steps `build` (the first build VM), `import`, `check`, `disk` (the second build VM
@@ -1392,7 +1397,8 @@ Host after every Build
     for a missing pin, and fails at the step `pins` (`build_vm_no_image`) when there is still
     none.
   - **The package count**: with `build_vm` on, the version check's daily count of Fedora package
-    updates runs in a build VM of its own, never on the Host: online like the first build VM of
+    updates runs in a build VM of its own, never on the Host (on Ubuntu with the Setting
+    off the count fails with `build_vm_required`, ADR 0031): online like the first build VM of
     a Build, with the Image's current Build handed in under its own name, it runs `dnf -q
     check-update` in a container from it as the Host would (no capabilities, `no-new-privileges`,
     a read-only root) and hands out what dnf wrote, `check-update.txt` (at most 1 MiB, in an
@@ -1963,16 +1969,22 @@ only the known keys, and so cannot change the password, the home network or the 
 are not Settings.
 `build_vm` (on by default, [ADR 0025](docs/adr/0025-builds-run-in-a-throwaway-build-vm.md)):
 Builds and the version check's package count run in throwaway build VMs
-([Images and Builds](#images-and-builds)); off, as root on the Host. `agentbox setup` writes it
-off on a Host without KVM or with less than 16 GiB of memory, while no value is stored
-([Setting a Host up](#setting-a-host-up)). Only root on the CLI turns it off: the Control Room
+([Images and Builds](#images-and-builds)); off, as root on the Host, except on Ubuntu, where
+Builds run only in build VMs
+([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)) and a stored off
+fails them with `build_vm_required`. `agentbox setup` writes it
+off on a Fedora Host without KVM or with less than 16 GiB of memory, while no value is stored,
+and never on Ubuntu, where it warns instead ([Setting a Host up](#setting-a-host-up)). Only
+root on the CLI turns it off, and on Ubuntu nobody does (`set-settings build_vm=false` refuses
+with `409 build_vm_required`): the Control Room
 may turn it on, but its `PATCH` refuses `false` (`409 setting_cli_only`), and `agentbox
 set-settings` itself refuses it when the command helper runs it for the Control Room, so a stolen session
 cannot make the next Build, a Recipe's included, run as root on the Host. While it is off,
 `agentbox status` (`host_warnings` with `--json`, and in text after the table) and the
-`services` event's `warnings` carry `builds_on_host`, and the Control Room's System page shows
+`services` event's `warnings` carry `builds_on_host` on Fedora, and the Control Room's System page shows
 a lasting notice that Builds run as root on the Host, with the command that turns the build VMs
-on; it goes only when the Setting is on. Changing Settings is recorded in Activity as kind `settings`. A
+on; it goes only when the Setting is on. On Ubuntu they carry `build_vm_required` instead:
+Builds fail there rather than run on the Host. Changing Settings is recorded in Activity as kind `settings`. A
 `settings.json` that still holds `reset_time` (from before the Maintenance window) reads as
 `maintenance_time` two hours before it, when the version check ran, and `rebuild_time` is
 ignored; the next write leaves both out, and `set-settings` refuses them as unknown.
@@ -2139,10 +2151,15 @@ capabilities) and does the Host steps, in this order
 12. **Build VMs**: while the Settings hold no `build_vm`, a Host without KVM (`/dev/kvm`) or
     with less than 16 GiB of memory (`MemTotal` below 15 GiB: a machine of 16 GiB shows less,
     what firmware and the kernel keep; also when it cannot be read) gets `build_vm: false`
-    written, and setup says why and that Builds run as root on the Host; any other Host keeps
-    the built-in default, on, and setup changes nothing. A stored value is never changed; a
-    stored off is a warning on every run (see [Settings](#settings)). Before `regenerate`, which removes the
-    build VMs' network while it is off.
+    written on Fedora, and setup says why and that Builds run as root on the Host; on Ubuntu
+    setup writes nothing there
+    ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)) and warns that
+    Builds will fail for that reason, since Builds run only in build VMs on Ubuntu. Any other
+    Host keeps the built-in default, on, and setup changes nothing. A stored value is never
+    changed; a stored off is a warning on every run (see [Settings](#settings)), on Ubuntu that
+    Builds fail until it is on, with the command that turns it on; on Ubuntu a stored on on a
+    Host without what build VMs need is warned about as well. Before `regenerate`, which
+    removes the build VMs' network while it is off.
 13. **Certificate and password** of the Control Room: the certificate unless there is one; the
     password, a new one only with `--new-password` (see below).
 14. **Firewall for the home network**: in Network mode, before any port listens on every
@@ -2593,7 +2610,8 @@ laptops.
   and so the VMs reset onto it (behind their Allowlists), and the online build VM can send out
   what it holds: the Release's files, the Recipe, the images handed in, no credential. A stolen
   Control Room session cannot turn `build_vm` off.
-  **With `build_vm` off** (setup's choice on a Host without KVM or 16 GiB of memory, or root's),
+  **With `build_vm` off** (setup's choice on a Fedora Host without KVM or 16 GiB of memory, or
+  root's there; on Ubuntu Builds run only in build VMs, ADR 0031),
   Builds run as root on the Host, and `agentbox status` and the System page say so for as long
   as it is off: the code runs in a rootful container on the Host, and a container escape there
   is root on the Host, which ADR 0002 keeps agents away

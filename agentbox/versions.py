@@ -605,6 +605,9 @@ def check(say, count=True):
 
 def _check(say, count=True):
     from . import images            # images records the versions of a Build with this module
+    # once per check: every count goes this way; first, so that a Setting refused on this Host
+    # (build_vm off on Ubuntu) fails the check before it fetches or pulls anything
+    way = build_ways.of(settings.load()["build_vm"], paths.DISTRIBUTION)
     now = time.time()
     found = fetched(now)
     days = found["package_min_age_days"]
@@ -621,7 +624,6 @@ def _check(say, count=True):
     if not count:
         rec["packages"] = (load() or {}).get("packages") or {}
         say("Package updates: not counted while a Build runs; the counts of the check before stay")
-    way = build_ways.of(settings.load()["build_vm"])      # once per check: every count goes this way
     # everything but the new counts is saved before the counts start (the previous counts stay in
     # it): a count can take long (a build VM boots) and must not cost the rest if the service's
     # time runs out or it is killed meanwhile

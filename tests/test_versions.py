@@ -384,6 +384,22 @@ class CheckTest(VersionsTest):
         self.assertEqual(self.record()["packages"], {})
         self.assertEqual(self.podman("run"), [])
 
+    def test_on_ubuntu_a_stored_off_fails_the_count_and_never_runs_it_on_the_host(self):
+        """ADR 0031: on Ubuntu the count runs only in a build VM, so a stored off fails it with
+        build_vm_required instead of counting in a container on the Host."""
+        self.built()
+        code, out, err = self.run_agentbox("fetch-versions")
+        self.assertEqual(code, 0, err)
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.forget_calls()
+        self.assertFalse(os.path.exists(self.path(VERSIONS)))
+        code, out, err = self.run_agentbox("check-versions", "--json")
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertFalse(os.path.exists(self.path(VERSIONS)))     # it failed first: nothing fetched, nothing saved
+        self.assertEqual([c for c in self.calls() if c["cmd"] in ("skopeo", "podman")], [])
+        self.assertEqual(json.loads(err.strip().splitlines()[-1])["error"], "build_vm_required")
+        self.assertEqual([c for c in self.podman("run") if "dnf" in c["argv"]], [])
+
     def test_a_build_never_waits_for_the_count_and_may_end_it(self):
         self.built()
         old = self.newest()["build"]

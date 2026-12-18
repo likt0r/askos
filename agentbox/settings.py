@@ -12,7 +12,7 @@ all of them, saves nothing when one is invalid, and otherwise saves and applies 
 depends on them (generate.apply: timers, journald retention) without a restart by
 hand. The Control Room password, the home network and the ports are not settings. The Control
 Room changes every Setting, but turns build_vm only on (CONTROL_ROOM_OFF): off is root's on the
-CLI at the Host.
+CLI at the Host, and on Ubuntu nobody's, since Builds run only in build VMs there (ADR 0031).
 
 maintenance_time (#49) replaced reset_time and rebuild_time: a file that still holds
 reset_time reads as maintenance_time two hours before it (when the version check ran), and
@@ -143,9 +143,9 @@ SPEC = {
     "feed_interval_hours": Setting(12, _int(1, 168)),
     "package_min_age_days": Setting(2, _int(1, 30), BUILD),
     # ADR 0025: Builds and the version check's package count run in throwaway build VMs
-    # (build_vm_run.py); off, as root on the Host. agentbox setup writes false on a Host without
-    # the memory or KVM for them (hoststeps.build_vms); only root on the CLI turns it off
-    # (CONTROL_ROOM_OFF), never the Control Room
+    # (build_vm_run.py); off, as root on the Host. agentbox setup writes false on a Fedora Host
+    # without the memory or KVM for them (hoststeps.build_vms); only root on the CLI turns it off
+    # (CONTROL_ROOM_OFF), never the Control Room, and on Ubuntu nobody does (ADR 0031)
     "build_vm": Setting(True, _bool(), BUILD),
     # #114: the version check of the Maintenance window starts a Build of every Image with an
     # update, and its Reset check also resets idle VMs whose Image has a newer Build
@@ -308,6 +308,17 @@ def refuse_off_from_control_room(changes):
                 f"(sudo agentbox set-settings {key}=false)", error="setting_cli_only", setting=key)
 
 
+def refuse_build_vm_off_on_ubuntu(changes):
+    """On Ubuntu Builds run only in build VMs (ADR 0031): no change turns build_vm off there,
+    also not as root on the CLI. After the Control Room's refusal (setting_cli_only), before
+    anything is saved."""
+    if paths.DISTRIBUTION != "ubuntu":
+        return
+    for key in CONTROL_ROOM_OFF:
+        if key in changes and changes[key] != RESET and check(key, changes[key]) is False:
+            die("on Ubuntu Builds run only in build VMs", error="build_vm_required", setting=key)
+
+
 def _set(parsed):
     """agentbox set-settings KEY=VALUE... [--json]  (VALUE `default`: back to the default)"""
     changes = {}
@@ -319,6 +330,7 @@ def _set(parsed):
             die(f"{clean(key, False)[:60]} given twice", error="invalid_argument")
         changes[key] = value
     refuse_off_from_control_room(changes)
+    refuse_build_vm_off_on_ubuntu(changes)
     from . import generate     # generate imports activity, which imports this module
     with state_files.locked(paths.REGISTRY):
         generate.ports_free()      # what apply() would stop on stops the change before it is saved

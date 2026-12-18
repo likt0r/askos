@@ -226,6 +226,10 @@ export default {
           title: 'The Host firewall cannot be read',
           description: 'Agent Box could not read the Host firewall state, so it changed nothing. Check the firewall and run sudo agentbox regenerate on the Host.',
         },
+        build_vm_required: {
+          title: 'Builds fail while Build VMs are off',
+          description: 'On Ubuntu Builds run only in build VMs, so the setting Build VMs cannot be off there. Turn it on in the Settings, or run sudo agentbox set-settings build_vm=true on the Host.',
+        },
         qemu_files_group_shared: {
           title: 'The group that reads QEMU\'s files is shared',
           description: 'Only QEMU\'s user may be in the group that reads its fw_cfg files, the SSH host key and a build VM\'s socket. Remove the other members, and give no other user that group as primary group.',
