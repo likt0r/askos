@@ -5,11 +5,12 @@ Environment: FAKE_DIR (calls in calls.jsonl, state in ufw.json, scenario.json).
 
 scenario.json:
   ufw_active       whether `ufw status` starts active (default false)
-  ufw_rules        initial rules, as shlex-joined strings beginning with "allow"
+  ufw_rules        initial rules, as shlex-joined strings beginning with "allow" or "route allow"
   ufw_status_error make `ufw status` fail
   ufw_status_raw   print this status verbatim instead of rendering the rules
 
-Only the status, allow and delete forms used by agentbox.host_firewall are implemented.
+Only the status, allow, route allow and their delete forms that agentbox.host_firewall uses are
+implemented, in ufw's grammar.
 """
 import fcntl
 import json
@@ -90,14 +91,16 @@ with open(os.path.join(DIR, "ufw.lock"), "a") as lock:
             sys.exit(1)
         status(state)
         sys.exit(0)
-    deleting = argv[:1] == ["delete"]
-    words = argv[1:] if deleting else argv
-    routed = words[:1] == ["route"]
-    action = words[1:2] if routed else words[:1]
-    if not action or action[0] != "allow":
-        print(f"ufw (fake): unsupported: {argv}", file=sys.stderr)
+    # ufw 0.36's grammar (ufw(8)): `ufw [delete] allow ...` and `ufw route [delete] allow ...`;
+    # `ufw delete route ...` is not a command, ufw refuses it
+    routed = argv[:1] == ["route"]
+    words = argv[1:] if routed else argv
+    deleting = words[:1] == ["delete"]
+    words = words[1:] if deleting else words
+    if words[:1] != ["allow"]:
+        print(f"ERROR: Invalid syntax (fake ufw: unsupported {argv})", file=sys.stderr)
         sys.exit(1)
-    rule = shlex.join(words)
+    rule = shlex.join(["route", *words] if routed else words)
     if deleting:
         if rule not in state["rules"]:
             print("Could not delete non-existent rule")       # as ufw says it: exit 0

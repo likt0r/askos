@@ -647,8 +647,12 @@ class BuildPortsTest(AdapterTest):
         build = self.planned(found)
         host_firewall.note(setups=[NETWORK], openings=home + build)
         host_firewall.apply(home + build, found=found)
+        self.clear_calls()
         changed = host_firewall.take_back_build()
         self.assertEqual(len(changed), len(build))
+        # as ufw(8) writes them: `ufw delete allow ...`, but `ufw route delete allow ...`
+        self.assertEqual([c["argv"][:3] for c in self.calls("ufw")],
+                         [["delete", "allow", "in"]] * 3 + [["route", "delete", "allow"]])
         self.assertEqual(self.state("ufw")["rules"], [i["rule"] for i in home])
         noted = host_firewall.read_noted()
         self.assertEqual(noted["setups"], [NETWORK])

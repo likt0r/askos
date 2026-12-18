@@ -603,7 +603,9 @@ def _add_ufw(items):
 def _remove_ufw(items):
     changed = []
     for item in items:
-        argv = ["ufw", "delete", *_ufw_words(item["rule"])]
+        words = _ufw_words(item["rule"])
+        # ufw(8): `ufw delete allow ...`, but a route rule is `ufw route delete allow ...`
+        argv = ["ufw", "route", "delete", *words[1:]] if words[:1] == ["route"] else ["ufw", "delete", *words]
         r = _run(argv, ok=None)
         if "non-existent" in (r.stdout + r.stderr).lower():     # ufw says so, with exit 0 or 1
             continue
