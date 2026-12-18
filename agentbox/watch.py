@@ -19,7 +19,7 @@ Each line is {"event": <name>, "time": <ISO time>, "data": {...}}:
   github-token the token service issued, refused or failed a GitHub token
   build        a Build's record changed (started, next step, done, failed, rejected)
   build-log    new lines in a running Build's journal, gathered for a moment
-  host-reboot  whether updates need a Host reboot (dnf needs-restarting), checked rarely
+  host-reboot  whether updates need a Host reboot (dnf needs-restarting on Fedora, /var/run/reboot-required on Ubuntu), checked rarely
 
 VM state comes from polling (every few seconds, agents less often), not from libvirt's
 events: the object also holds what libvirt does not know (agents, devices on the Orca

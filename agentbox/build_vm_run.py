@@ -34,8 +34,8 @@ A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "buil
            sparse image file BUILD_VM/out-<id>.img (root, 0600), loop-mounted nosuid,nodev,noexec,
            its root USER's (0700) while the VM runs; served as the virtiofs tag OUT_TAG by a
            virtiofsd Agent Box starts, not libvirt's (which runs as root): a transient unit
-           (systemd-run) of USER, whose listening socket systemd makes (root:qemu 0660, in
-           RUN/<id>, root:qemu 0770) and hands it as fd 3, so root never touches a file USER
+           (systemd-run) of USER, whose listening socket systemd makes (root and the group that reads QEMU's files, 0660, in
+           RUN/<id>, the same group, 0770) and hands it as fd 3, so root never touches a file USER
            could replace; in its own sandbox (namespace) as the root of a user namespace that
            maps only USER, every guest uid and gid squashed onto it, so every file the VM
            writes is USER's on the Host whatever uid or setuid bit the VM gives it

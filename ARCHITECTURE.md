@@ -2244,8 +2244,8 @@ every boot; the command helper's temporary files and output files lie in
 `/var/lib/agentbox/command-tmp` and `/var/lib/agentbox/command-output` (`COMMAND_TMP`,
 `COMMAND_OUTPUT`, root's, `0700`; what a command left in `command-tmp` goes after 10 days). The
 files QEMU reads for a VM when it starts lie under
-`/var/lib/agentbox` too, one directory for each fw_cfg entry, `root:qemu` with mode 0750 and
-the file in it mode 0640: `vm-env/<vm>.env` (the VM variables), `vm-secrets/<vm>.secrets` (the
+`/var/lib/agentbox` too, one directory for each fw_cfg entry, owned by `root` and the group that reads QEMU's files
+(`qemu` on Fedora, `agentbox-qemu` on Ubuntu) with mode 0750, and the file in it mode 0640: `vm-env/<vm>.env` (the VM variables), `vm-secrets/<vm>.secrets` (the
 values of the VM secrets), `vm-claude/<vm>.placeholder` (the Claude placeholder) and
 `vm-ssh/<vm>.ssh` (SSH access) ([VMs](#vms)). The one such file under `/etc/agentbox` is the
 SSH host key, `secrets/ssh-host-key-<vm>`, with the same owner, group and modes.

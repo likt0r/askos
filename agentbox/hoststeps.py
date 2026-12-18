@@ -423,7 +423,8 @@ def _apparmor_warnings():
         return [{"code": "apparmor_not_confining",
                  "message": "AppArmor is not enabled, so nothing separates one VM's QEMU from another's: "
                             "enable it (apparmor=1 security=apparmor on the kernel command line)"}]
-    if "apparmor" not in virsh.secmodels():
+    models = virsh.secmodels()
+    if models is not None and "apparmor" not in models:   # libvirt not answering says nothing about its models
         return [{"code": "apparmor_not_confining",
                  "message": "libvirt does not confine QEMU with AppArmor, so nothing separates one VM's QEMU "
                             "from another's: set security_driver = \"apparmor\" in /etc/libvirt/qemu.conf"}]
@@ -437,12 +438,15 @@ def qemu_files_warnings():
     facts = hostfacts.of(paths.DISTRIBUTION)
     user, group = facts["qemu_user"], facts["qemu_files_group"]
     found = []
-    gid, members = _account_group(group)
-    others = sorted(members - {user})
-    primary = []
-    if gid is not None:
-        primary = sorted(row[0] for row in _getent("passwd")
-                         if len(row) > 3 and row[3] == str(gid) and row[0] != user)
+    try:
+        gid, members = _account_group(group)
+        others = sorted(members - {user})
+        primary = []
+        if gid is not None:
+            primary = sorted(row[0] for row in _getent("passwd")
+                             if len(row) > 3 and row[3] == str(gid) and row[0] != user)
+    except Fail:                  # getent cannot tell: the guard says nothing, status still works
+        others = primary = []
     if others or primary:
         shared = []
         if others:

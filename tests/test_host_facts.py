@@ -12,6 +12,7 @@ import grp
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,8 @@ from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from agentbox import build_vm_run, digests, generate, hostfacts, hoststeps, lifecycle, maintenance, paths  # noqa: E402
+from agentbox import build_vm_run, digests, generate, hostfacts, hoststeps, lifecycle, maintenance, paths, watch  # noqa: E402
+from agentbox.errors import Fail  # noqa: E402
 
 QEMU_UID, QEMU_GID = 107, 107
 KVM_GID, FILES_GID = 108, 109
@@ -88,6 +90,29 @@ class OwnershipTest(unittest.TestCase):
                 # the directory (owner root) then the file (its owner left as it is)
                 self.assertEqual(self.chowned, [(0, gid), (-1, gid)])
 
+    def test_the_ssh_host_key_and_the_data_disk_get_it_too(self):
+        if not shutil.which("openssl"):
+            self.skipTest("openssl is not installed")
+        for distribution, gid in (("ubuntu", FILES_GID), ("fedora", QEMU_GID)):
+            home = os.path.join(self.tmp.name, "key-" + distribution)
+            key = os.path.join(home, "work.ssh-host-key")
+            with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution), \
+                    mock.patch.object(generate.footprint, "ssh_host_key_file", lambda name: key), \
+                    mock.patch.object(generate.footprint, "ssh_host_key_public_file", lambda name: key + ".pub"):
+                self.chowned.clear()
+                generate.ssh_host_key({"name": "work"})
+                self.assertTrue(self.chowned)
+                self.assertEqual({g for _, g in self.chowned}, {gid})
+                self.assertEqual(os.stat(key).st_mode & 0o777, 0o640)
+        for distribution, user, gid in (("ubuntu", 64055, FILES_GID), ("fedora", QEMU_UID, QEMU_GID)):
+            with self.subTest("data disk " + distribution), mock.patch.object(paths, "DISTRIBUTION", distribution), \
+                    mock.patch.object(generate.footprint, "data_disk",
+                                      lambda name: os.path.join(self.tmp.name, "data-" + distribution)), \
+                    mock.patch.object(generate.programs, "run", lambda *a, **k: None):
+                self.chowned.clear()
+                generate._data_disk({"name": "work", "data_disk_gib": 1})
+                self.assertEqual(self.chowned, [(user, gid)])
+
     def test_a_build_vms_run_directory_gets_it(self):
         for distribution, gid in (("ubuntu", FILES_GID), ("fedora", QEMU_GID)):
             with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution), \
@@ -113,6 +138,48 @@ class OwnershipTest(unittest.TestCase):
         for distribution, group in (("ubuntu", "agentbox-qemu"), ("fedora", "qemu")):
             with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution):
                 self.assertIn(f"--socket-property=SocketGroup={group}", build_vm_run.virtiofsd_argv(vm, (1000, 1000)))
+
+
+class UbuntuRebootTest(unittest.TestCase):
+    """watch._reboot_required: the marker file's lines, printable only and at most 50; None when
+    the marker cannot be read."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.marker = os.path.join(self.tmp.name, "reboot-required")
+        patch = mock.patch.object(paths, "REBOOT_REQUIRED", self.marker)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_no_marker_is_no_reboot(self):
+        self.assertEqual(watch._reboot_required(), {"needed": False, "packages": []})
+
+    def test_a_marker_without_packages_is_a_reboot(self):
+        open(self.marker, "w").close()
+        self.assertEqual(watch._reboot_required(), {"needed": True, "packages": []})
+
+    def test_the_packages_are_printable_lines_and_at_most_fifty(self):
+        open(self.marker, "w").close()
+        with open(self.marker + ".pkgs", "w") as f:
+            f.write("linux-image\n\n\x1b[31mred\nlibc6\n" + "".join(f"p{i}\n" for i in range(80)))
+        found = watch._reboot_required()
+        self.assertEqual(found["packages"][:2], ["linux-image", "libc6"])
+        self.assertEqual(len(found["packages"]), 50)
+
+    def test_an_unreadable_marker_is_unknown(self):
+        def refused(path):
+            raise PermissionError(path)
+        with mock.patch.object(watch.os, "stat", refused):
+            self.assertEqual(watch._reboot_required(), {"needed": None, "packages": []})
+
+
+class GetentFailureTest(unittest.TestCase):
+    def test_a_getent_that_cannot_tell_adds_no_warning_and_no_error(self):
+        def broken(*args):
+            raise Fail("getent: timed out", error="action_failed")
+        with mock.patch.object(paths, "DISTRIBUTION", "fedora"), mock.patch.object(hoststeps, "_getent", broken):
+            self.assertEqual(hoststeps.qemu_files_warnings(), [])
 
 
 class WarningsCacheTest(unittest.TestCase):
