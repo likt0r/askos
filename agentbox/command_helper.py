@@ -697,6 +697,13 @@ class Helper:
                 if kind == CHANGE:
                     self.changes -= 1
 
+    def give_back_at_end(self, pid, kind):
+        try:
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:
+            pass                            # reaped already
+        self.give_back(kind)
+
     def connection(self, conn, who):
         try:
             try:
@@ -707,11 +714,24 @@ class Helper:
             argv, stdin = check(line)
             kind = COMMANDS[argv[0]]
             self.take(kind)
+            run, held = Run(self, conn, who, argv, stdin), False
             try:
                 conn.settimeout(WRITE_SECONDS)
-                Run(self, conn, who, argv, stdin).run()
+                run.run()
+            except Exception as e:
+                if run.process is None:
+                    raise
+                # it started: how it ends is unknown, so no answer (helper_no_answer), and its
+                # place stays taken until it ends; a stream is not left running
+                log(f"{who}: {argv[0]} failed after it started, pid {run.process.pid}, "
+                    f"{type(e).__name__}: {e}")
+                if kind == STREAM:
+                    run.terminate()
+                held = True
+                threading.Thread(target=self.give_back_at_end, args=(run.process.pid, kind), daemon=True).start()
             finally:
-                self.give_back(kind)
+                if not held:
+                    self.give_back(kind)
         except Refusal as r:
             log(f"{who}: " + (f"{r.label} " if r.label else "") + f"refused, {r.code}")
             self.answer(conn, {"error": r.code})

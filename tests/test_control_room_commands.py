@@ -203,6 +203,29 @@ class ListTest(unittest.TestCase):
             "STDOUT_BYTES": 16 * 1024 * 1024, "STDERR_HEAD_BYTES": 16 * 1024, "STDERR_TAIL_BYTES": 48 * 1024,
             "CHILDREN": 16, "CHANGES": 4, "STREAMS": 2, "WAITING": 16})
 
+    def test_every_code_of_the_helper_and_its_client_is_in_the_table_the_docs_and_both_locales(self):
+        """ADR 0012: a code the backend's table does not know would turn into action_failed."""
+        import re
+
+        def source(*parts):
+            with open(os.path.join(REPO, *parts), encoding="utf-8") as f:
+                return f.read()
+        codes = set(re.findall(r'Refusal\("(\w+)"|"error": "(\w+)"|turn_away\(conn, who, "(\w+)"',
+                               source("agentbox", "command_helper.py")))
+        codes = {c for found in codes for c in found if c}
+        codes |= set(re.findall(r'refused\("(helper_\w+)"', source("web", "agentbox-web")))
+        self.assertEqual(codes, {"request_too_large", "request_timeout", "bad_request", "control_room_refused",
+                                 "helper_busy", "peer_refused", "command_timeout", "output_too_large",
+                                 "action_failed", "helper_unavailable", "helper_no_answer"})
+        backend, docs = source("web", "agentbox-web"), source("docs", "control-room-api.md")
+        locales = [source("web", "ui", "i18n", "locales", f"{lang}.ts") for lang in ("en", "de")]
+        for code in sorted(codes):
+            with self.subTest(code=code):
+                self.assertIn(f'"{code}": (', backend)
+                self.assertIn(f"`{code}`", docs)
+                for locale in locales:
+                    self.assertRegex(locale, rf"\n\s*{code}: ")
+
     def test_the_helper_imports_no_part_of_the_cli(self):
         """Its list is its own fence: neither agentbox.cli nor a command module, only the standard
         library and agentbox.paths (ADR 0006)."""

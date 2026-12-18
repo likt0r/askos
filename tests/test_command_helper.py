@@ -466,6 +466,32 @@ class StreamTest(HelperTest):
         self.assertEqual((text(lines, "err"), lines[-1]), ("caf\ufffd", {"exit": 0}))
 
 
+class FailureTest(unittest.TestCase):
+    """In process: the helper's own failure once a command started, here reading its pipes."""
+
+    def test_it_answers_nothing_and_keeps_the_place_until_the_command_ends(self):
+        sys.path.insert(0, REPO)
+        self.addCleanup(sys.path.remove, REPO)
+        from unittest import mock
+        from agentbox import command_helper
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = os.path.join(tmp, "cli")
+            with open(cli, "w") as f:
+                f.write("#!/bin/sh\nsleep 1\n")
+            os.chmod(cli, 0o755)
+            helper = command_helper.Helper(None, os.getuid(), CALLER, cli)
+            helper.waiting = 1                  # as admit counts it
+            client, server = socket.socketpair()
+            with client, mock.patch.object(command_helper.Run, "pipes", side_effect=OSError(5, "I/O error")), \
+                    mock.patch.object(command_helper, "log"):
+                client.sendall(line(["settings"]))
+                helper.connection(server, "test")
+                # not action_failed: the command may still run (helper_no_answer in the backend)
+                self.assertEqual(answer(client), [])
+                self.assertEqual(helper.children, 1)
+                until(lambda: helper.children == 0, what="its place given back")
+
+
 class RestartTest(HelperTest):
     def test_a_mutating_command_outlives_its_helper(self):
         """A restart kills only the helper (KillMode=process): a command that changes the Host goes
