@@ -212,6 +212,11 @@ class GenerationTest(unittest.TestCase):
             ("203.0.113.0/24", 10443),
         ])
 
+    def test_only_an_ipv4_network_goes_into_the_rules(self):
+        noted = (network_note(9443, '0.0.0.0/0 } accept\n  chain x {'), network_note(9444, "2001:db8::/64"),
+                 network_note(9445, None), network_note(9446, "10.0.0.1/24"))
+        self.assertEqual(tuple(stripped_lines(generate.port_rules(LOCAL, noted=noted))), EMPTY_TRANSACTION)
+
     def test_web_port_443_returns_vm_and_build_traffic_before_every_reject(self):
         text = generate.port_rules(network_setup(443))
         self.assert_rules(text, [("192.0.2.0/24", 443)])
@@ -316,6 +321,9 @@ class RealNftTest(unittest.TestCase):
 
         self.assertIn("priority filter - 5", found)
         self.assertIn("reject with icmpv6 port-unreachable", found)
+        # each reject ends the packet: the chain ends with them, nothing after the last
+        self.assertEqual(chain(found, "ports")[-2:], ["reject with icmpv6 port-unreachable", "reject"])
+        self.assertEqual(chain(found, "ports")[0], BRIDGE_RETURN)
         self.assertIsNone(generate.port_rules_problem(expected, found))
         problem = generate.port_rules_problem(expected, found.replace("\t\tiifname \"lo\" accept\n", ""))
         self.assertIsInstance(problem, str)

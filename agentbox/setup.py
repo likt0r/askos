@@ -229,28 +229,32 @@ def _take_back():
 
     This is deliberately last, after every listener moved. In Local-only the existing guard
     keeps Network mode's rules while a half-deleted VM may still have a wildcard listener.
-    Each opening is removed from the firewall and zone named by its noted item.
+    Each opening is removed from the firewall and zone named by its noted item. A Host firewall
+    that cannot be read keeps its noted openings for a later run (which of them the recorded
+    Host setup needs is not known), but the Own table still goes back to the recorded Host setup.
     """
     recorded = hostsetup.load()
     noted = host_firewall.read_noted()
     found = host_firewall.detect()
-    if found["problems"]:
-        return [host_firewall.describe_detection(found) + "; noted rules stay"]
-    needed = host_firewall.plan_home_network(recorded, found=found)
+    readable = not found["problems"]
+    needed = host_firewall.plan_home_network(recorded, found=found) if readable else []
     stale = [item for item in noted["openings"] if item not in needed]
     old_network = any(s.get("mode") == hostsetup.NETWORK for s in noted["setups"])
     if recorded["mode"] == hostsetup.LOCAL and (stale or old_network):
         with state_files.locked(paths.REGISTRY):
             names = _still_listening()
         if names:
-            finish = ", ".join(f"agentbox delete {n} --confirm {n}" for n in names)
+            finish = " and ".join(f"agentbox delete {n} --confirm {n}" for n in names)
             one = len(names) == 1
             die(f"the rules of Network mode stay while {', '.join(names)} {'is' if one else 'are'} being deleted: "
                 f"{'its' if one else 'their'} Orca and SSH ports may still listen on every address. Finish the "
                 f"delete with {finish}", error="action_failed", vms=names)
-    changed = host_firewall.take_back(stale)
+    if readable:
+        changed, kept = host_firewall.take_back(stale), []
+    else:
+        changed, kept = [host_firewall.describe_detection(found) + "; its noted openings stay"], noted["openings"]
     own = generate.load_port_rules(recorded, noted=())
-    host_firewall.write_noted({"setups": [], "openings": []})
+    host_firewall.write_noted({"setups": [], "openings": kept})
     if own:
         changed.append("Own table taken back to the recorded Host setup")
     return changed

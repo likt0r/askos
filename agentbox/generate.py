@@ -20,6 +20,7 @@ rules, units) is applied by the next run.
 """
 import base64
 import collections
+import ipaddress
 import os
 import re
 import stat
@@ -116,9 +117,11 @@ def port_rules(recorded, noted=()):
         if not isinstance(setup, dict) or setup.get("mode") != hostsetup.NETWORK:
             continue
         network, port = setup.get("home_network"), setup.get("web_port")
-        if not isinstance(network, str) or isinstance(port, bool) or not isinstance(port, int):
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             continue
-        if not 1 <= port <= 65535:
+        try:        # only an IPv4 network goes into the nft text, never what else a file says
+            network = str(ipaddress.IPv4Network(network, strict=True))
+        except (TypeError, ValueError):
             continue
         marker = (network, port)
         if marker not in seen:

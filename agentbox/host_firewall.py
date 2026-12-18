@@ -32,8 +32,9 @@ NOTED = os.path.join(paths.STATE, "pending", "home-network-rules.json")
 _VM_COMMENT = "Agent Box VM ports"
 _HOME_COMMENT = "Agent Box home network"
 _SSH_COMMENT = "Agent Box SSH ports"
-_KNOWN_TABLES = {"agentbox_vm", "agentbox_ports", "firewalld", "libvirt_network", "netavark",
-                 "docker-bridges"}
+# firewalld_policy_drop: firewalld's own table while it starts, reloads or panics
+_KNOWN_TABLES = {"agentbox_vm", "agentbox_ports", "firewalld", "firewalld_policy_drop",
+                 "libvirt_network", "netavark", "docker-bridges"}
 _KINDS = {"rich-rule", "port", "service"}
 _SETUP_FIELDS = ("mode", "bind", "web_port", "home_network")
 
@@ -50,8 +51,12 @@ def _empty_detection():
     return {"state": "none", "firewalls": [], "firewalld_offline": False, "problems": []}
 
 
-def _base_drops(text):
+def _base_drops(text, ufw_active=False):
     """Unknown input base chains with a drop policy, plus malformed listing errors.
+
+    In the tables iptables-nft shares (ip filter, ip6 filter), ufw's chains are named ufw-*
+    and ufw6-*, docker's DOCKER*; ufw's own base chain is iptables' INPUT, whose rules jump
+    into them. That INPUT counts as ufw's only while ufw is active.
 
     nft's listing is indentation-independent. Braces in sets are balanced on their own lines,
     so tracking table and chain depth is enough; no shell-like parsing of rules is involved.
@@ -70,7 +75,8 @@ def _base_drops(text):
             return
         known = table_name in _KNOWN_TABLES
         if family in ("ip", "ip6") and table_name == "filter":
-            known = name.startswith("ufw-") or name.startswith("DOCKER")
+            known = name.startswith(("ufw-", "ufw6-", "DOCKER")) or (
+                ufw_active and name == "INPUT" and re.search(r"\bjump\s+ufw6?-", body) is not None)
         if not known:
             problems.append(f"nft list ruleset: {family} {table_name} chain {name} "
                             "hooks input with policy drop")
@@ -176,7 +182,7 @@ def detect():
     else:
         try:
             r = _run(["nft", "list", "ruleset"])
-            problems.extend(_base_drops(r.stdout))
+            problems.extend(_base_drops(r.stdout, ufw_active))
         except Fail as e:
             problems.append(_problem("nft list ruleset", e))
 

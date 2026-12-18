@@ -527,6 +527,12 @@ class WarningTest(MaintenanceTest):
         out = self.status("--json", nft_ruleset_error="Operation not permitted")
         self.assertEqual(self.codes(out), ["host_firewall_unknown"])
 
+    def test_a_firewall_that_fails_a_question_is_unknown_not_a_failure(self):
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        out = self.status("--json", systemctl_active=["firewalld.service"], firewall_query_error=True)
+        self.assertEqual(self.codes(out), ["host_firewall_unknown"])
+        self.assertIn("firewall-cmd", json.loads(out)["host_warnings"][0]["message"])
+
     def test_an_active_firewall_that_was_not_told_is_named(self):
         self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
         out = self.status("--json", systemctl_active=["firewalld.service"])

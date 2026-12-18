@@ -33,6 +33,39 @@ def drop_table(family="inet", name="outside", chain="external-input", hook="inpu
             f"}}\n")
 
 
+# What an active ufw leaves in nft through iptables-nft (Ubuntu): its base chains are
+# iptables' INPUT with policy drop, jumping into ufw's chains (ufw6-* over IPv6).
+UFW_RULESET = """\
+# Warning: table ip filter is managed by iptables-nft, do not touch!
+table ip filter {
+\tchain INPUT {
+\t\ttype filter hook input priority filter; policy drop;
+\t\tcounter packets 12 bytes 840 jump ufw-before-logging-input
+\t\tcounter packets 12 bytes 840 jump ufw-before-input
+\t\tcounter packets 0 bytes 0 jump ufw-after-input
+\t\tcounter packets 0 bytes 0 jump ufw-reject-input
+\t}
+
+\tchain ufw-before-input {
+\t\tiifname "lo" counter packets 12 bytes 840 accept
+\t\tctstate related,established counter packets 0 bytes 0 accept
+\t}
+}
+# Warning: table ip6 filter is managed by iptables-nft, do not touch!
+table ip6 filter {
+\tchain INPUT {
+\t\ttype filter hook input priority filter; policy drop;
+\t\tcounter packets 0 bytes 0 jump ufw6-before-logging-input
+\t\tcounter packets 0 bytes 0 jump ufw6-before-input
+\t}
+
+\tchain ufw6-before-input {
+\t\tiifname "lo" counter packets 0 bytes 0 accept
+\t}
+}
+"""
+
+
 class AdapterTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -188,6 +221,15 @@ class DetectTest(AdapterTest):
         ])
         self.scenario(nft_ruleset=ruleset)
         self.assertEqual(host_firewall.detect()["state"], "none")
+
+    def test_an_active_ufws_input_chains_are_ufws(self):
+        found = self.detected(ufw_active=True, nft_ruleset=UFW_RULESET)
+        self.assertEqual((found["state"], found["problems"]), ("ufw", []))
+        # while ufw is inactive, a drop-policy INPUT is not its own: nothing to tell, unknown
+        found = self.detected(ufw_active=False, nft_ruleset=UFW_RULESET)
+        self.assertEqual(found["state"], "unknown")
+        self.assertTrue(any("ip filter chain INPUT" in p for p in found["problems"]), found)
+        self.assertTrue(any("ip6 filter chain INPUT" in p for p in found["problems"]), found)
 
     def test_an_external_input_drop_chain_is_unknown(self):
         for ufw_active in (False, True):
@@ -510,6 +552,35 @@ class TakeBackTest(AdapterTest):
         self.assertEqual(host_firewall.take_back([None, {}, {"firewall": "other", "rule": "x"},
                                                   {"firewall": "ufw", "rule": "bad '"}]), [])
         self.assertEqual(self.calls(), [])
+
+
+
+class WarningCacheTest(AdapterTest):
+    """agentbox watch asks for the warnings every few seconds: the Host firewall is asked again
+    only after maintenance.FIREWALL_WARNINGS_FOR, or at once when the Host setup changed."""
+
+    def setUp(self):
+        super().setUp()
+        from agentbox import maintenance
+        self.maintenance = maintenance
+        patch = mock.patch.object(maintenance, "_firewall_warnings", None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_firewall_is_asked_again_only_after_a_while_or_for_another_host_setup(self):
+        self.scenario(systemctl_active=["firewalld.service"])
+        said = self.maintenance._host_firewall_warnings(NETWORK)
+        self.assertEqual([w["code"] for w in said], ["host_firewall_not_told"])
+        self.clear_calls()
+        self.assertEqual(self.maintenance._host_firewall_warnings(NETWORK), said)
+        self.assertEqual(self.calls(), [])
+        other = {**NETWORK, "home_network": "198.51.100.0/24"}
+        self.maintenance._host_firewall_warnings(other)
+        self.assertTrue(self.calls())
+        self.clear_calls()
+        with mock.patch.object(self.maintenance, "FIREWALL_WARNINGS_FOR", 0):
+            self.maintenance._host_firewall_warnings(other)
+        self.assertTrue(self.calls())
 
 
 if __name__ == "__main__":

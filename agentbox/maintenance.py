@@ -59,6 +59,10 @@ LOCK = os.path.join(paths.STATE, "maintenance")
 RECORD = os.path.join(paths.STATE, "maintenance.json")
 START_SECONDS = 3 * 3600        # systemctl start of a step's unit; the units have time limits of their own
 POLL = paths.tunable("AGENTBOX_MAINTENANCE_POLL_SECONDS", 15)     # between two looks at the Builds
+# agentbox watch asks for warnings on every poll; the Host firewall's part (firewall-cmd is slow)
+# is asked again only after this long, or when the Host setup changed
+FIREWALL_WARNINGS_FOR = paths.tunable("AGENTBOX_FIREWALL_WARNINGS_MS", 60000) / 1000
+_firewall_warnings = None       # (monotonic time, Host setup, warnings) of the last look
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}")
 # the steps in their order, with what the Activity entries and the journal call them
@@ -359,20 +363,31 @@ def _port_rules_warning(setup):
 
 
 def _host_firewall_warnings(setup):
-    """Detection and the running firewall's missing openings, with stable warning codes."""
+    """Detection and the running firewall's missing openings, with stable warning codes; a
+    firewall that fails a question is unknown. Kept for FIREWALL_WARNINGS_FOR in this process."""
+    global _firewall_warnings
+    now = time.monotonic()
+    if _firewall_warnings and _firewall_warnings[1] == setup and now - _firewall_warnings[0] < FIREWALL_WARNINGS_FOR:
+        return _firewall_warnings[2]
     from . import host_firewall
-    found = host_firewall.detect()
-    if found["problems"]:
-        return [{"code": "host_firewall_unknown",
-                 "message": "The Host firewall could not be read, so nothing was changed: "
-                            + "; ".join(found["problems"])}]
-    lacking = host_firewall.missing(setup, found=found)
-    if not lacking:
-        return []
-    names = " and ".join(found["firewalls"])
-    return [{"code": "host_firewall_not_told",
-             "message": f"{names} is active but misses {len(lacking)} Agent Box openings: "
-                        "sudo agentbox regenerate tells it"}]
+    try:
+        found = host_firewall.detect()
+        problems = found["problems"]
+        lacking = [] if problems else host_firewall.missing(setup, found=found)
+    except Fail as e:
+        problems, lacking = [e.message], []
+    if problems:
+        said = [{"code": "host_firewall_unknown",
+                 "message": "The Host firewall could not be read, so nothing was changed: " + "; ".join(problems)}]
+    elif lacking:
+        names = " and ".join(found["firewalls"])
+        said = [{"code": "host_firewall_not_told",
+                 "message": f"{names} is active but misses {len(lacking)} Agent Box openings: "
+                            "sudo agentbox regenerate tells it"}]
+    else:
+        said = []
+    _firewall_warnings = (now, setup, said)
+    return said
 
 
 def warnings():

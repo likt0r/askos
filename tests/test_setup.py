@@ -421,6 +421,22 @@ class NetworkModeTest(SetupTest):
         self.assertIn("10.0.0.0/24", table)
         self.assertNotIn("192.0.2.0/24", table)
 
+    def test_an_unreadable_host_firewall_still_takes_the_old_home_network_out_of_the_own_table(self):
+        """The Adapter changes nothing in a firewall it cannot read, but the Own table is Agent
+        Box's own: the last step leaves it with the recorded Host setup alone."""
+        self.ok(*NETWORK_ARGS, "--password-file", self.password_file)
+        old_accept, reject = rich_rules()
+        unknown = "table inet outside {\n  chain input {\n    type filter hook input priority filter; policy drop;\n  }\n}\n"
+        self.scenario(firewall_rules=old_accept + reject, nft_ruleset=unknown)
+        self.forget_calls()
+        out = self.ok(*NETWORK_ARGS[:5], "10.0.0.0/24", "--force")
+        self.assertIn("its noted openings stay", out)
+        table = self.read("etc/agentbox/ports.nft")
+        self.assertIn("10.0.0.0/24", table)
+        self.assertNotIn("192.0.2.0/24", table)
+        self.assertEqual(self.rich("add") + self.rich("remove"), [])
+        self.assertFalse(os.path.exists(self.path("var/lib/agentbox/pending/home-network-rules.json")))
+
     def test_a_switch_that_stops_after_the_host_setup_keeps_the_old_table_for_regenerate(self):
         """A Network-to-Local-only switch writes the new Host setup, then stops. NOTED keeps the
         old setup and openings, so regenerate (or a reboot) still has them; the next setup
@@ -596,6 +612,23 @@ class ExistingHostTest(SetupTest):
         argv = [c["argv"] for c in self.calls("systemctl")]
         self.assertLess(argv.index(["reload-or-restart", "agentbox-ports.service"]),
                         argv.index(["restart", "agentbox-gui-work.socket"]))
+
+    def test_a_switch_to_network_mode_whose_own_table_does_not_load_moves_no_socket(self):
+        """A failed load stops setup before any port moves to every address, and the Adapter
+        opens nothing; the Host setup stays Local-only."""
+        self.two_vms()
+        self.ok("--password-file", self.password_file)
+        self.scenario(vms={"priv": {"uuid": PRIV_UUID}}, systemctl_fails=["reload-or-restart"])
+        self.forget_calls()
+        code, _, err = self.setup_run(*NETWORK_ARGS, "--force")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.host_setup()["mode"], "local")
+        self.assertEqual(self.rich("add"), [])
+        moved = [c["argv"] for c in self.calls("systemctl") if c["argv"][0] in ("restart", "enable", "start")
+                 and any(a.endswith(".socket") for a in c["argv"])]
+        self.assertEqual(moved, [])
+        for name in ("agentbox-gui-work.socket", "agentbox-ssh-work.socket", "agentbox-gui-priv.socket"):
+            self.assertIn("ListenStream=127.0.0.1:", self.read(f"etc/systemd/system/{name}"))
 
     def test_a_switch_to_local_only_takes_the_rules_back_only_once_every_port_left_every_address(self):
         """#150: the sockets on 127.0.0.1 again and the Control Room on it, then the rules go."""
