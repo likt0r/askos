@@ -390,7 +390,10 @@ def _host_firewall_warnings(setup):
     return said
 
 
-def warnings():
+WARNINGS_CACHE = 60        # seconds a watch process keeps what warnings() found about QEMU's files
+
+
+def warnings(cache=None):
     """What the Host lacks for its maintenance and safety, as [{"code", "message"}] (stable codes,
     ADR 0012): `maintenance_timer_missing` while timer_missing(); `builds_on_host` while the
     Setting build_vm is off (ADR 0025), so Builds run as root on the Host;
@@ -400,7 +403,8 @@ def warnings():
     `host_firewall_unknown` when the Adapter cannot read the firewall's state; what
     hoststeps.qemu_files_warnings() finds about QEMU's files group and, on Ubuntu, AppArmor.
     Settings or the Host setup that cannot be read add nothing here (every command that reads
-    them says so)."""
+    them says so). The QEMU part runs programs (getent, virsh): a long-lived caller passes the
+    same `cache` dict every time and gets a result at most a minute old."""
     found = []
     if timer_missing():
         found.append({"code": "maintenance_timer_missing", "message": f"The timer of the Maintenance window "
@@ -414,7 +418,12 @@ def warnings():
                       "is off): their code reaches root on the Host. sudo agentbox set-settings build_vm=true runs "
                       "them in throwaway build VMs"})
     from . import hoststeps           # hoststeps imports the commands' modules
-    found.extend(hoststeps.qemu_files_warnings())
+    if cache is None:
+        found.extend(hoststeps.qemu_files_warnings())
+    else:
+        if time.monotonic() - cache.get("time", -WARNINGS_CACHE) >= WARNINGS_CACHE:
+            cache["found"], cache["time"] = hoststeps.qemu_files_warnings(), time.monotonic()
+        found.extend(cache["found"])
     try:
         setup = hostsetup.load()
     except Fail:

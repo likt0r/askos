@@ -21,7 +21,7 @@ from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from agentbox import build_vm_run, digests, generate, hostfacts, lifecycle, paths  # noqa: E402
+from agentbox import build_vm_run, digests, generate, hostfacts, hoststeps, lifecycle, maintenance, paths  # noqa: E402
 
 QEMU_UID, QEMU_GID = 107, 107
 KVM_GID, FILES_GID = 108, 109
@@ -113,6 +113,27 @@ class OwnershipTest(unittest.TestCase):
         for distribution, group in (("ubuntu", "agentbox-qemu"), ("fedora", "qemu")):
             with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution):
                 self.assertIn(f"--socket-property=SocketGroup={group}", build_vm_run.virtiofsd_argv(vm, (1000, 1000)))
+
+
+class WarningsCacheTest(unittest.TestCase):
+    """The watch process polls maintenance.warnings() every few seconds: what it finds about
+    QEMU's files (getent, virsh) is kept for a minute, a plain call asks every time."""
+
+    def asked(self, cache, clock_values):
+        asked, now = [], [0]
+        with mock.patch.object(hoststeps, "qemu_files_warnings", lambda: asked.append(1) or []), \
+                mock.patch.object(maintenance, "timer_missing", lambda: False), \
+                mock.patch.object(maintenance.settings, "load", lambda: {"build_vm": True}), \
+                mock.patch.object(maintenance.time, "monotonic", lambda: now[0]):
+            for now[0] in clock_values:
+                maintenance.warnings(cache)
+        return len(asked)
+
+    def test_a_cache_keeps_it_for_a_minute(self):
+        self.assertEqual(self.asked({}, [1000, 1010, 1030, 1059, 1060, 1100]), 2)
+
+    def test_without_a_cache_every_call_asks(self):
+        self.assertEqual(self.asked(None, [1000, 1000, 1000]), 3)
 
 
 if __name__ == "__main__":

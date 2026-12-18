@@ -145,6 +145,7 @@ class Poller:
         self.vms = None              # name -> object, as last sent
         self.problems = None
         self.services = None
+        self.warnings_cache = {}       # maintenance.warnings(): what it found about QEMU's files, kept
         self.builds = None           # (image, build) -> view
         self.running = {}            # unit -> (image, build) of running Builds
         self.states = {}             # name -> state, for the agents thread
@@ -183,7 +184,7 @@ class Poller:
                     emit("vm", v)
         self.vms, self.problems = vms, snap["problems"]
         if units is not None:
-            found = {"units": describe.services(units, self.triggers), "warnings": maintenance.warnings(),
+            found = {"units": describe.services(units, self.triggers), "warnings": maintenance.warnings(self.warnings_cache),
                      "updating": describe.updating(units)}
             if found != self.services:
                 emit("services", found)
