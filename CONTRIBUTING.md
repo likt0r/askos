@@ -55,5 +55,6 @@ changed.
   `chore`, `refactor`, `test`, `ci`, `build` and `style` do not raise the version on their own,
   but a Release started with only such commits since the last one is a PATCH.
 - A `!` after the type (`feat!: …`) means an update needs manual work from the owner (next
-  MAJOR): an unmigrated format change in the VM registry or Host setup, a broken `/api/v1`, or a
-  removed Safeguard.
+  MAJOR from 1.0.0 on, next MINOR below it, see [docs/releasing.md](docs/releasing.md)): an
+  unmigrated format change in the VM registry or Host setup, a broken `/api/v1`, or a removed
+  Safeguard.

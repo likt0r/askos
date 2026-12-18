@@ -8,6 +8,8 @@ _Amended by [ADR 0028](0028-a-mac-becomes-a-host-natively.md) (2026-12-17, #302)
 
 _Amended by [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (2026-12-18):_ the Host needs no sudoers rule: the Control Room runs `agentbox` through the command helper, a root service on a Unix socket (#307).
 
+_Amended by the owner (2026-12-18) on the bullet "Releases start at `0.1.0`":_ `1.0.0` follows only once every target platform demonstrably works: a passing check of the whole Host on each of Fedora, Ubuntu 26.04 LTS ([ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)) and macOS on Intel and on Apple silicon ([ADR 0028](0028-a-mac-becomes-a-host-natively.md)). Until then a breaking change (`feat!`, a `BREAKING CHANGE:` footer) raises the MINOR (the rule is in `.release-it.mjs`), and still lands in the notes under BREAKING CHANGES; `1.0.0` is chosen with the Release button's `major` increment.
+
 The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, the `AGENTBOX_ROOT` test seam) but moves the files to `/usr/lib/agentbox` and `/usr/libexec`; the package manager replaces the atomic release directory switch.
 
 - Installing opens and starts nothing beyond loopback. `sudo agentbox setup` writes the **Host setup** (mode, bind address, ports, home network, certificate name), the Control Room password and the certificate, and starts the services. **Local-only** is the default; **Network mode** is an explicit choice. The Host setup is root-owned, never part of Settings and never editable in the Control Room.
