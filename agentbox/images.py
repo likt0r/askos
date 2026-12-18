@@ -913,7 +913,7 @@ def _run(target, actor, say):
             step, way = "source", None       # None: the Settings could not be read
             try:
                 values = settings.load()
-                way = build_ways.of(values["build_vm"])      # once per run: every Build of it goes this way
+                way = build_ways.of(values["build_vm"], paths.DISTRIBUTION)   # once per run: every Build of it goes this way
                 step = "pins"
                 pins = _pins(target in ("all", BASE) or BASE in (wanted or []), way, say)
                 step = "source"

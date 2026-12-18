@@ -1016,6 +1016,7 @@ AGENTBOX_ERRORS = {
     # a Build in build VMs that cannot run one (ADR 0025), in its Activity entry: no fallback to the Host
     "build_vm_no_kvm": (409, "The Host has no KVM: no build VM can run"),
     "build_vm_no_image": (409, "There is no checked build VM image yet"),
+    "build_vm_required": (409, "On Ubuntu Builds run only in build VMs"),
     "build_vm_memory": (503, "Not enough free memory on the Host for a build VM"),
     "vm_not_found": (404, "No such VM"),
     "name_reserved": (400, "This name is reserved"),

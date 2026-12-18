@@ -5,7 +5,8 @@ Every step changes only what differs from how it should be and returns what it c
 lines for people, so running setup again changes nothing. No step overwrites a record of the
 Host: the lists a new Host starts with go only where their record is missing, and only on a first
 setup (no Host setup yet, hostsetup.PATH); of the Settings only build_vm is
-written, and only while none is stored, on a Host without what build VMs need (build_vms); the
+written, and only while none is stored, on a Fedora Host without what build VMs need (build_vms;
+on Ubuntu it is never written, ADR 0031); the
 VM registry, the certificate and the GitHub App are not touched here at all. Files are replaced whole
 (state_files.write_atomic), so a step that fails leaves none half-written. A failure ends the
 command (Fail); setup says which step it was.
@@ -489,18 +490,28 @@ def alert_watch():
 
 def build_vms(warn):
     """Whether Builds run in build VMs (the Setting build_vm, ADR 0025), decided once: with no
-    value stored, a Host without KVM or with less than 16 GiB of memory
+    value stored, a Fedora Host without KVM or with less than 16 GiB of memory
     (build_vm_run.host_unfit) gets build_vm false, written to the Settings, and the reason; any
-    other keeps the built-in default, on, and changes nothing. A stored value is never changed;
+    other keeps the built-in default, on, and changes nothing. On Ubuntu Builds run only in
+    build VMs (ADR 0031), so nothing is ever written there: an unfit Host is warned about, and
+    a stored off is a warning that Builds fail until it is on. A stored value is never changed;
     a stored off is a warning on every run."""
     stored = settings.stored()
+    ubuntu = paths.DISTRIBUTION == "ubuntu"
     if "build_vm" in stored:
         if not stored["build_vm"]:
-            warn("build_vm is off, as stored: Builds run as root on the Host (sudo agentbox set-settings "
-                 "build_vm=true runs them in build VMs)")
+            if ubuntu:
+                warn("build_vm is off, as stored: Builds fail until it is on (sudo agentbox set-settings "
+                     "build_vm=true): on Ubuntu Builds run only in build VMs")
+            else:
+                warn("build_vm is off, as stored: Builds run as root on the Host (sudo agentbox set-settings "
+                     "build_vm=true runs them in build VMs)")
         return []
     why = build_vm_run.host_unfit()
     if why is None:
+        return []
+    if ubuntu:
+        warn(f"Builds will fail: {why}; on Ubuntu Builds run only in build VMs")
         return []
     settings.save({"build_vm": "false"})
     return [f"build_vm set to false: {why}; Builds run as root on the Host"]

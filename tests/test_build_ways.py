@@ -40,22 +40,31 @@ BASE_TAG = "localhost/agentbox/base:20261201-0900"
 
 class ChoiceTest(unittest.TestCase):
     def test_the_setting_chooses_the_way(self):
-        on, off = build_ways.of(True), build_ways.of(False)
+        on, off = build_ways.of(True, "fedora"), build_ways.of(False, "fedora")
         self.assertIsInstance(on, build_ways.BuildVmWay)
         self.assertIsInstance(off, build_ways.HostWay)
         self.assertEqual((on.setting, off.setting), (True, False))       # what a Build's record keeps
 
+    def test_on_ubuntu_the_setting_off_is_refused(self):
+        # ADR 0031: Builds run only in build VMs there, also when the Setting is stored off
+        with self.assertRaises(Fail) as e:
+            build_ways.of(False, "ubuntu")
+        self.assertEqual((e.exception.error, e.exception.message),
+                         ("build_vm_required", "on Ubuntu Builds run only in build VMs"))
+        self.assertIsInstance(build_ways.of(True, "ubuntu"), build_ways.BuildVmWay)
+        self.assertIsInstance(build_ways.of(False, "fedora"), build_ways.HostWay)
+
     def test_only_the_build_vm_way_needs_a_checked_image(self):
         with mock.patch.object(build_vm, "current", return_value=None):
-            self.assertEqual(build_ways.of(True).lacks(), "No checked build VM image yet")
+            self.assertEqual(build_ways.of(True, "fedora").lacks(), "No checked build VM image yet")
             with self.assertRaises(Fail) as e:
-                build_ways.of(True).require()
+                build_ways.of(True, "fedora").require()
             self.assertEqual(e.exception.error, "build_vm_no_image")
-            self.assertIsNone(build_ways.of(False).lacks())
-            build_ways.of(False).require()
+            self.assertIsNone(build_ways.of(False, "fedora").lacks())
+            build_ways.of(False, "fedora").require()
         with mock.patch.object(build_vm, "current", return_value={"name": "Fedora-Cloud-Base.qcow2"}):
-            self.assertIsNone(build_ways.of(True).lacks())
-            build_ways.of(True).require()
+            self.assertIsNone(build_ways.of(True, "fedora").lacks())
+            build_ways.of(True, "fedora").require()
 
 
 class NoFallbackTest(unittest.TestCase):
@@ -74,7 +83,7 @@ class NoFallbackTest(unittest.TestCase):
         patcher = mock.patch.object(digests, "instance", return_value=("quay.io/x@sha256:" + "c" * 64, None))
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.way = build_ways.of(True)
+        self.way = build_ways.of(True, "fedora")
 
     def assert_nothing_on_the_host(self):
         for name, called in self.host.items():

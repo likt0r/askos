@@ -428,6 +428,21 @@ class SnapshotTest(WatchTest):
             json.dump({"build_vm": True}, f)
         self.assertEqual(self.event("services", lambda d: not d["warnings"])["warnings"], [])
 
+    def test_on_ubuntu_a_stored_off_says_builds_fail(self):
+        """ADR 0031: on Ubuntu Builds run only in build VMs, so a stored off is not "Builds run
+        on the Host" but that they fail until it is on."""
+        os.makedirs(self.path("etc"), exist_ok=True)
+        with open(self.path("etc/os-release"), "w") as f:
+            f.write('ID=ubuntu\nVERSION_ID="26.04"\n')
+        with open(self.path("etc/agentbox/settings.json"), "w") as f:
+            json.dump({"build_vm": False}, f)
+        self.start()
+        warnings = self.event("services", lambda d: d["warnings"])["warnings"]
+        [warning] = [w for w in warnings if w["code"] == "build_vm_required"]
+        self.assertIn("Builds fail", warning["message"])
+        self.assertIn("sudo agentbox set-settings build_vm=true", warning["message"])
+        self.assertNotIn("builds_on_host", [w["code"] for w in warnings])
+
     def test_triggers_unknown_when_systemctl_show_fails(self):
         self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
                       systemctl_fails=["show"])

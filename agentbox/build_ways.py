@@ -2,8 +2,9 @@
 (HostWay, the Setting build_vm off) or in throwaway build VMs (BuildVmWay, on, its default).
 of() chooses one from the Setting, once per Build run (images._run, which hands it to every
 Build of the run in images.RunInputs) and once per version check (versions._check); no other
-code branches on the Setting for these steps. A way never falls back to the other: with
-build_vm on, a build VM that cannot run fails the Build with its reason.
+code branches on the Setting for these steps. On Ubuntu Builds run only in build VMs
+(ADR 0031), so of() refuses the Setting off there (build_vm_required). A way never falls back
+to the other: with build_vm on, a build VM that cannot run fails the Build with its reason.
 
 Each way has:
 
@@ -48,8 +49,13 @@ VERSION_CHECK = host_units.stem(host_units.VERSIONS)
 CHECK_TMPFS = ("/var/cache", "/var/lib/dnf", "/var/log")
 
 
-def of(setting):
-    """The way of the Setting build_vm's value: in build VMs when it is on, else on the Host."""
+def of(setting, distribution):
+    """The way of the Setting build_vm's value on this distribution (paths.DISTRIBUTION): in
+    build VMs when it is on, else on the Host. On Ubuntu Builds run only in build VMs
+    (ADR 0031), so the Setting off is refused there with build_vm_required, before anything of
+    a Build or a count runs."""
+    if not setting and distribution == "ubuntu":
+        die("on Ubuntu Builds run only in build VMs", error="build_vm_required")
     return BuildVmWay() if setting else HostWay()
 
 

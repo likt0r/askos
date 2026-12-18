@@ -396,7 +396,8 @@ WARNINGS_CACHE = 60        # seconds a watch process keeps what warnings() found
 def warnings(cache=None):
     """What the Host lacks for its maintenance and safety, as [{"code", "message"}] (stable codes,
     ADR 0012): `maintenance_timer_missing` while timer_missing(); `builds_on_host` while the
-    Setting build_vm is off (ADR 0025), so Builds run as root on the Host;
+    Setting build_vm is off (ADR 0025), so Builds run as root on the Host, or `build_vm_required`
+    on Ubuntu, where Builds run only in build VMs and a stored off fails them (ADR 0031);
     `port_rules_not_loaded` while Network mode's Own table in the kernel is not what
     /etc/agentbox/ports.nft says (nothing where nft cannot be asked);
     `host_firewall_not_told` while an active Host firewall lacks an Agent Box opening; and
@@ -413,7 +414,11 @@ def warnings(cache=None):
         off = not settings.load()["build_vm"]
     except Fail:
         off = False
-    if off:
+    if off and paths.DISTRIBUTION == "ubuntu":
+        # ADR 0031: on Ubuntu Builds run only in build VMs, so a stored off makes them fail
+        found.append({"code": "build_vm_required", "message": "Builds fail while the Setting build_vm is off: on "
+                      "Ubuntu they run only in build VMs. sudo agentbox set-settings build_vm=true turns them on"})
+    elif off:
         found.append({"code": "builds_on_host", "message": "Builds run as root on the Host (the Setting build_vm "
                       "is off): their code reaches root on the Host. sudo agentbox set-settings build_vm=true runs "
                       "them in throwaway build VMs"})

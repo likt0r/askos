@@ -206,6 +206,23 @@ class SettingTest(BuildVmTest):
         self.assertIs(new["build_vm"], True)
         self.assertEqual(len(self.podman("build")), 1)        # only the first, on the Host
 
+    def test_on_ubuntu_a_stored_off_fails_the_build_and_never_runs_it_on_the_host(self):
+        """ADR 0031: a stored off (written by hand or copied from another Host) is no way to
+        build on the Host on Ubuntu, where Builds run only in build VMs."""
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": False}))
+        code, out = self.build()
+        self.assertEqual(code, 1, out)
+        new = self.newest()
+        self.assertEqual((new["status"], new["step"]), ("failed", "source"))
+        self.assertEqual(new["error"], "on Ubuntu Builds run only in build VMs")
+        entry = self.activity()[-1]
+        self.assertEqual((entry["AGENTBOX_ACTION"], entry["AGENTBOX_ERROR"]), ("build.failed", "build_vm_required"))
+        # no podman build, no bootc-image-builder on the Host, no build VM either
+        self.assertEqual(self.podman("build"), [])
+        self.assertEqual([c for c in self.podman("run") if BUILDER_REF in c["argv"]], [])
+        self.assertEqual([c for c in self.calls() if c["cmd"] in ("create", "systemd-run", "xorrisofs")], [])
+
 
     def test_a_run_keeps_the_way_it_chose_when_the_setting_changes_meanwhile(self):
         # chosen once at the run's start (build_ways.of): its later steps, the disk among them, go that way
@@ -820,6 +837,30 @@ class HostTest(BuildVmTest):
                     self.assertIn("== No checked build VM image yet: running the version check first", out)
                     self.assertIn(["start", "agentbox-versions-fetch.service"],
                                   [c["argv"] for c in self.calls("systemctl")])
+                time.sleep(1.1)
+
+    def test_on_ubuntu_without_kvm_or_enough_memory_a_build_fails_without_falling_back(self):
+        """ADR 0031 amends ADR 0025 but not this: with build_vm on, Ubuntu fails as Fedora does."""
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        for missing, said, code in (
+                ("kvm", "the Host has no KVM (/dev/kvm): no build VM can run", "build_vm_no_kvm"),
+                ("memory", "not enough free memory for a build VM: it needs 8 GiB, the Host has 8191 MiB available",
+                 "build_vm_memory")):
+            with self.subTest(missing=missing):
+                self.scenario()
+                if missing == "kvm":
+                    os.remove(self.path("dev/kvm"))
+                else:
+                    self.write("dev/kvm", "")
+                    self.write(f"{BUILD_VM}/image.json", json.dumps({"name": IMAGE_44, "release": "44",
+                                                                     "sha256": "0" * 64, "checked": 1}))
+                    self.write("proc/meminfo", "MemTotal:       33554432 kB\nMemAvailable:    8387584 kB\n")
+                new, out = self.in_vm()
+                self.assertTrue(new["error"].startswith(said), new["error"])
+                self.assertEqual((new["status"], new["step"]), ("failed", "build"))
+                entry = self.activity()[-1]
+                self.assertEqual((entry["AGENTBOX_ACTION"], entry["AGENTBOX_ERROR"]), ("build.failed", code))
+                self.assertEqual(self.podman("build"), [])      # no fallback to the Host
                 time.sleep(1.1)
 
 
