@@ -78,6 +78,10 @@ NFTABLES_DROPIN = "/usr/lib/systemd/system/nftables.service.d/agentbox.conf"
 APPARMOR_RULE = "/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox"
 # Fedora's keys the .deb carries (#317, ADR 0031), where paths.RPM_GPG names them on Ubuntu
 FEDORA_KEYS = "/usr/share/agentbox/fedora-keys"
+# Each bundled key's fingerprint, as fedoraproject.org/security publishes it: a key replaced or a
+# second one added is a new trust anchor of the build VMs' image check
+FEDORA_KEY_FINGERPRINTS = {"44": "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6",
+                           "45": "4F50A6114CD5C6976A7F1179655A4B02F577861E"}
 # Depends, mapped from the spec (the issue's table): firewalld and sudo have no Ubuntu
 # counterpart (an Ubuntu Host needs neither, ADR 0030 and 0029), and dnsmasq-base is named
 # because libvirt's networks run dnsmasq
@@ -191,6 +195,22 @@ class PackageTest(unittest.TestCase):
         # where Ubuntu's Host facts read them (agentbox/paths.py)
         self.assertEqual(paths.RPM_GPG,
                          FEDORA_KEYS if paths.DISTRIBUTION == "ubuntu" else "/etc/pki/rpm-gpg")
+
+    @unittest.skipUnless(shutil.which("gpg"), "gpg is not installed: the keys' fingerprints are not checked")
+    def test_fedoras_keys_are_the_published_ones_and_only_those(self):
+        """Every fingerprint in each file, primary keys and subkeys: exactly the published one."""
+        self.assertEqual(sorted(os.listdir(os.path.join(DEB, "fedora-keys"))),
+                         sorted(f"RPM-GPG-KEY-fedora-{r}-primary" for r in FEDORA_KEY_FINGERPRINTS))
+        for release, fingerprint in FEDORA_KEY_FINGERPRINTS.items():
+            with tempfile.TemporaryDirectory() as home:
+                r = subprocess.run(["gpg", "--batch", "--no-options", "--homedir", home, "--show-keys",
+                                    "--with-colons", "--with-fingerprint",
+                                    os.path.join(DEB, "fedora-keys", f"RPM-GPG-KEY-fedora-{release}-primary")],
+                                   capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            records = [line.split(":") for line in r.stdout.splitlines()]
+            self.assertEqual([f[0] for f in records if f[0] in ("pub", "sub", "sec", "ssb")], ["pub"], release)
+            self.assertEqual([f[9] for f in records if f[0] == "fpr"], [fingerprint], release)
 
     def test_it_requires_what_a_host_needs(self):
         self.assertEqual(depends(), DEPENDS)
