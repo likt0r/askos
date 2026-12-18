@@ -42,6 +42,15 @@ class ScriptTest(unittest.TestCase):
         r = subprocess.run(["bash", "-n", SCRIPT], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_no_pipe_into_grep_q_under_pipefail(self):
+        # The script runs with pipefail: `producer | grep -q` fails when grep exits on its
+        # first match and the producer then dies of SIGPIPE, which read a present AppArmor
+        # rule as missing on Ubuntu 26.04. Inside a `bash -c` string pipefail is off.
+        with open(SCRIPT) as f:
+            lines = [(n, l) for n, l in enumerate(f, 1)
+                     if "| grep -q" in l.replace("|grep", "| grep") and "bash -c" not in l]
+        self.assertEqual(lines, [])
+
     def test_help_names_the_deb_the_resume_and_the_log(self):
         r = subprocess.run([SCRIPT, "--help"], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)

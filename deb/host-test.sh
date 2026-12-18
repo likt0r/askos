@@ -545,7 +545,7 @@ collect_apparmor_evidence() {    # collect_apparmor_evidence <domain>: 1 while i
     [ "$attr" = "libvirt-$uuid (enforce)" ] && confined=yes
     pre=$(apparmor_parser -p "$profile" 2>&1) || pre="(apparmor_parser -p failed) $pre"
     rule=no
-    printf '%s\n' "$pre" | grep -qE "$RULE_RE" && rule=yes
+    printf '%s\n' "$pre" | grep -E "$RULE_RE" >/dev/null && rule=yes
     {
         echo
         echo "== AppArmor evidence for $domain at $(now)"
@@ -1058,7 +1058,7 @@ nft_table_matches_file() {    # nft_table_matches_file <what> <table> <file>: th
     [ -f "$file" ] || fail "$what: $file is missing"
     log "check: $what (inet $table in the kernel against $file)"
     kernel=$(nft list table inet "$table" 2>&1) || fail "$what: inet $table is not loaded in the kernel: $kernel"
-    if ip netns list | awk '{print $1}' | grep -qxF "$ns"; then ip netns del "$ns"; fi
+    if ip netns list | awk '{print $1}' | grep -xF "$ns" >/dev/null; then ip netns del "$ns"; fi
     ip netns add "$ns" || fail "$what: cannot make the network namespace $ns to compare in"
     expected=$(ip netns exec "$ns" sh -c 'nft -f "$1" && nft list table inet "$2"' sh "$file" "$table" 2>&1) || rc=$?
     ip netns del "$ns" || :
@@ -1103,7 +1103,7 @@ step_nftables_dropin() {
         esac
     done
     log "the flush took ufw's and libvirt's own rules too; ufw is enabled again to make its rules again"
-    if ufw status | head -1 | grep -q 'Status: active'; then
+    if ufw status | head -1 | grep 'Status: active' >/dev/null; then
         UFW_OFF_BY_US=1
         run ufw --force disable
         run ufw --force enable
@@ -1182,7 +1182,7 @@ judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests
     if grep -qiE 'timed out|timeout|fail|forc|destroy|kill' <<< "$text"; then
         fail "libvirt-guests reported a timeout, a failure or a forced stop: the journal is above"
     fi
-    grep -F "$domain" <<< "$text" | grep -qiE 'complete' || \
+    grep -F "$domain" <<< "$text" | grep -iE 'complete' >/dev/null || \
         fail "libvirt-guests logged no completed shutdown of $domain (a line naming it and 'complete'): the journal is above"
     log "ok: libvirt-guests shut $domain down, without a save, a timeout or a forced stop"
 }
@@ -1275,7 +1275,7 @@ netns_names() {
 }
 
 make_netns() {    # make_netns <name>: refuses one that exists
-    if ip netns list | awk '{print $1}' | grep -qxF "$1"; then
+    if ip netns list | awk '{print $1}' | grep -xF "$1" >/dev/null; then
         fail "a network namespace $1 exists already: not this run's, so it is left alone"
     fi
     run ip netns add "$1"
