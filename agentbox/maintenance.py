@@ -47,7 +47,7 @@ import re
 import sys
 import time
 
-from . import activity, host_units, images, lifecycle, paths, programs, settings, state_files
+from . import activity, host_units, hostsetup, images, lifecycle, paths, programs, settings, state_files
 from .commands import Result, declare
 from .errors import Fail, die
 from .sanitize import clean
@@ -59,6 +59,10 @@ LOCK = os.path.join(paths.STATE, "maintenance")
 RECORD = os.path.join(paths.STATE, "maintenance.json")
 START_SECONDS = 3 * 3600        # systemctl start of a step's unit; the units have time limits of their own
 POLL = paths.tunable("AGENTBOX_MAINTENANCE_POLL_SECONDS", 15)     # between two looks at the Builds
+# agentbox watch asks for warnings on every poll; the Host firewall's part (firewall-cmd is slow)
+# is asked again only after this long, or when the Host setup changed
+FIREWALL_WARNINGS_FOR = paths.tunable("AGENTBOX_FIREWALL_WARNINGS_MS", 60000) / 1000
+_firewall_warnings = None       # (monotonic time, Host setup, warnings) of the last look
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}")
 # the steps in their order, with what the Activity entries and the journal call them
@@ -322,11 +326,79 @@ def timer_missing():
     return not _unit_file(host_units.MAINTENANCE_TIMER) and _unit_file(host_units.FEEDS_TIMER)
 
 
+def _port_rules_warning(setup):
+    """The Own table in the kernel against the file, in Network mode only.
+
+    `nft` may not be asked without root, or at all: then this reports nothing, and nothing in
+    its place. A table that is absent or differs is a warning.
+    """
+    if setup["mode"] != hostsetup.NETWORK:
+        return None
+    from . import generate
+    try:
+        with open(generate.PORT_RULES, encoding="utf-8") as f:
+            expected = f.read()
+    except OSError:
+        expected = ""
+    try:
+        answer = programs.run(["nft", "list", "table", "inet", "agentbox_ports"], 30, ok=None, c_locale=True)
+    except Fail:
+        return None
+    if answer.returncode:
+        said = (answer.stderr or "").lower()
+        if "operation not permitted" in said or "permission denied" in said:
+            return None
+        if "no such file or directory" not in said and "does not exist" not in said:
+            return None
+        problem = "the table is not loaded"
+    elif not expected:
+        problem = f"{generate.PORT_RULES} is missing"
+    else:
+        problem = generate.port_rules_problem(expected, answer.stdout)
+    if not problem:
+        return None
+    return {"code": "port_rules_not_loaded",
+            "message": f"The Own table of Host-access ports is not loaded as {generate.PORT_RULES} says "
+                       f"({problem}): sudo systemctl reload-or-restart agentbox-ports.service, or sudo agentbox regenerate"}
+
+
+def _host_firewall_warnings(setup):
+    """Detection and the running firewall's missing openings, with stable warning codes; a
+    firewall that fails a question is unknown. Kept for FIREWALL_WARNINGS_FOR in this process."""
+    global _firewall_warnings
+    now = time.monotonic()
+    if _firewall_warnings and _firewall_warnings[1] == setup and now - _firewall_warnings[0] < FIREWALL_WARNINGS_FOR:
+        return _firewall_warnings[2]
+    from . import host_firewall
+    try:
+        found = host_firewall.detect()
+        problems = found["problems"]
+        lacking = [] if problems else host_firewall.missing(setup, found=found)
+    except Fail as e:
+        problems, lacking = [e.message], []
+    if problems:
+        said = [{"code": "host_firewall_unknown",
+                 "message": "The Host firewall could not be read, so nothing was changed: " + "; ".join(problems)}]
+    elif lacking:
+        names = " and ".join(found["firewalls"])
+        said = [{"code": "host_firewall_not_told",
+                 "message": f"{names} is active but misses {len(lacking)} Agent Box openings: "
+                            "sudo agentbox regenerate tells it"}]
+    else:
+        said = []
+    _firewall_warnings = (now, setup, said)
+    return said
+
+
 def warnings():
     """What the Host lacks for its maintenance and safety, as [{"code", "message"}] (stable codes,
     ADR 0012): `maintenance_timer_missing` while timer_missing(); `builds_on_host` while the
-    Setting build_vm is off (ADR 0025), so Builds run as root on the Host. Settings that cannot
-    be read add nothing here (every command that reads them says so)."""
+    Setting build_vm is off (ADR 0025), so Builds run as root on the Host;
+    `port_rules_not_loaded` while Network mode's Own table in the kernel is not what
+    /etc/agentbox/ports.nft says (nothing where nft cannot be asked);
+    `host_firewall_not_told` while an active Host firewall lacks an Agent Box opening; and
+    `host_firewall_unknown` when the Adapter cannot read the firewall's state. Settings or the
+    Host setup that cannot be read add nothing here (every command that reads them says so)."""
     found = []
     if timer_missing():
         found.append({"code": "maintenance_timer_missing", "message": f"The timer of the Maintenance window "
@@ -339,6 +411,14 @@ def warnings():
         found.append({"code": "builds_on_host", "message": "Builds run as root on the Host (the Setting build_vm "
                       "is off): their code reaches root on the Host. sudo agentbox set-settings build_vm=true runs "
                       "them in throwaway build VMs"})
+    try:
+        setup = hostsetup.load()
+    except Fail:
+        return found
+    port_rules = _port_rules_warning(setup)
+    if port_rules:
+        found.append(port_rules)
+    found.extend(_host_firewall_warnings(setup))
     return found
 
 

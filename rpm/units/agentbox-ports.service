@@ -1,0 +1,16 @@
+# Agent Box's own rules of the Control Room, Orca and SSH ports (ADR 0030). setup or
+# regenerate writes /etc/agentbox/ports.nft. A stop deliberately leaves the kernel table in place.
+[Unit]
+Description=Agent Box Host-access port rules
+DefaultDependencies=no
+After=local-fs.target
+Before=sockets.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/agentbox/ports.nft
+ExecReload=/usr/sbin/nft -f /etc/agentbox/ports.nft
+
+[Install]
+WantedBy=sockets.target

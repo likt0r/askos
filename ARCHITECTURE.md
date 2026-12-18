@@ -103,23 +103,45 @@ flowchart LR
 - How far the Orca ports (one per VM), the SSH ports (one per VM with SSH access) and the
   Control Room reach is the mode of the **Host setup** (`/etc/agentbox/host.json`, written only
   by `agentbox setup` on the Host, never by the Control Room). **Local-only**, the default: they
-  listen on the loopback address only, and no firewall rule is added. **Network mode**: the
-  Control Room listens on the bind address, the Orca and SSH ports on every address, and
-  firewalld rich rules in the default zone accept only the named home network on them;
-  everything else on those ports is rejected, over IPv4 and IPv6. The rules cover the whole
-  Orca port range 6801–7054 and the whole SSH port range 2201–2454, so a new VM or turning SSH
-  access on needs no firewall change; only the ports of VMs in the registry have anything
-  listening. `agentbox setup` sets the rules and, when `--force` switches the mode or the home
-  network, takes back those that no longer apply. It adds them before any port listens on every
-  address, and takes them back only once the Orca and SSH port sockets and the Control Room
-  listen where the new Host setup says; a run that stops before keeps them until a run again
-  gets there, and that run leaves exactly the rules the recorded Host setup needs, also when
+  listen on the loopback address only. **Network mode**: the Control Room listens on the bind
+  address, the Orca and SSH ports on every address. Every port rule is in Agent Box's own
+  nft table **`inet agentbox_ports`** (`/etc/agentbox/ports.nft`, loaded by
+  `agentbox-ports.service`): traffic from the VM networks (`abox-*`) and the build network
+  (`aboxbuild`) returns to `agentbox_vm` first, then loopback and established, related
+  traffic are accepted, each recorded or still noted Network-mode Host setup accepts its own
+  home network on its Control Room port, 6801–7054 and 2201–2454, and everything else on
+  the covered ports is rejected, IPv6 explicitly. The covered ports also include 6768–6800
+  and 16768, where the desktop Orca runtime listens. One accept rule per Host setup means a
+  different home network never reaches another setup's Control Room port. The table is empty only while
+  the recorded Host setup is Local-only and nothing is noted.
+  A small **Adapter** tells the active Host firewall what these rules accept: the VM services
+  on the VM bridges, and in Network mode the home network on those ports. It carries no
+  security rule of its own. For firewalld it writes the rich rules (accepts and rejects) of
+  `agentbox/firewall.py` into the zone of the interface that holds the bind address, or the
+  default zone when no zone names it; when firewalld is enabled but stopped it uses
+  `firewall-offline-cmd`. For an active ufw it writes `allow` rules for the same sources and
+  ports; an inactive ufw gets none. With no Host firewall it calls nothing, and with one it
+  cannot read it changes nothing and says so.
+  `agentbox setup` notes a new Host setup, the Adapter openings it is about to add and those
+  of a replaced Host setup that the new one does not need before it writes and loads the
+  table and only then lets the Adapter open them. It writes and loads the table at the early
+  Host-steps checkpoint too, so a later stop leaves the file for the next boot. It takes the
+  old openings and Host setups back only once the Orca and SSH port sockets and the Control
+  Room listen where the new Host setup says; a run that stops before keeps them until a run
+  again gets there, and that run leaves exactly what the recorded Host setup needs, also when
   the stopped run had added those of a home network it never recorded. On a switch to
   Local-only the rules stay while a VM being deleted (`agentbox delete` stopped before its
   units went) may still listen on every address: `setup` stops and names the delete to finish.
-  The rules of the SSH ports are also added by
-  `regenerate`, and by `set-ssh` before it opens an SSH port, so an update that brings them
-  needs no `setup`, and no SSH port listens on every address before its rules are loaded.
+  `regenerate` and `set-ssh` load the table on every run, also when its file is unchanged, and
+  add the Adapter's SSH openings before any SSH socket moves to every address. A failed load
+  stops setup, `regenerate` and `set-ssh` before any socket is written, rebound or enabled.
+  The Orca and SSH socket units and the Control Room's unit require `agentbox-ports.service`,
+  which is ordered before `sockets.target`. It has no `ExecStop`: a stop, an update or the
+  package's removal leaves the table in the kernel until the Host restarts.
+  `agentbox status` and the `services` event warn with `port_rules_not_loaded` when Network
+  mode's table in the kernel differs from its file (not where `nft` cannot be asked), with
+  `host_firewall_not_told` when an active Host firewall lacks an opening, and with
+  `host_firewall_unknown` when the Adapter cannot read it.
 - **SSH access** to a VM ([ADR 0020](docs/adr/0020-ssh-into-a-vm-through-its-own-host-port.md)) is
   off for a new VM and changed only by the owner, on the Host or in the Control Room: `agentbox
   set-ssh <vm> on|off` turns it on or
@@ -209,10 +231,11 @@ flowchart LR
   the current definition is defined again and, when active, stopped and started, since
   libvirt's dnsmasq reads its options only when the network starts; a VM running on it has no network until its next
   Restart (libvirt does not reconnect a running VM to a restarted network), which
-  `regenerate` says. It also opens the ports the VMs reach in the firewalld zone `libvirt`
-  (as setup does, step 5), before any VM network comes up, so it needs firewalld running, and
-  in Network mode adds the rules of the SSH ports ([Host access](#host-access)) before any
-  unit is written. A socket whose unit text changed is restarted after systemd read it, so
+  `regenerate` says. It also opens the VMs' ports on their bridges in the Host firewall (as
+  setup does, step 5) and loads the Own table on every run, adding the Adapter's SSH openings
+  in Network mode ([Host access](#host-access)), before any unit is written and before any VM
+  network comes up. It works with no Host firewall, an active ufw, or firewalld running or
+  enabled but stopped. A socket whose unit text changed is restarted after systemd read it, so
   it listens on its new address (systemd keeps an active socket where it was); the proxy,
   which holds its listening socket, is stopped first and starts again with the next
   connection. Network numbers and names are fixed once a VM exists. A broken record
@@ -2085,11 +2108,16 @@ capabilities) and does the Host steps, in this order
    writing it) the Allowlist, Watchlist and Legitimate domains of the Release, each only where
    the Host has no record of it; on a Host set up already a missing record stays missing, with a
    warning (see Detection); an empty list of Harmless marks.
-5. **Firewall zone `libvirt`**, which holds the bridges of the VM networks: ports 53
-   (resolver), 443 (proxy), 9100 (token service) and 9101 (its Anthropic route) open, the service `ssh` removed.
-6. **VM network rules**: `agentbox-vmnet.service` enabled, so the rules that let a VM reach
-   only the resolver, the proxy and the token service on its network load at every boot;
-   started when its rules exist (on a new Host `regenerate` writes and loads them).
+5. **Host firewall**: the Adapter detects a running firewalld, an enabled but stopped one,
+   an active ufw or none, says what it found, and opens the VM services on the VM bridges
+   (ports 53, 443, 9100 and 9101; for firewalld in the zone of the VM bridges, `libvirt`, with
+   the service `ssh` removed). It changes nothing for a firewall it cannot read.
+6. **Network and port rules**: `/etc/agentbox/ports.nft` written from the recorded Host setup
+   and everything noted, loaded with `systemctl reload-or-restart agentbox-ports.service`,
+   and that unit enabled; `agentbox-vmnet.service` enabled, so the rules that let a VM reach
+   only the resolver, the proxy and the token service on its network load at every boot, and
+   started when its rules exist (on a new Host `regenerate` writes and loads them). On a first
+   setup the table is empty, and a run that stops at any later step leaves the file for boot.
 7. **`libvirt-guests`**: `/etc/sysconfig/libvirt-guests` written, the service enabled and
    started, never restarted (see VMs).
 8. **Expiry of Temporary allowlist entries**: `agentbox-allowlist-expire.timer` enabled and
@@ -2105,13 +2133,17 @@ capabilities) and does the Host steps, in this order
     build VMs' network while it is off.
 12. **Certificate and password** of the Control Room: the certificate unless there is one; the
     password, a new one only with `--new-password` (see below).
-13. **Firewall for the home network**: in Network mode the rules of the Control Room's, the
-    Orca and the SSH ports, before any of them listens on every address; none in Local-only.
-    Every rule it adds and every rule of a Host setup `--force` replaces that the new one does
-    not have is noted under `/var/lib/agentbox/pending` for step 18, before the firewall changes.
+13. **Firewall for the home network**: in Network mode, before any port listens on every
+    address, the Adapter's openings for the home network on the Control Room's, the Orca and
+    the SSH ports; none in Local-only. The new Host setup, the openings about to be added and
+    those of a Host setup `--force` replaces that the new one does not have are noted under
+    `/var/lib/agentbox/pending` first. Then `ports.nft` is written for the recorded Host setup
+    plus everything noted and loaded; only then does the Adapter add its openings.
 14. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
-    definitions from the VM registry. It loads the VM network rules before it brings up a VM
-    network, so steps 5 and 6 and the rules are in place before any VM can start.
+    definitions from the VM registry. It writes and loads `ports.nft` from the recorded Host
+    setup plus everything noted, and adds the Adapter's SSH openings, before it writes any
+    socket unit. It loads the VM network rules before it brings up a VM network, so steps 5
+    and 6 and the rules are in place before any VM can start.
 15. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
     running sockets with group and mode of the drop-in, in place; the proxies and the Control
     Room restart when a socket's group changed, and in the next run when that restart failed
@@ -2120,15 +2152,20 @@ capabilities) and does the Host steps, in this order
 17. **Control Room**: the command helper's `agentbox-command.socket`, then `agentbox-web.service`,
     enabled and started; the latter restarted after a new Host
     setup, also by the run that goes on after one that stopped before this step.
-18. **Firewall rules taken back**: every rule step 13 noted that the recorded Host setup does
-    not need is removed, only now that `regenerate` has moved the Orca and SSH port sockets and
-    the Control Room has restarted, so on a switch to Local-only no port listens on every
-    address without its rules. A run that stops before leaves them in place, and running setup
-    again takes back what the Host setup it finds recorded does not need: the old rules after a
-    switch, or the new home network's after a run that stopped before writing it. A rule
-    `agentbox setup` did not add and no replaced Host setup had stays. In Local-only nothing is
-    removed while a VM being deleted still has its Orca or SSH port unit, which `regenerate`
-    does not rebind: setup stops there and names the `agentbox delete` to finish first.
+18. **Firewall rules taken back**: only now that `regenerate` has moved the Orca and SSH port
+    sockets and the Control Room has restarted, every noted Adapter opening the recorded Host
+    setup does not need is removed from the firewall and zone its item names, then `ports.nft`
+    is written for the recorded Host setup alone and loaded, and last the noted file is
+    cleared. So on a switch to Local-only no port listens on every address without its rules.
+    A Host firewall the Adapter cannot read keeps its noted openings for a later run, but the
+    table still goes back to the recorded Host setup. A connection the replaced home network
+    opened before stays up as established until it closes.
+    A run that stops before leaves them in place, and running setup again takes back what the
+    Host setup it finds recorded does not need: the old rules after a switch, or the new home
+    network's after a run that stopped before writing it. A rule `agentbox setup` did not add
+    and no replaced Host setup had stays. In Local-only nothing is removed while a VM being
+    deleted still has its Orca or SSH port unit, which `regenerate` does not rebind: setup
+    stops there and names the `agentbox delete` to finish first.
 
 Every step changes only what differs from how it should be and says what it changed
 (`--json`: `steps`), so a second run changes nothing; records of the Host (Settings, the VM
@@ -2450,11 +2487,24 @@ laptops.
 
 - **Agent Box does not harden the Host.** SSH, the Host's updates, disk encryption and who can
   log in are the owner's ([Host access](#host-access)). `agentbox setup` takes `ssh` out of
-  the VM networks' firewall zone and, in Network mode, lets only the home network reach the
-  Control Room, the Orca ports and the SSH ports ([Setting a Host up](#setting-a-host-up)). Root on the Host
+  the VM networks' firewall zone and, in Network mode, its Own nft table lets only the home
+  network reach the Control Room, the Orca ports and the SSH ports, with the Host firewall
+  told to match ([Setting a Host up](#setting-a-host-up)). Root on the Host
   has every VM and every credential; the owner's account is in `libvirt`, which controls every
   VM and makes it a Host admin in effect. Mitigation: what hardens any Fedora machine, as on the
   owner's Host: SSH by key only, daily updates, an encrypted disk.
+- **The port rules have known limits** ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
+  In Network mode the Own table rejects the Control Room's, Orca and SSH ports from every
+  interface except loopback, the VM bridges and the home network: a container on the Host
+  cannot reach them through libvirt's `virbr0` or podman's and docker's bridges, whose zones
+  might accept them. A Host firewall that does not drop what is not opened is no second layer
+  for these ports (ufw with its incoming policy set to allow, for instance), so a missing Own
+  table would leave them open beyond the home network; the two warnings are the only
+  detection. And `nftables.service`, where the owner enables it with a configuration starting
+  `flush ruleset`, removes the Own table at boot after the sockets already listen, until it is
+  loaded again, and a connection opened in that window stays accepted as established until it
+  closes: `port_rules_not_loaded` is the only detection, and the next setup, `regenerate` or
+  `set-ssh` repairs it.
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,
@@ -2562,12 +2612,19 @@ laptops.
 
 ### What no test covers
 
+- **The real Host firewall only in CI.** The normal suite round-trips the Own table through a
+  real `nft` in an unprivileged namespace. A separate CI job on GitHub's Ubuntu runner loads it
+  through the shipped `agentbox-ports.service` and sends real packets from a home-network and
+  an outside network namespace, over IPv4 and IPv6, with no Host firewall, with firewalld and
+  with ufw from Ubuntu's packages, also with the Own table removed. No test checks Fedora's
+  firewalld version, nor that starting, restarting or reloading firewalld leaves the table:
+  that is a manual check on a Fedora Host.
 - **No test runs a VM.** The tests run the real CLI, proxy, token service, Anthropic route and Control Room
   against fake external programs (`virsh`, `virt-install`, `qemu-img`, `podman`, `firewall-cmd`,
   `systemctl`, `curl` for GitHub and Anthropic) and a local TLS server standing in for
   `api.anthropic.com`, and CI installs and updates the RPM in a Fedora
   container ([CONTRIBUTING.md](CONTRIBUTING.md)). No test boots a VM (fw_cfg, the guest agent,
-  the Safeguards at work), loads the nftables and firewalld rules into a kernel (that a VM
+  the Safeguards at work), loads the VM networks' nftables rules into a kernel (that a VM
   reaches nothing but the resolver, the proxy and the token service), runs a Build with podman
   and bootc-image-builder (that `--build-container` makes the pristine fedora-bootc osbuild's
   buildroot, and what bootc still runs from the Image, is known from their source and

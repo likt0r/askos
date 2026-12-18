@@ -127,7 +127,7 @@ The part of Agent Box that tells the active Host firewall to let the ports throu
 _Avoid_: firewall backend, firewall driver
 
 **Own table**:
-Agent Box's nft table of the Control Room's, Orca and SSH ports, `inet agentbox_ports`: loopback and the home network accepted, everything else rejected; empty in Local-only ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)). Not the VM networks' table (`inet agentbox_vm`).
+Agent Box's nft table of the Control Room's, Orca and SSH ports, `inet agentbox_ports`, loaded by `agentbox-ports.service` from `/etc/agentbox/ports.nft`: the VM networks' traffic left to `agentbox_vm`, loopback and each Network-mode Host setup's home network accepted, everything else rejected, IPv6 included; empty while the Host setup is Local-only and setup holds no Network-mode one to take back ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)). Not the VM networks' table (`inet agentbox_vm`).
 _Avoid_: port firewall, Network-mode rules
 
 ## VM lifecycle

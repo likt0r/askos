@@ -212,7 +212,7 @@ def _each(*steps):
         raise failure
 
 
-def _change(name, change, ends_sessions=False, again=None, pending_only=False):
+def _change(name, change, ends_sessions=False, again=None, pending_only=False, load_off=False):
     """Apply change(record) -> record. When what reaches the VM changes, the pending marker is
     set first, whatever the VM's state: a VM without its marker could resume, or start with a
     file a failed write left, with a removed key, so when the marker cannot be written nothing
@@ -226,9 +226,10 @@ def _change(name, change, ends_sessions=False, again=None, pending_only=False):
     sessions have ended whatever fails later. A failure after the save is ssh_not_applied with
     what finishes it (its parameter finish): again, the same call as the user gives it (with
     pending_only only while the VM has its marker), otherwise agentbox regenerate; a running VM
-    that does not take the change is ssh_pending (_live). Returns (before, after, state, applies,
-    defined), applies: now (the VM runs and has it), on_resume (any other VM that is not off), next_start (off),
-    None when nothing changed."""
+    that does not take the change is ssh_pending (_live). With load_off, a call that leaves SSH
+    access off still loads the Own table after closing the port (set-ssh), never before it.
+    Returns (before, after, state, applies, defined), applies: now (the VM runs and has it),
+    on_resume (any other VM that is not off), next_start (off), None when nothing changed."""
     with vm_change.changing(name, registry_lock=True, lifecycle=True) as record:     # the locks, in their order
         before = record.before
         after = change(before)
@@ -256,7 +257,7 @@ def _change(name, change, ends_sessions=False, again=None, pending_only=False):
         on = registry.ssh_access(after)
         closed = []
         try:
-            _each(lambda: closed.append(not on and generate.ssh_port(after)),
+            _each(lambda: closed.append(not on and generate.ssh_port(after, load=load_off)),
                   lambda: ends_sessions and _end_sessions(name))
             port = closed[0]
             made = (on or bool(registry.ssh_keys(after))) and generate.ssh_host_key(after)
@@ -335,7 +336,7 @@ def set_ssh(parsed):
         name = registry.check(positional[0])
         before, after, state, applies, defined = _change(
             name, lambda rec: rec if registry.ssh_access(rec) == on else {**rec, "ssh_access": on},
-            ends_sessions=not on, again=None if on else f"agentbox set-ssh {name} off")
+            ends_sessions=not on, again=None if on else f"agentbox set-ssh {name} off", load_off=True)
     except Fail as f:
         _record(action, activity.known_vm(positional), what, f)
         raise

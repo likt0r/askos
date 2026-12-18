@@ -44,7 +44,8 @@ DIRECTORIES = ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/systemd/syste
 # (journalctl: the CLI reads the proxies' logs and Activity with it, never the Host's journal in tests)
 PROGRAMS = (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"), ("systemctl", "fake_systemctl.py"),
             ("virt-install", "fake_virt_install.py"), ("firewall-cmd", "fake_firewall_cmd.py"),
-            ("journalctl", "fake_journalctl.py"))
+            ("firewall-offline-cmd", "fake_firewall_offline_cmd.py"), ("ufw", "fake_ufw.py"),
+            ("nft", "fake_nft.py"), ("ip", "fake_ip.py"), ("journalctl", "fake_journalctl.py"))
 # the classifier the proxy and agentbox ask for a destination's Signals (add_classifier)
 SUSPICIOUS = os.path.join(REPO, "proxy", "agentbox-suspicious")
 # where the Builds' disks lie, and their records (add_build)
@@ -410,6 +411,10 @@ class Host:
         return os.path.join(self.root, rel)
 
     def scenario(self, **s):
+        # Fedora's running Host firewall is the default for the real-CLI harness. Tests of
+        # none/offline detection say systemctl_active=[] explicitly; the Adapter's isolated
+        # harness has its own scenario writer and starts with no firewall.
+        s.setdefault("systemctl_active", ["firewalld.service"])
         with open(os.path.join(self.dir, "scenario.json"), "w") as f:
             json.dump(s, f)
 

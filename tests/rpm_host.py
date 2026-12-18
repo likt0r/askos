@@ -34,13 +34,15 @@ SKIP = ("/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp", "/var/cache", "/var
         "/var/lib/rpm", "/var/lib/dnf", "/src")
 HASHED = ("/etc/", "/var/")
 FAKES = {"systemctl": "fake_systemctl.py", "firewall-cmd": "fake_firewall_cmd.py", "virsh": "fake_virsh.py",
-         "virt-install": "fake_virt_install.py", "qemu-img": "fake_qemu_img.py"}
+         "virt-install": "fake_virt_install.py", "qemu-img": "fake_qemu_img.py", "nft": "fake_nft.py",
+         "ufw": "fake_ufw.py", "firewall-offline-cmd": "fake_firewall_offline_cmd.py", "ip": "fake_ip.py"}
 OWNER = "owner"
 BUILD = "base-20261101-0300"
 VMS = ("work", "priv")
 # what agentbox setup enables (agentbox/hoststeps.py, setup.py) and agentbox regenerate for
 # the Activity journal, the timers and the VMs
-ENABLED = ["agentbox-web.service", "agentbox-vmnet.service", "agentbox-allowlist-expire.timer",
+ENABLED = ["agentbox-web.service", "agentbox-vmnet.service", "agentbox-ports.service",
+           "agentbox-allowlist-expire.timer",
            "agentbox-container-image-cleanup.timer", "agentbox-alert-watch.service",
            "libvirt-guests.service", "systemd-journald@agentbox.socket", "agentbox-maintenance.timer",
            "agentbox-feeds.timer"]

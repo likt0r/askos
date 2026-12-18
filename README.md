@@ -82,7 +82,7 @@ sudo agentbox setup --mode network --bind 192.0.2.8 --home-network 192.0.2.0/24 
 It writes the **Host setup** (`/etc/agentbox/host.json`), asks for the Control Room password
 twice (at least 16 characters), creates the certificate and does the Host steps listed in
 [ARCHITECTURE.md](ARCHITECTURE.md#setting-a-host-up): groups, the lists a new Host starts
-with, the firewall zone of the VM networks, the units, and the Control Room. Then:
+with, the Host firewall and Agent Box's own port rules, the units, and the Control Room. Then:
 
 ```sh
 sudo agentbox set-github-app <APP_ID> < key.pem   # a GitHub App (see below), checked with GitHub first
@@ -99,7 +99,7 @@ sudo agentbox pair priv                      # start it and print its Pairing co
 | Control Room | `https://127.0.0.1:8800` | `https://<bind>:8800` |
 | Orca ports (6801–7054) | `127.0.0.1` only | every address, but the firewall lets only the home network through |
 | SSH ports (2201–2454) | `127.0.0.1` only | every address, but the firewall lets only the home network through |
-| Firewall | no rule for any network | in the default zone: the home network accepted on the Control Room's port, 6801–7054 and 2201–2454; everything else rejected there and on 6768–7054 and 16768 |
+| Firewall | Agent Box's Own table is empty; the Host firewall is told only about the VMs' ports on their bridges | Agent Box's Own table accepts loopback and the home network on the Control Room's port, 6801–7054 and 2201–2454, and rejects everything else there and on 6768–7054 and 16768, IPv6 included; the Host firewall is told to match for the home network, and about the VMs' ports on their bridges |
 | Pairing codes name | `127.0.0.1` | the bind address |
 | Sign-in links name | `127.0.0.1` | the bind address |
 | For | a laptop that is its own Host | a home server driven from laptops in the home network (or a VPN into it) |
@@ -175,13 +175,14 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
   the RPM, is decided and not built ([ADR
   0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
   [#311](https://github.com/likt0r/askos/issues/311)). Until then setup and the units assume
-  Fedora's tools: firewalld for the zone of the VM networks and the rules of Network mode, an
-  RPM installed with `dnf`, and `dnf needs-restarting` for the Control Room's reboot notice.
+  Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side runs on no
+  Host yet, only in a CI job against Ubuntu's ufw), an RPM installed with `dnf`, and `dnf needs-restarting` for the Control
+  Room's reboot notice.
 - **Debian and other distributions without `dnf`:** there is no package for them, for the same
   reasons; a further package would add to the testing ([ADR
   0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).
 - **macOS as the Host:** a Mac cannot be a Host today: the Host needs KVM, libvirt, systemd,
-  nftables and firewalld, none of which macOS has. A native Mac Host, with macOS's own services
+  nftables and a Host firewall that Agent Box's Adapter knows, none of which macOS has. A native Mac Host, with macOS's own services
   in their place, is decided and not built ([ADR
   0028](docs/adr/0028-a-mac-becomes-a-host-natively.md),
   [#302](https://github.com/likt0r/askos/issues/302)). A Mac works as a laptop that drives a
@@ -622,8 +623,9 @@ directly, `ssh -p 2203 -o HostKeyAlias=lab.agentbox agent@127.0.0.1`.
 
 Each VM has its own SSH port, 2200 + its network number (`agentbox ssh` names it), reachable
 where its Orca port is: on `127.0.0.1` in Local-only, also from the home network in Network mode
-(see [the two modes](#local-only-and-network-mode)). The firewall
-rules of the SSH ports come with `agentbox regenerate`, so an update needs no `setup` for them.
+(see [the two modes](#local-only-and-network-mode)). The Own table and the Adapter's openings
+for the SSH ports are loaded by `agentbox regenerate` and before `set-ssh` opens one, so an
+update needs no `setup` for them.
 A connection wakes the VM like an Orca connection
 and is recorded as its Actor `SSH (<address>)`. You log in as `agent`, the user Orca and the
 agents run as, only with a key; `ssh -L` works, remote and agent forwarding do not. A session,

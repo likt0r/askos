@@ -7,24 +7,26 @@ an empty Claude token file, the file of its VM variables (vmenv.py), the file of
 from the record: it holds their values, the record only their names), the file of its SSH access
 with the SSH host key it makes once (sshkeys.py), the Observer directory and the
 libvirt domain (through virt-install, ADR 0004);
-for all VMs together the nftables rules of the VM networks and the storage
-pool of their disks, and the journald
+for all VMs together the nftables rules of the VM networks, the Own table of Host-access
+ports and the storage pool of their disks, and the journald
 namespace of Activity with its retention, the timer of the Maintenance window (maintenance
 time; maintenance.py) and of the Feeds (feed interval) with the Feeds service (young-domain
 days), the unit of the Builds and the services of the version check (versions.py), all from
-the Settings. In Network mode it adds the firewall rules of the SSH ports before any SSH port
-listens on every address (firewall.py), so an update needs no setup for them. Running it
-again changes nothing unless a record or the retention changed. What was written but not applied
-when a run failed (firewall rules, units) is applied by the next run.
+the Settings. It loads the Own table on every run and tells the Host firewall through the
+Adapter before any socket moves (host_firewall.py), so an update needs no setup for them.
+Running it again changes nothing unless a record or the retention changed; the mandatory
+table load is not a change. What was written but not applied when a run failed (VM network
+rules, units) is applied by the next run.
 """
 import base64
 import collections
+import ipaddress
 import os
 import re
 import stat
 import sys
 
-from . import activity, build_vm_run, firewall, footprint, hostsetup, paths, programs, registry, settings, sshkeys
+from . import activity, build_vm_run, firewall, footprint, host_firewall, hostsetup, paths, programs, registry, settings, sshkeys
 from . import domain_args, host_units, hostfacts, state_files
 from . import states, versions, virsh, vmenv
 from .commands import Result, declare
@@ -33,6 +35,7 @@ from .registry import bridge, dom, guest_ip, host_ip, mac
 
 VCPUS = 24
 VM_RULES = os.path.join(paths.CONF, "vm-input.nft")     # host_units.VMNET loads them (enabled by agentbox setup)
+PORT_RULES = os.path.join(paths.CONF, "ports.nft")      # host_units.PORTS loads them before any port socket
 # More for the Anthropic route's unit: its process holds every VM's Claude token (ADR 0023), and
 # needs only its inherited connection, files, the journal and TCP to api.anthropic.com (glibc's
 # resolver may use AF_UNIX and AF_NETLINK). MemoryDenyWriteExecute stays out: not every Python
@@ -99,6 +102,142 @@ def nft_rules(records):
         *build_vm_run.rule_lines(),
         "}",
     ])
+
+
+def port_rules(recorded, noted=()):
+    """The one atomic transaction for Agent Box's own table of Host-access ports.
+
+    The recorded Host setup and every Network-mode setup still noted by setup contribute
+    their own home network and Control Room port. VM and build bridges return to
+    ``agentbox_vm``; loopback and established replies pass; IPv6 and every other source
+    are rejected. With only Local-only setups there are no chains and so no port rules. A
+    Network-mode setup whose port or network a file damaged still closes what it can: the
+    Orca and SSH ports, and its port when that is a port, with no accept.
+    """
+    setups, web_ports, network_mode = [], set(), False
+    for setup in (recorded, *tuple(noted)):
+        if not isinstance(setup, dict) or setup.get("mode") != hostsetup.NETWORK:
+            continue
+        network_mode = True
+        network, port = setup.get("home_network"), setup.get("web_port")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            continue
+        web_ports.add(port)
+        try:        # only an IPv4 network goes into the nft text, never what else a file says
+            network = str(ipaddress.IPv4Network(network, strict=True))
+        except (TypeError, ValueError):
+            continue
+        if (network, port) not in setups:
+            setups.append((network, port))
+    lines = ["table inet agentbox_ports", "delete table inet agentbox_ports",
+             "table inet agentbox_ports {"]
+    if network_mode:
+        jump_ports = [*(str(port) for port in sorted(web_ports)), firewall.ORCA_REJECT[0],
+                      firewall.ORCA_REJECT[1], firewall.SSH_PORTS]
+        lines += [
+            "  chain input {",
+            "    type filter hook input priority -5; policy accept",
+            f"    tcp dport {{ {', '.join(jump_ports)} }} jump ports",
+            "  }",
+            "  chain ports {",
+            '    iifname { "abox-*", "aboxbuild" } return',
+            '    iifname "lo" accept',
+            "    ct state established,related accept",
+        ]
+        for network, port in setups:
+            lines.append(f"    ip saddr {network} tcp dport {{ {port}, {firewall.ORCA_ACCEPT}, "
+                         f"{firewall.SSH_PORTS} }} accept")
+        lines += ["    meta nfproto ipv6 reject", "    reject", "  }"]
+    lines.append("}")
+    return "".join(line + "\n" for line in lines)
+
+
+def _port_table(text):
+    """The chains of an agentbox_ports transaction or listing, in their written order."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    try:
+        start = lines.index("table inet agentbox_ports {", 2 if lines[:2] == [
+            "table inet agentbox_ports", "delete table inet agentbox_ports"] else 0)
+    except ValueError:
+        raise ValueError("table inet agentbox_ports is missing") from None
+    chains, current = {}, None
+    for line in lines[start + 1:]:
+        if line == "}" and current is None:
+            return chains
+        if current is None:
+            match = re.fullmatch(r"chain\s+(\S+)\s*\{", line)
+            if match is None:
+                raise ValueError(f"unexpected table line: {line}")
+            current = match.group(1)
+            chains[current] = []
+        elif line == "}":
+            current = None
+        else:
+            chains[current].append(line)
+    raise ValueError("table inet agentbox_ports is not complete")
+
+
+def _numeric_set(rule):
+    match = re.search(r"\btcp dport\s*\{([^{}]*)\}", rule)
+    if match is None:
+        return None
+    intervals = []
+    for element in match.group(1).split(","):
+        bounds = element.strip().split("-", 1)
+        try:
+            first = int(bounds[0])
+            last = int(bounds[-1])
+        except ValueError:
+            raise ValueError(f"not a numeric TCP port set: {match.group(1)}") from None
+        intervals.append((first, last))
+    merged = []
+    for first, last in sorted(intervals):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(last, merged[-1][1]))
+        else:
+            merged.append((first, last))
+    return rule[:match.start()] + repr(merged) + rule[match.end():]
+
+
+def _same_port_rule(expected, found):
+    def words(line):
+        line = line.strip().removesuffix(";")
+        return re.sub(r"\s+", " ", line)
+
+    expected, found = words(expected), words(found)
+    expected = re.sub(r"priority\s+(?:filter\s+)?-\s*5\b", "priority -5", expected)
+    found = re.sub(r"priority\s+(?:filter\s+)?-\s*5\b", "priority -5", found)
+    if expected == "meta nfproto ipv6 reject" and found == "reject with icmpv6 port-unreachable":
+        return True
+    try:
+        expected_set, found_set = _numeric_set(expected), _numeric_set(found)
+    except ValueError:
+        return False
+    if expected_set is None or found_set is None:
+        return expected == found
+    return expected_set == found_set
+
+
+def port_rules_problem(expected, found):
+    """None when a real ``nft list table`` has exactly the expected rules, else the difference.
+
+    nft's cosmetic priority spelling, sorted/merged numeric TCP sets and canonical IPv6
+    reject do not count as differences. Chain and rule order and every security decision do.
+    """
+    try:
+        wanted, actual = _port_table(expected), _port_table(found)
+    except ValueError as e:
+        return str(e)
+    if list(wanted) != list(actual):
+        return f"chains differ: expected {list(wanted)}, found {list(actual)}"
+    for name, rules in wanted.items():
+        other = actual[name]
+        if len(rules) != len(other):
+            return f"chain {name}: expected {len(rules)} rules, found {len(other)}"
+        for index, (one, two) in enumerate(zip(rules, other), 1):
+            if not _same_port_rule(one, two):
+                return f"chain {name}, rule {index}: expected {one!r}, found {two!r}"
+    return None
 
 
 def _dnsmasq_options(rec):
@@ -234,6 +373,8 @@ CPUQuota=50%
 {hardening}{CLAUDE_HARDENING}""",
         names["gui.socket"]: f"""[Unit]
 Description=Orca access to VM {vm}
+Requires={host_units.PORTS}
+After={host_units.PORTS}
 
 [Socket]
 ListenStream={hostsetup.port_listen(setup, port)}
@@ -256,6 +397,8 @@ TimeoutStartSec=180
 """,
         **({names["ssh.socket"]: f"""[Unit]
 Description=SSH access to VM {vm}
+Requires={host_units.PORTS}
+After={host_units.PORTS}
 
 [Socket]
 ListenStream={hostsetup.port_listen(setup, registry.ssh_port(rec))}
@@ -325,6 +468,23 @@ def _write_if_changed(path, data, mode, pending):
     """Write when different; the pending marker comes first, so a run that dies
     before applying leaves it for the next run."""
     return state_files.write_if_changed(path, data, mode, before=lambda: mark_pending(pending), fail=False)
+
+
+def load_port_rules(recorded=None, noted=None):
+    """Write and atomically load the Own table, reloading even when the file is unchanged.
+
+    ``recorded`` lets setup include a new Host setup before it writes host.json. ``noted``
+    is the list of pending Host setups; by default it comes from the Adapter-neutral NOTED
+    file. A failed load raises before the caller can write, rebind or enable any socket.
+    Returns whether ports.nft changed, not whether the mandatory reload ran.
+    """
+    recorded = hostsetup.load() if recorded is None else recorded
+    if noted is None:
+        noted = host_firewall.read_noted()["setups"]
+    changed = state_files.write_if_changed(
+        PORT_RULES, port_rules(recorded, noted=noted).encode(), 0o644)
+    programs.systemctl("reload-or-restart", host_units.PORTS)
+    return changed
 
 
 def apply_pending(what, *systemctl, timeout=120):
@@ -637,19 +797,25 @@ def vm_ssh(rec):
     return "ssh-host-key" if made else "vm-ssh" if written else False
 
 
-def ssh_port(rec):
-    """The units of the VM's SSH port as its SSH access says (regenerate's step for this VM's
-    units): written, loaded and listening while it has SSH access, else stopped and gone.
-    In Network mode the firewall rules of the SSH ports are added first where missing
-    (firewall.ssh_ports). Callers hold state_files.locked(paths.REGISTRY) (vm_change: the order of
-    the locks). Whether something changed."""
-    if registry.ssh_access(rec):
-        firewall.ssh_ports(hostsetup.load())
+def ssh_port(rec, load=False):
+    """The units of the VM's SSH port as its SSH access says, behind both firewall layers.
+
+    While access is on, the Own table and the Adapter's SSH openings are loaded before any
+    unit is written, rebound or enabled. While access is off, closing the port stays the first
+    operation; with ``load`` (set-ssh) the mandatory table load follows it. Callers hold the
+    registry lock. Returns whether a unit changed.
+    """
+    access = registry.ssh_access(rec)
+    if access:
+        load_port_rules()
+        host_firewall.ssh_ports(hostsetup.load())
     changed = _units(rec)
     apply_pending("units", "daemon-reload")
     changed = _rebind(rec) or changed
-    if registry.ssh_access(rec):
+    if access:
         programs.systemctl("enable", "--now", footprint.unit_name(rec["name"], "ssh.socket"))
+    elif load:
+        load_port_rules()
     return changed
 
 
@@ -1026,18 +1192,20 @@ def ports_free():
 
 
 def apply():
-    """The Host configuration of every VM from the registry; what changed as
-    {"vms": {vm: [step, ...]}, "firewall": bool, "ssh_rules": int, "storage": bool,
-    "retention": days or None, "timers": bool, "build_network_removed": bool}: "firewall" whether
-    the VM networks' rules were loaded, "ssh_rules" how many firewall rules of the SSH ports were
-    added (Network mode), "build_network_removed" whether the build VMs' network went (build_vm
-    off).
-    Callers hold state_files.locked(paths.REGISTRY), like create and delete, so runs never overlap."""
+    """The Host configuration of every VM from the registry and both port-firewall layers.
+
+    The Own table is always loaded, then the Adapter adds the SSH openings, before any unit
+    is written. ``host_firewall`` reports the detection and its human-readable changes;
+    ``port_rules`` says only whether ports.nft changed (its load itself happens every run).
+    Callers hold state_files.locked(paths.REGISTRY), so runs never overlap.
+    """
     records = registry.all_records()     # a broken registry stops everything before any change
     values = settings.load()             # so do broken settings
     ports_free()                         # so does a service that would keep resolver or proxy from starting
-    # in Network mode the SSH ports listen on every address: their firewall rules come first
-    ssh_rules = firewall.ssh_ports(hostsetup.load())
+    setup = hostsetup.load()
+    own_rules = load_port_rules(setup)
+    found = host_firewall.detect()
+    adapter_changes = host_firewall.ssh_ports(setup, found=found)
     days = values["activity_retention_days"]
     # a VM being deleted stays isolated until its network is gone
     isolated = records + [m["record"] for m in footprint.being_deleted() if not m.get("network_removed")]
@@ -1075,7 +1243,8 @@ def apply():
             changes[rec["name"]].append("sockets")
     if records:
         programs.systemctl("enable", "--now", *[s for rec in records for s in footprint.sockets(rec)])
-    return {"vms": changes, "firewall": nft, "ssh_rules": ssh_rules, "storage": storage,
+    return {"vms": changes, "firewall": nft, "port_rules": own_rules,
+            "host_firewall": {**found, "changes": adapter_changes}, "storage": storage,
             "retention": retention, "timers": timers, "build_network_removed": build_network}
 
 
@@ -1084,8 +1253,9 @@ def report(result):
     lines = [f"{vm}: {SAID[key]}" for vm, done in result["vms"].items() for key in done]
     if result["firewall"]:
         lines.append("network rules reloaded")
-    if result["ssh_rules"]:
-        lines.append(f"{result['ssh_rules']} firewall rules of the SSH ports added for the home network")
+    if result["port_rules"]:
+        lines.append("Own table of the Control Room, Orca and SSH ports written and loaded")
+    lines.extend(result["host_firewall"]["changes"])
     if result["storage"]:
         lines.append(f"storage pool {POOL} for {paths.VMS} created")
     if result["retention"]:
@@ -1099,30 +1269,32 @@ def report(result):
 
 
 def regenerate(parsed):
-    """agentbox regenerate [--json]: the Host configuration of every VM from the registry, the
-    ports of the firewalld zone libvirt the VMs reach (as setup opens them) and, in Network
-    mode, the firewall rules of the SSH ports, so this command alone brings a Host's VMs up to
-    date with an installed Release."""
-    from .hoststeps import libvirt_zone
+    """agentbox regenerate [--json]: regenerate every VM and reconcile both firewall layers.
+
+    The Adapter first opens the VM services on their bridges. apply() then loads the Own
+    table and the Adapter's SSH openings before writing any socket unit.
+    """
     hostsetup.load()    # a Host setup that makes no sense stops us before anything is written
     with state_files.locked(paths.REGISTRY):
         registry.all_records()      # a broken registry stops everything before any change
         settings.load()             # so do broken settings
         ports_free()                # so does a service holding the resolver's or the proxy's ports
-        zone = libvirt_zone()       # before any VM network comes up: the zone rejects what it does not list
+        found = host_firewall.detect()
+        vm_changes = host_firewall.vm_ports(found=found)
         result = apply()
-    result["zone"] = zone
+    result["host_firewall"]["changes"] = vm_changes + result["host_firewall"]["changes"]
 
     def text(result):
-        lines = ([f"firewall zone libvirt: {'; '.join(zone)}"] if zone else []) + report(result)
-        return "\n".join(lines) or "everything up to date"
+        lines = [f"Host firewall: {host_firewall.describe_detection(result['host_firewall'])}"] + report(result)
+        return "\n".join(lines)
     return Result(result, text)
 
 
 DECLARATIONS = {
     "regenerate": declare(regenerate, "agentbox regenerate [--json]", options={"json": False},
                             describe=lambda a: activity.said("Generate the configuration from the VM registry"),
-                          help=("networks, units, disks and VM definitions from the registry,\n"
-                                "the VMs' ports in the firewalld zone libvirt and, in\n"
-                                "network mode, the firewall rules of the SSH ports")),
+                           help=("networks, units, disks and VM definitions from the registry,\n"
+                                 "the Own table of Host-access ports and the Host firewall\n"
+                                 "Adapter's VM and Network-mode openings")),
+
 }

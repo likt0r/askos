@@ -1679,6 +1679,10 @@ class TimerTest(ImagesTest):
     def unit(self, name):
         return self.read("etc/systemd/system/" + name)
 
+    def changes(self):
+        return [c for c in self.systemctl() if c[0] not in ("enable", "is-active")
+                and c != ["reload-or-restart", "agentbox-ports.service"]]
+
     def test_regenerate_writes_the_build_unit_and_no_timer_of_its_own(self):
         self.ok("regenerate")
         service = self.unit("agentbox-build@.service")
@@ -1693,13 +1697,13 @@ class TimerTest(ImagesTest):
         self.forget_calls()
         out = self.ok("set-settings", "rebuild_day=fri")
         self.assertEqual(out, "rebuild_day: sun -> fri\n")
-        self.assertEqual([c for c in self.systemctl() if c[0] != "enable"], [])
+        self.assertEqual(self.changes(), [])
 
     def test_an_unchanged_regenerate_leaves_it_alone(self):
         self.ok("regenerate")
         self.forget_calls()
         self.ok("regenerate")
-        self.assertEqual([c for c in self.systemctl() if c[0] != "enable"], [])
+        self.assertEqual(self.changes(), [])
 
 
 class LogTest(ImagesTest):

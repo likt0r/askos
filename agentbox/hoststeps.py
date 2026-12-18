@@ -18,9 +18,9 @@ import subprocess
 import tempfile
 import time
 
-from . import activity, build_vm_run, classifier, detection, firewall, generate, host_units, hostsetup, list_records
+from . import activity, build_vm_run, classifier, detection, generate, host_firewall, host_units, hostsetup, list_records
 from . import paths, programs, settings, state_files, states
-from .errors import die
+from .errors import Fail, die
 
 # the hand-maintained lists the self-test classifies with
 LISTS = (list_records.WATCHLIST, list_records.LEGITIMATE)
@@ -46,7 +46,7 @@ STREAMS_LOST = "journal-streams"
 JOURNAL_WRITERS = host_units.WEB
 # what the VMs reach on the Host, each on its own network: the resolver, the proxy and the
 # token service with its GitHub part and its Anthropic route
-VM_PORTS = ("53/udp", "53/tcp", "443/tcp", "9100/tcp", "9101/tcp")
+VM_PORTS = host_firewall.VM_PORTS
 # the VMs' proxies (agentbox regenerate writes one unit per VM)
 PROXIES = "agentbox-proxy-*.service"
 LIBVIRT_GUESTS_UNIT = "libvirt-guests.service"
@@ -357,14 +357,6 @@ def seed_lists(warn):
 
 # --- firewall and units ------------------------------------------------------------------
 
-def libvirt_zone():
-    """firewalld puts the bridges of the VM networks into the zone libvirt: the resolver, the
-    proxy and the token service are reachable there, ssh to the Host is not."""
-    changed = firewall.ensure("libvirt", add=[("port", p) for p in VM_PORTS], remove=[("service", "ssh")])
-    words = {("add", "port"): "port {} open", ("remove", "service"): "service {} removed"}
-    return [words.get((verb, kind), f"{verb} {kind} {{}}").format(value) for verb, kind, value in changed]
-
-
 def enable(unit, start=True):
     """The unit enabled (at boot) and, with start, running; only what is not so already."""
     said = []
@@ -378,11 +370,24 @@ def enable(unit, start=True):
 
 
 def vm_rules():
-    """agentbox-vmnet.service loads the rules that let each VM reach only the proxy and the token
-    service on its network (vm-input.nft): without it VMs are not restricted after a reboot.
-    Enabled before any VM can start; started here when the rules are there, else agentbox
-    regenerate writes them and starts it before it brings up a VM network."""
-    return enable(host_units.VMNET, start=os.path.exists(generate.VM_RULES))
+    """Write/load the Own table and enable its unit, then enable the VM networks' rules.
+
+    This is setup's early checkpoint: a later failure still leaves ports.nft for the next
+    boot. The Own table is loaded on every setup, even when its file is unchanged.
+    """
+    try:
+        recorded = hostsetup.load()
+    except Fail:        # setup --force replaces a record that cannot be read; until then the
+        recorded = None     # rules loaded last stay, or none when there are none
+    if recorded is None and os.path.exists(generate.PORT_RULES):
+        programs.systemctl("reload-or-restart", host_units.PORTS)
+        changed = False
+    else:
+        changed = generate.load_port_rules({} if recorded is None else recorded)
+    said = ["Own table written and loaded"] if changed else []
+    said += enable(host_units.PORTS, start=False)
+    said += enable(host_units.VMNET, start=os.path.exists(generate.VM_RULES))
+    return said
 
 
 def libvirt_guests():

@@ -107,16 +107,38 @@ and no `agentbox` command runs.
 - **The token service, the Anthropic route, the Orca port and the SSH port of each VM** start a process per connection, and the
   Maintenance window, the Feeds and the Builds a new run each time: each takes the new Release
   from its next start.
-- **The units and VM networks `agentbox regenerate` wrote, and the ports of the firewalld
-  zone `libvirt`,** stay as they are until it runs again (`sudo agentbox regenerate`, or
-  `sudo agentbox setup`, which keeps the Host setup and does the Host steps again); either
-  command opens the ports the VMs reach in that zone, and needs firewalld running. It brings each VM network to the current definition; a VM
-  running on a network it had to restart has no network until its next Restart, and
-  `regenerate` names it. A socket whose unit changed is restarted on its new address, a VM's
-  proxy stopped first.
+- **The units and VM networks `agentbox regenerate` wrote, and the Host firewall openings
+  of the Adapter,** stay as they are until it runs again (`sudo agentbox regenerate`, or
+  `sudo agentbox setup`, which keeps the Host setup and does the Host steps again). Either
+  command loads the Own table and tells the active Host firewall; it works with firewalld
+  running, firewalld enabled but stopped (changed offline), ufw active or no firewall. It
+  brings each VM network to the current definition; a VM running on a network it had to
+  restart has no network until its next Restart, and `regenerate` names it. A socket whose
+  unit changed is restarted on its new address, a VM's proxy stopped first.
 
-`rpm/upgrade-test.sh` checks all of this in CI: it updates an older Release on a Host in use to
+`rpm/upgrade-test.sh` checks the rest of this in CI: it updates an older Release on a Host in use to
 the RPM of the pull request, reinstalls it and removes it.
+
+### Updating to the Release with the Own table and the command helper
+
+An updated Host lacks `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes, and
+`agentbox-command.socket`, which only `setup` enables. The update restarts
+`agentbox-web.service`, which requires `agentbox-ports.service`, and that unit fails to start
+without the file: **the Control Room stays unreachable after the update, also on loopback**,
+until this runs at the Host (once; it fixes both):
+
+```
+sudo agentbox setup
+```
+
+`sudo agentbox regenerate && sudo systemctl restart agentbox-web.service` brings the Own table
+back too, but not the command helper's socket, so the Control Room would run no command
+(`helper_unavailable`); a Control Room port below 1024 is refused by setup, which asks for
+one of 1024 or higher. An owner who reaches the Control Room only over the network logs in at the
+Host, over SSH or its console, to run it. Meanwhile the earlier Release's firewalld rules stay,
+and the Orca and SSH ports keep working, since their units change only at the next
+`regenerate`. There is no compatibility shim: Agent Box is alpha, and this break is accepted.
+The Release's notes say so too.
 
 ### From a Host set up before 0.11.0
 
@@ -204,10 +226,12 @@ What stays:
 - the VMs with their libvirt domains, networks and storage pool (a running VM keeps running,
   without a proxy); to remove them too, run `sudo agentbox delete <name> --confirm <name>` for
   each before removing the package;
-- the rules of `agentbox-vmnet`, which keep the VM networks closed until the Host restarts,
-  and its link in `multi-user.target.wants`, so that installing again closes them at boot;
-- what the other Host steps of `agentbox setup` changed outside these directories: the
-  firewall rules of Network mode and of the VM networks' zone, `libvirt-guests` and its
+- the rules of `agentbox-vmnet` and of `agentbox-ports`, which keep the VM networks and the
+  Host-access ports closed until the Host restarts, the link of the first in
+  `multi-user.target.wants` (installing again closes the VM networks at boot) and the
+  dangling link of the second in `sockets.target.wants`;
+- what the other Host steps of `agentbox setup` changed outside these directories: the Host
+  firewall openings of the Adapter and the VM networks' zone, `libvirt-guests` and its
   configuration, the owner's groups; and the service users and groups, and Activity
   (`journalctl --namespace=agentbox`).
 

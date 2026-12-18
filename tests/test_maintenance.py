@@ -473,8 +473,8 @@ class WarningTest(MaintenanceTest):
         for name in names:
             open(self.path("etc/systemd/system/" + name), "w").close()
 
-    def status(self, *args):
-        self.scenario(vms={"work": {"state": "shut off"}})
+    def status(self, *args, **scenario):
+        self.scenario(vms={"work": {"state": "shut off"}}, **scenario)
         code, out, err = self.run_agentbox("status", *args)
         self.assertEqual(code, 0, err)
         return out
@@ -498,6 +498,46 @@ class WarningTest(MaintenanceTest):
         self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
         self.assertNotIn("Warning", self.status())
         self.assertNotIn("host_warnings", json.loads(self.status("--json")))
+
+    def network_setup(self):
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        self.write("etc/agentbox/host.json", json.dumps({
+            "mode": "network", "bind": "192.0.2.8", "web_port": 8800,
+            "home_network": "192.0.2.0/24"}))
+        self.write("etc/agentbox/ports.nft", "table inet agentbox_ports {\n"
+                   "  chain input {\n    type filter hook input priority -5; policy accept\n"
+                   "    tcp dport 8800 jump ports\n  }\n}\n")
+
+    def codes(self, out):
+        return [warning["code"] for warning in json.loads(out).get("host_warnings", [])]
+
+    def test_the_own_table_in_the_kernel_must_match_its_file(self):
+        self.network_setup()
+        good = "table inet agentbox_ports {\n  chain input {\n    type filter hook input priority filter - 5; " \
+               "policy accept;\n    tcp dport 8800 jump ports\n  }\n}\n"
+        self.assertEqual(self.codes(self.status("--json", nft_port_table=good)), [])
+        bad = good.replace("tcp dport 8800 jump ports", "tcp dport 8800 accept")
+        self.assertEqual(self.codes(self.status("--json", nft_port_table=bad)), ["port_rules_not_loaded"])
+        # nft cannot be asked: no warning, and nothing in its place
+        self.assertEqual(self.codes(self.status(
+            "--json", nft_port_table_error="Operation not permitted")), [])
+
+    def test_an_unreadable_host_firewall_is_unknown(self):
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        out = self.status("--json", nft_ruleset_error="Operation not permitted")
+        self.assertEqual(self.codes(out), ["host_firewall_unknown"])
+
+    def test_a_firewall_that_fails_a_question_is_unknown_not_a_failure(self):
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        out = self.status("--json", systemctl_active=["firewalld.service"], firewall_query_error=True)
+        self.assertEqual(self.codes(out), ["host_firewall_unknown"])
+        self.assertIn("firewall-cmd", json.loads(out)["host_warnings"][0]["message"])
+
+    def test_an_active_firewall_that_was_not_told_is_named(self):
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        out = self.status("--json", systemctl_active=["firewalld.service"])
+        self.assertEqual(self.codes(out), ["host_firewall_not_told"])
+        self.assertIn("sudo agentbox regenerate", json.loads(out)["host_warnings"][0]["message"])
 
 
 class RebuildDueTest(unittest.TestCase):

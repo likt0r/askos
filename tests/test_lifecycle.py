@@ -57,6 +57,8 @@ class LifecycleTest(unittest.TestCase):
         fake(os.path.join(self.dir, "bin", "virsh"), "fake_virsh.py")
         fake(os.path.join(self.dir, "bin", "qemu-img"), "fake_qemu_img.py")
         fake(os.path.join(self.dir, "bin", "ss"), "fake_ss.py")
+        for program in ("systemctl", "nft", "ufw", "firewall-cmd", "firewall-offline-cmd", "ip"):
+            fake(os.path.join(self.dir, "bin", program), f"fake_{program.replace('-', '_')}.py")
         fake(self.path("opt/Orca/resources/bin/orca-ide"), "fake_orca.py")
         vm_records.write(self.root)
         self.env = {}

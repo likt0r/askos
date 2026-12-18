@@ -24,6 +24,11 @@ TOKEND = os.path.join(REPO, "github-app", "agentbox-gh-tokend")
 PRIV_UUID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
 
 
+def adapter(changes=()):
+    return {"state": "firewalld", "firewalls": ["firewalld"], "firewalld_offline": False,
+            "problems": [], "changes": list(changes)}
+
+
 class RegistryTest(Host, unittest.TestCase):
     """The Host of real_cli.py, before its first VM."""
 
@@ -474,8 +479,10 @@ class RegenerateTest(RegistryTest):
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}}, firewall_zones={"libvirt": {"ports": ["9100/tcp"]}})
         code, out, err = self.run_agentbox("regenerate")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.startswith("firewall zone libvirt: port 53/udp open; port 53/tcp open; "
-                                       "port 443/tcp open; port 9101/tcp open\n"), out)
+        self.assertTrue(out.startswith("Host firewall: firewalld running\n"), out)
+        for opening in ("firewalld: port 53/udp open", "firewalld: port 53/tcp open",
+                        "firewalld: port 443/tcp open", "firewalld: port 9101/tcp open"):
+            self.assertIn(opening + "\n", out)
         with open(os.path.join(self.dir, "firewall.json")) as f:
             zones = json.load(f)
         for side in ("permanent", "runtime"):
@@ -487,7 +494,7 @@ class RegenerateTest(RegistryTest):
         started = min(i for i, (cmd, _) in enumerate(cmds) if cmd in ("net-define", "net-start"))
         self.assertLess(opened, started)
         self.forget_calls()
-        self.assertEqual(self.json("regenerate")["zone"], [])
+        self.assertEqual(self.json("regenerate")["host_firewall"]["changes"], [])
 
     def test_firewall_rules_written_but_not_loaded_are_loaded_next_time(self):
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}}, systemctl_fails=["restart"])
@@ -579,6 +586,9 @@ class RegenerateTest(RegistryTest):
         # firewall rules first: they hold before any bridge comes up; then the journal
         # namespace of Activity, before the units that log into it
         self.assertEqual([c["argv"] for c in self.calls("systemctl")], [
+            ["is-active", "firewalld.service"],
+            ["reload-or-restart", "agentbox-ports.service"],
+            ["is-active", "firewalld.service"],
             ["restart", "agentbox-vmnet.service"],
             ["try-restart", "systemd-journald@agentbox.service"],
             ["enable", "--now", "systemd-journald@agentbox.socket"],
@@ -598,26 +608,31 @@ class RegenerateTest(RegistryTest):
         before = self.snapshot()
         self.forget_calls()
         result = self.json("regenerate")
-        self.assertEqual(result, {"vms": {"work": [], "priv": []}, "firewall": False, "ssh_rules": 0,
-                                  "storage": False, "retention": None, "timers": False, "build_network_removed": False,
-                                  "zone": []})
+        self.assertEqual(result, {"vms": {"work": [], "priv": []}, "firewall": False, "port_rules": False,
+                                  "host_firewall": adapter(), "storage": False, "retention": None,
+                                  "timers": False, "build_network_removed": False})
         self.assertEqual(self.snapshot(), before)
         changing = [c for c in self.calls() if c["cmd"] in ("define", "net-define", "net-autostart", "net-start")
                     or c["cmd"] == "qemu-img" and c["argv"][0] == "create"
-                    or c["cmd"] == "systemctl" and c["argv"][0] != "enable"]
+                    or c["cmd"] == "systemctl" and c["argv"][0] not in ("enable", "is-active", "is-enabled")
+                    and c["argv"] != ["reload-or-restart", "agentbox-ports.service"]]
         self.assertEqual(changing, [])
-        self.assertEqual(self.run_agentbox("regenerate"), (0, "everything up to date\n", ""))
+        self.assertEqual(self.run_agentbox("regenerate"), (0, "Host firewall: firewalld running\n", ""))
 
     def test_first_run_reports_what_it_did(self):
         result = self.json("regenerate")
+        openings = [f"firewalld: port {port} open" for port in
+                    ("53/udp", "53/tcp", "443/tcp", "9100/tcp", "9101/tcp")]
+        openings.append("firewalld: service ssh removed")
+        openings += ["firewalld zone public: rich rule added: " + rule for rule in (
+            'rule priority="-110" family="ipv4" source address="192.0.2.0/24" port port="2201-2454" protocol="tcp" accept',
+            'rule priority="-100" family="ipv4" port port="2201-2454" protocol="tcp" reject',
+            'rule priority="-100" family="ipv6" port port="2201-2454" protocol="tcp" reject')]
         self.assertEqual(result, {"vms": {vm: ["network", "units", "data-disk", "claude", "vm-env", "vm-secrets",
                                                "vm-ssh", "observer", "domain"]
-                                          for vm in ("work", "priv")}, "firewall": True, "ssh_rules": 3,
-                                  "storage": True,
-                                  "retention": 90, "timers": True,
-                                  "build_network_removed": False,
-                                  "zone": ["port 53/udp open", "port 53/tcp open", "port 443/tcp open",
-                                           "port 9100/tcp open", "port 9101/tcp open", "service ssh removed"]})
+                                          for vm in ("work", "priv")}, "firewall": True, "port_rules": True,
+                                  "host_firewall": adapter(openings), "storage": True,
+                                  "retention": 90, "timers": True, "build_network_removed": False})
 
     def test_new_vm_keeps_the_uuid_from_its_first_definition(self):
         vm_records.write(self.root, record("lab", 3))
@@ -636,8 +651,9 @@ class RegenerateTest(RegistryTest):
         self.forget_calls()
         vm_records.write(self.root, record("priv", 2, memory_mib=16384))
         self.assertEqual(self.json("regenerate"), {"vms": {"work": [], "priv": ["domain"]}, "firewall": False,
-                                                   "ssh_rules": 0, "storage": False, "retention": None,
-                                                   "timers": False, "build_network_removed": False, "zone": []})
+                                                   "port_rules": False, "host_firewall": adapter(),
+                                                   "storage": False, "retention": None,
+                                                   "timers": False, "build_network_removed": False})
         self.assertEqual([c["dom"] for c in self.calls("define")], ["agentbox-priv"])
         self.assertIn("16384", self.virt_install("priv"))
 
@@ -824,7 +840,7 @@ class RegistryLookupTest(RegistryTest):
     def status_vms(self):
         code, out, err = self.run_agentbox("status", "--json")
         self.assertEqual(code, 0, err)
-        return list(json.loads(out)), err
+        return [name for name in json.loads(out) if name != "host_warnings"], err
 
     def test_record_must_match_its_file_name(self):
         """status shows the VMs that are fine and names the broken record; regenerate refuses."""

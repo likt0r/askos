@@ -1,6 +1,6 @@
 # Agent Box's own nft rules carry every port rule; an Adapter tells the Host firewall
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. The owner confirmed five of them on 2026-12-18: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309 with a CI job against real firewalls. Not implemented; the work is tracked in #309.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. The owner confirmed five of them on 2026-12-18: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309 with a CI job against real firewalls. Implemented in #309.
 
 ## Context
 
@@ -8,7 +8,7 @@ A Host keeps its ports in two places.
 
 - **The VM networks** are closed by Agent Box's own nft table, `inet agentbox_vm`.
   - `regenerate` writes it to `/etc/agentbox/vm-input.nft` (`nft_rules` in `agentbox/generate.py`), and `agentbox-vmnet.service` loads it at boot. Its input chain hooks in at priority -5, before firewalld's chains.
-  - firewalld must still be told: its zone `libvirt` opens 53, 443, 9100 and 9101 to the VM bridges ([ADR 0014](0014-the-proxy-is-transparent.md), `hoststeps.libvirt_zone`). An accept in Agent Box's table does not stop firewalld's own chain from rejecting the packet later.
+  - firewalld must still be told: its zone `libvirt` opens 53, 443, 9100 and 9101 to the VM bridges ([ADR 0014](0014-the-proxy-is-transparent.md), `host_firewall.vm_ports`). An accept in Agent Box's table does not stop firewalld's own chain from rejecting the packet later.
 - **Network mode's ports** are kept only by firewalld.
   - The Control Room listens on the bind address, and every Orca port (6801-7054) and SSH port (2201-2454) listens on every address, IPv4 and IPv6 (`hostsetup.port_listen`).
   - Rich rules in firewalld's default zone accept the home network on these ports and reject the rest over both families (`agentbox/firewall.py`). They also reject 6768-6800 and 16768, where the desktop Orca runtime listens.
