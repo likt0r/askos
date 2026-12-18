@@ -1,0 +1,46 @@
+#!/bin/sh
+# The .deb's maintainer scripts (#317, ADR 0031): what rpm/agentbox.spec's scriptlets do,
+# mapped to dpkg's arguments. $2 is the most recently configured version, empty on a first
+# install (rpm's $1 -eq 1).
+set -e
+
+case "$1" in
+    configure)
+        # The service users and groups, and the runtime directories (rpm/agentbox.sysusers,
+        # rpm/agentbox.tmpfiles; rpm lets systemd's file triggers do this).
+        systemd-sysusers /usr/lib/sysusers.d/agentbox.conf
+        # Only the .deb: libvirt-qemu into the group that reads QEMU's files (#313).
+        systemd-sysusers /usr/lib/sysusers.d/agentbox-qemu.conf
+        systemd-tmpfiles --create /usr/lib/tmpfiles.d/agentbox.conf
+        # The directories the services read belong to their groups (the RPM's %attr).
+        chgrp agentbox-web /etc/agentbox/web
+        chgrp agentbox-gh /etc/agentbox/github
+        chgrp agentbox-claude /etc/agentbox/claude
+        if [ -z "$2" ]; then
+            # First install only (rpm's %post with $1 -eq 1).
+            /usr/libexec/agentbox-package nocow-directories
+        fi
+        # The AppArmor rule of #314 lies in an abstraction every libvirt profile includes:
+        # reload the profiles, never restart libvirtd.
+        if [ -e /sys/module/apparmor/parameters/enabled ] &&
+                grep -qx Y /sys/module/apparmor/parameters/enabled &&
+                command -v apparmor_parser >/dev/null 2>&1; then
+            for profile in /etc/apparmor.d/libvirt/libvirt-*; do
+                [ -f "$profile" ] || continue
+                apparmor_parser -r "$profile" || :
+            done
+        fi
+        if [ -n "$2" ]; then
+            # Update only: restart what runs, as rpm's %postun does; no VM is touched, and
+            # the command helper's socket stays bound.
+            deb-systemd-invoke try-restart agentbox-web.service agentbox-command.service \
+                agentbox-alert-watch.service agentbox-allowlist-expire.timer \
+                agentbox-container-image-cleanup.timer || :
+        fi
+        # Update only: the proxies of the VMs that run restart when this Release brings other
+        # proxy code (rpm's %posttrans).
+        /usr/libexec/agentbox-package proxy-code-restart || :
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,16 @@
+#!/bin/sh
+# The .deb's maintainer scripts (#317, ADR 0031): what rpm/agentbox.spec's scriptlets do,
+# mapped to dpkg's arguments. Nothing of the Host's is removed, also on purge:
+# /etc/agentbox, /var/lib/agentbox, the VMs and agentbox-vmnet's rules stay
+# (docs/releasing.md). The AppArmor rule is a conffile: apt remove keeps it, apt purge
+# removes it with the package.
+set -e
+
+case "$1" in
+    remove|purge)
+        # systemd forgets the units dpkg removed.
+        systemctl daemon-reload || :
+        ;;
+esac
+
+exit 0

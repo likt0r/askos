@@ -197,9 +197,9 @@ class SystemTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         os.makedirs(os.path.join(root, "etc"))
         for text, distribution, version, keys in (
-                ('ID=ubuntu\nVERSION_ID="26.04"\n', "ubuntu", "26.04", "/usr/share/distribution-gpg-keys/fedora"),
+                ('ID=ubuntu\nVERSION_ID="26.04"\n', "ubuntu", "26.04", "/usr/share/agentbox/fedora-keys"),
                 ('ID="fedora"\nVERSION_ID=44\n', "fedora", "44", "/etc/pki/rpm-gpg"),
-                ("ID='ubuntu'\n", "ubuntu", "", "/usr/share/distribution-gpg-keys/fedora")):
+                ("ID='ubuntu'\n", "ubuntu", "", "/usr/share/agentbox/fedora-keys")):
             with self.subTest(text=text):
                 with open(os.path.join(root, "etc", "os-release"), "w") as f:
                     f.write(text)

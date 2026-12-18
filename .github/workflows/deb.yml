@@ -1,0 +1,63 @@
+name: DEB
+
+# Its own workflow so that a pull request that changes only documentation skips it: a `paths`
+# filter applies to a whole workflow, and python-tests and ui in ci.yml must run on every pull
+# request (tests/test_claims.py checks the docs). The patterns are read in order, a later one
+# overrides an earlier one: everything, except docs/ and Markdown files anywhere, except
+# README.md, which the .deb carries as documentation (deb/build.sh). A skipped workflow does
+# not block a merge: there are no required checks. The filter applies only to pull requests; a
+# push to main always runs it.
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!**/*.md'
+      - 'README.md'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The .deb of this commit (deb/build.sh, ADR 0031): staged from the same files as the RPM,
+  # then installed in a fresh Ubuntu 26.04 container and checked (deb/install-test.sh,
+  # tests/test_deb.py), and in another one updated to from an older Release and removed
+  # (deb/upgrade-test.sh, tests/test_deb_upgrade.py). Nothing is uploaded: the .deb is an
+  # artifact only of a Release, like the UI; release.yml builds it the same way.
+  deb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      IMAGE: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/ui/package-lock.json
+      # The UI goes into the .deb as CI builds it from the lockfile (ADR 0011); the ui job
+      # tests the same build.
+      - run: npm ci && npm run generate
+        working-directory: web/ui
+      - name: Build the .deb
+        run: docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/out" "$IMAGE" /src/deb/build.sh /out
+      - name: Install it in a fresh Ubuntu container and check it
+        run: |
+          deb=$(cd "$RUNNER_TEMP/deb" && ls agentbox_*_amd64.deb)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/out:ro" "$IMAGE" /src/deb/install-test.sh "/out/$deb"
+      # An older Release (this commit with a lower version) on a Host in use, updated to this
+      # .deb, reinstalled and removed
+      - name: Update to it in a fresh Ubuntu container, then remove it, and check both
+        run: |
+          deb=$(cd "$RUNNER_TEMP/deb" && ls agentbox_*_amd64.deb)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/out:ro" "$IMAGE" /src/deb/upgrade-test.sh "/out/$deb"

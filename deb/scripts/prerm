@@ -1,0 +1,29 @@
+#!/bin/sh
+# The .deb's maintainer scripts (#317, ADR 0031): what rpm/agentbox.spec's scriptlets do,
+# mapped to dpkg's arguments.
+set -e
+
+case "$1" in
+    remove)
+        # Removal only (rpm's %preun with $1 -eq 0): stop and disable the Control Room, the
+        # command helper and its socket, the Alert watch, the expiry timer and the timer of
+        # the Container image cleanup. agentbox-vmnet and agentbox-ports stay: their rules
+        # keep the VM networks and Host-access ports closed until the Host restarts.
+        units="agentbox-web.service agentbox-command.socket agentbox-command.service
+               agentbox-alert-watch.service agentbox-allowlist-expire.timer
+               agentbox-container-image-cleanup.timer"
+        deb-systemd-invoke stop $units || :
+        systemctl --no-reload disable $units || :
+        # The units agentbox regenerate wrote run programs of this package: stop and disable
+        # them too, then let systemd forget the ones deleted. Running instances of the
+        # templates end with their connection or Build.
+        generated=$(/usr/libexec/agentbox-package generated-units)
+        if [ -n "$generated" ]; then
+            deb-systemd-invoke stop $generated || :
+            systemctl --no-reload disable $generated || :
+        fi
+        /usr/libexec/agentbox-package forget-generated-units || :
+        ;;
+esac
+
+exit 0
