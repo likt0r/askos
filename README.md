@@ -170,10 +170,15 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
 
 ### Unsupported platforms
 
-- **Debian, Ubuntu and other distributions without `dnf`:** there is no package for them. Setup
-  and the units assume Fedora's tools: firewalld for the zone of the VM networks and the rules of
-  Network mode, an RPM installed with `dnf`, and `dnf needs-restarting` for the Control Room's
-  reboot notice; a second package would double the testing ([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).
+- **Ubuntu as the Host:** not supported yet. An Ubuntu 26.04 LTS Host, with a `.deb` next to
+  the RPM, is decided and not built ([ADR
+  0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
+  [#311](https://github.com/likt0r/askos/issues/311)). Until then setup and the units assume
+  Fedora's tools: firewalld for the zone of the VM networks and the rules of Network mode, an
+  RPM installed with `dnf`, and `dnf needs-restarting` for the Control Room's reboot notice.
+- **Debian and other distributions without `dnf`:** there is no package for them, for the same
+  reasons; a further package would add to the testing ([ADR
+  0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).
 - **macOS as the Host:** a Mac cannot be a Host today: the Host needs KVM, libvirt, systemd,
   nftables and firewalld, none of which macOS has. A native Mac Host, with macOS's own services
   in their place, is decided and not built ([ADR
