@@ -53,7 +53,7 @@ class ActivityTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = os.path.realpath(tmp.name)
         self.root = os.path.join(self.dir, "root")
-        for sub in ("etc/agentbox/secrets", "etc/agentbox/claude", "etc/agentbox/github", "etc/systemd/system", "var/lib/agentbox/vms",
+        for sub in ("etc/agentbox/claude", "etc/agentbox/github", "etc/systemd/system", "var/lib/agentbox/vms",
                     "var/lib/agentbox/images"):
             os.makedirs(self.path(sub))
         vm_records.write(self.root)

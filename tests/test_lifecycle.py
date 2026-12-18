@@ -49,7 +49,7 @@ class LifecycleTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = os.path.realpath(self.tmp.name)
         self.root = os.path.join(self.dir, "root")
-        for sub in ("var/lib/agentbox/vms", "var/lib/agentbox/images", "etc/agentbox/secrets", "etc/agentbox/claude"):
+        for sub in ("var/lib/agentbox/vms", "var/lib/agentbox/images", "etc/agentbox/claude"):
             os.makedirs(self.path(sub))
         self.base = self.path("var/lib/agentbox/images/base-20261101.qcow2")
         open(self.base, "w").close()

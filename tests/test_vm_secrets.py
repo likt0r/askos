@@ -2,7 +2,7 @@
 
 `agentbox set-secret` reads the value from stdin (without echo on a terminal) and `unset-secret`
 removes one; the record holds only the names, the values live only in
-/etc/agentbox/secrets/env-<vm>, which QEMU passes in as fw_cfg opt/agentbox/secrets.
+/var/lib/agentbox/vm-secrets/<vm>.secrets, which QEMU passes in as fw_cfg opt/agentbox/secrets.
 `regenerate` creates that file as "none" and never writes a value from the record. The tests
 search every output, the record, the domain and every program call for a known value. The real
 CLI runs with AGENTBOX_ROOT pointing at a temporary root and the fakes of test_registry.py; the
@@ -29,7 +29,7 @@ import vm_records  # noqa: E402
 from real_cli import AGENTBOX, fw_cfg_line  # noqa: E402
 from test_vm_env import ENV_FILE, FWCFG_ENV, GUEST_SETUP, EnvTest  # noqa: E402
 
-SECRETS_FILE = "etc/agentbox/secrets/env-{}"
+SECRETS_FILE = "var/lib/agentbox/vm-secrets/{}.secrets"
 # a value searched for everywhere: a comma (virt-install splits --sysinfo there), quotes and $
 VALUE = 'Geheim-s3cr3t, with "quotes" and $(id)'
 OTHER = "another-value-0123456789"
@@ -66,10 +66,13 @@ class SecretTest(EnvTest):
         """Everything of the Host a value could end up in apart from its secrets file: every file
         under the test root, and every call of another program with its arguments."""
         texts = []
+        kept = os.path.join(self.root, os.path.dirname(SECRETS_FILE.format("x")))
         for folder, _, names in os.walk(self.root):
+            if folder == kept:
+                continue
             for n in names:
                 path = os.path.join(folder, n)
-                if not n.startswith("env-") and os.path.isfile(path):
+                if os.path.isfile(path):
                     with open(path, "rb") as f:
                         texts.append(f.read().decode("utf-8", "replace"))
         texts.append(json.dumps(self.calls()))
@@ -92,7 +95,7 @@ class SetSecretTest(SecretTest):
         self.assertEqual(err, "")
         self.assertEqual(self.secrets_file(), fw_cfg_line("API_KEY", VALUE) + "\n")
         self.assertEqual(self.mode(SECRETS_FILE.format("work")), 0o640)
-        self.assertEqual(self.mode("etc/agentbox/secrets"), 0o750)
+        self.assertEqual(self.mode("var/lib/agentbox/vm-secrets"), 0o750)
         self.assertEqual(self.record()["secrets"], ["API_KEY"])
         self.assertNotIn("env", self.record())
         # the domain names the file already: nothing is defined again, nothing stops or starts
@@ -396,6 +399,36 @@ class CreateDeleteSecretsTest(SecretTest):
         self.ok("delete", "lab", "--confirm", "lab")
         self.assertFalse(self.exists(SECRETS_FILE.format("lab")))
         self.assertFalse(self.exists(ENV_FILE.format("lab")))
+
+
+class SecretWithoutValueTest(SecretTest):
+    """A record that names a secret the file holds no value for, as on a Host updated across
+    the move of the file (ADR 0031): no command fails on it, and the VM gets none until the
+    owner sets the value again."""
+
+    def test_regenerate_describe_and_start_are_no_error_and_the_vm_gets_none(self):
+        vm_records.write(self.root, vm_records.record("priv", 2, secrets=["API_KEY", "TOKEN"]))
+        self.write(SECRETS_FILE.format("priv"), "none\n", mode=0o640)
+        self.turned_off("priv")
+        before = self.files()
+        self.assertEqual(self.json("regenerate")["vms"], {"work": [], "priv": []})
+        self.assertEqual(self.files(), before)
+        described = self.json("describe", "priv")
+        self.assertEqual((described["secrets"], described["secrets_refused"]), (["API_KEY", "TOKEN"], []))
+        self.assertIn("  Secrets:      API_KEY, TOKEN (values not shown)\n", self.ok("describe", "priv"))
+        self.assertEqual(self.json("env", "priv")["secrets"], ["API_KEY", "TOKEN"])
+        # the VM starts with the file as it is: it names the two secrets, and holds no value
+        self.ok("start", "priv")
+        self.assertEqual([c["dom"] for c in self.virsh("start")], ["agentbox-priv"])
+        self.assertEqual(self.secrets_file("priv"), "none\n")
+        # setting a value again goes into the file, the name is in the record already
+        self.secret("set-secret", "priv", "API_KEY", value="new")
+        self.assertEqual((self.record("priv")["secrets"], self.secrets_file("priv")),
+                         (["API_KEY", "TOKEN"], fw_cfg_line("API_KEY", "new") + "\n"))
+        # a file that is missing altogether is no error either: regenerate makes it, as none
+        os.remove(self.path(SECRETS_FILE.format("priv")))
+        self.assertEqual(self.json("regenerate")["vms"]["priv"], ["vm-secrets"])
+        self.assertEqual(self.secrets_file("priv"), "none\n")
 
 
 class GuestSetupSecretsTest(unittest.TestCase):

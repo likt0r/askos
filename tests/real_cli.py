@@ -42,7 +42,7 @@ TESTS = os.path.join(REPO, "tests")
 # the Control Room's sudoers rule (sudo_allows)
 SUDOERS = os.path.join(REPO, "rpm", "agentbox-web.sudoers")
 # the directories a Host has before its first VM, and the programs agentbox runs most
-DIRECTORIES = ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/agentbox/secrets", "etc/systemd/system")
+DIRECTORIES = ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/systemd/system")
 # (journalctl: the CLI reads the proxies' logs and Activity with it, never the Host's journal in tests)
 PROGRAMS = (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"), ("systemctl", "fake_systemctl.py"),
             ("virt-install", "fake_virt_install.py"), ("firewall-cmd", "fake_firewall_cmd.py"),

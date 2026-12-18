@@ -368,8 +368,8 @@ the Actor); without it no link is made.
   reads them now): the record keeps them, the VM never gets them; `[]` usually. Saving the
   list with such a name fails (`400 env_name_reserved`); leave it out to remove it.
 - `secrets`: the names of the VM's secrets, never their values: the registry record holds
-  only the names, the values are only in `/etc/agentbox/secrets/env-<vm>` on the Host, and no
-  endpoint returns one. `[]` without any. A running or paused VM has the ones it started with
+  only the names, the values are only in `/var/lib/agentbox/vm-secrets/<vm>.secrets` on the
+  Host, and no endpoint returns one. `[]` without any. A running or paused VM has the ones it started with
   until its next Restart or Reset (`PUT`/`DELETE /vms/<vm>/secrets/<name>`).
 - `secrets_refused`: the names in `secrets` that a later release refuses, as `env_refused`;
   `DELETE /vms/<vm>/secrets/<name>` removes one.

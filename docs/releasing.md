@@ -138,6 +138,38 @@ only lists and stay as they are: installing 0.11.0 again (`sudo dnf downgrade
 updating again turns them into records. On a Host that took a setup since, what is left over
 (`*.migrated`) is read by nothing and can be deleted by hand.
 
+### VM secrets after an update from a Release that kept them under `/etc`
+
+The values of a VM's secrets (`/var/lib/agentbox/vm-secrets/<vm>.secrets`) and the copy of its
+Claude placeholder that QEMU reads (`/var/lib/agentbox/vm-claude/<vm>.placeholder`) lie under
+`/var/lib/agentbox`, like the VM's VM variables and its SSH access: on Ubuntu, libvirt confines
+a VM's QEMU with AppArmor and lets it read no file under `/etc` (ADR 0031). A Release before
+this one kept both files under `/etc/agentbox/secrets`. An update moves nothing there and
+nothing of Agent Box reads, moves or deletes those files, so on such a Host:
+
+- After this update no VM gets its secret values. Set them again with `sudo agentbox set-secret
+  <vm> NAME` or in the Control Room.
+- Then you must delete the old files, which still hold the values in plain text and which
+  `delete` leaves. Do it only once no VM is paused (wake every paused VM first, then run
+  `sudo agentbox regenerate`):
+
+  ```
+  sudo find /etc/agentbox/secrets \( -name 'env-*' -o -name 'claude-placeholder-*' \) -delete
+  ```
+
+  (`sudo rm /etc/agentbox/secrets/env-*` does not work: your shell cannot read the directory to
+  expand the pattern.)
+
+Why in that order: QEMU reads these files when its process starts. A VM that was paused before
+the update carries the old paths in its saved state, and the QEMU process that wakes it reads
+them again, so the old files have to stay until that VM has been woken. The next `sudo agentbox
+regenerate` defines every VM again once, with the new paths (a VM that is still paused only once
+its Pause ended); until then a VM that is paused again keeps the old paths.
+A VM that ran across the update has the same: its running definition still names the old paths,
+so restart it before the old files go, or a Pause of it carries them into its saved state. The SSH
+host key `/etc/agentbox/secrets/ssh-host-key-<vm>` and the directory `/etc/agentbox/secrets` stay where
+they are.
+
 ### Automatic updates
 
 They are off, and nothing can turn them on yet. A Release exists only as a file attached to its

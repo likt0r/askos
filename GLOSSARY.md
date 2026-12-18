@@ -49,7 +49,7 @@ Environment variables of one VM, kept in its record and passed in at its next st
 _Avoid_: env vars, environment, env
 
 **VM secrets**:
-Values of one VM that it gets like VM variables, for credentials a project needs there (an API key, a registry token), which the Host never shows or logs: the record holds only their names, the values live in a file beside the Claude token, and the Control Room can set, replace or remove one but never read it (German UI: Geheimnisse). They keep the value from the Host's outputs and logs, not from the agent in the VM.
+Values of one VM that it gets like VM variables, for credentials a project needs there (an API key, a registry token), which the Host never shows or logs: the record holds only their names, the values live only in a file under `/var/lib/agentbox` that QEMU passes into the VM, and the Control Room can set, replace or remove one but never read it (German UI: Geheimnisse). They keep the value from the Host's outputs and logs, not from the agent in the VM.
 _Avoid_: secret env vars, credentials (for these)
 
 **SSH access**:

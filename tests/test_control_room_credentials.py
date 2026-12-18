@@ -35,7 +35,7 @@ tearDownModule = test_control_room.tearDownModule
 TOKEN = "sk-ant-oat01-Secret-Token_0123456789abcdef"
 OLD_TOKEN = "sk-ant-oat01-Old-working-token_000"
 TOKEN_FILE = "etc/agentbox/claude/token-priv"
-SECRETS_FILE = "etc/agentbox/secrets/env-priv"
+SECRETS_FILE = "var/lib/agentbox/vm-secrets/priv.secrets"
 GITHUB = "etc/agentbox/github"
 APP_ID = "12345"
 KEY_FILE = f"{GITHUB}/app-12345.pem"
@@ -210,6 +210,7 @@ class VmSecretTest(CredentialsTest):
 
     def test_delete_removes_it_by_name(self):
         vm_records.write(self.root, vm_records.record("priv", 2, secrets=["API_KEY"]))
+        os.makedirs(os.path.dirname(self.path(SECRETS_FILE)))
         self.write(SECRETS_FILE, fw_cfg_line("API_KEY", self.VALUE) + "\n", mode=0o640)
         status, obj = self.request("DELETE", "/api/v1/vms/priv/secrets/API_KEY")[:2]
         self.assertEqual((status, obj["secrets"], obj["changed"]), (200, [], True), obj)

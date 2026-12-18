@@ -223,7 +223,10 @@ flowchart LR
   (optionally a one-time copy of another VM's keys) and a System disk, then runs
   `regenerate`. It refuses names the CLI or the Control Room use themselves and anything an
   earlier VM of that name left behind (Data disk, Claude token, VM variables, secrets, SSH host key,
-  SSH access, Observer, domain, network), so nothing carries over between VMs. The VM starts on its first `agentbox pair` or Orca
+  SSH access, Observer, domain, network), so nothing carries over between VMs, except on a
+  Host updated from a Release that kept the files QEMU reads for a VM's secrets and its Claude
+  placeholder under `/etc`: there the files of that Release stay until the owner deletes them
+  ([docs/releasing.md](docs/releasing.md)). The VM starts on its first `agentbox pair` or Orca
   connection.
 - `agentbox set-memory` changes a VM's memory limit (1024 MiB up to the Host's memory, as
   in `create`): it writes the record and defines the domain again (the `regenerate` step for
@@ -279,7 +282,7 @@ flowchart LR
   like them, and the 64 names count VM variables and secrets together; no name is both, so
   `set-env` refuses a secret's name (`env_name_is_secret`) and `set-secret` a VM variable's
   (`secret_name_is_env`). The record holds only their names (`"secrets"`); the values are only
-  in `/etc/agentbox/secrets/env-<vm>` (see Credentials).
+  in `/var/lib/agentbox/vm-secrets/<vm>.secrets` (see Credentials).
   A value is never shown or logged on the Host: `describe`, `agentbox env` and the Control Room
   name the secrets only, the Control Room can set, replace or remove one but never read it,
   Activity entries carry the name only, and no message repeats a value.
@@ -294,7 +297,10 @@ flowchart LR
   marker under `/var/lib/agentbox/pending`, so nothing wakes or regenerates the VM, then
   stops the VM and removes its domain (with any Pause), network, units, Claude token, VM
   variables, secrets, SSH host key, Observer directory and its own Allowlist entries; its SSH keys go
-  with its record, also when its Data disk is archived. The System disk is deleted, the Data disk archived
+  with its record, also when its Data disk is archived, except on a Host updated from a Release
+  that kept the files QEMU reads for a VM's secrets and its Claude placeholder under `/etc`:
+  there the files of that Release stay until the owner deletes them
+  ([docs/releasing.md](docs/releasing.md)). The System disk is deleted, the Data disk archived
   under `/var/lib/agentbox/archive` unless deleting it is asked for. The VM's nftables rule
   stays until its network is gone; running `delete` again finishes an interrupted run.
   Create, delete and `regenerate` hold one lock, so two creates never get the same network.
@@ -331,9 +337,12 @@ flowchart LR
   that hour).
 - A VM learns its name, Orca port, Pairing address, Claude placeholder, VM variables, secrets and
   SSH access from the Host at boot (QEMU fw_cfg); its Claude token never enters it (see
-  Credentials). The placeholder (`/etc/agentbox/secrets/claude-placeholder-<vm>`, entry
+  Credentials). The placeholder (`/var/lib/agentbox/vm-claude/<vm>.placeholder`, entry
   `opt/agentbox/claude_placeholder`), the VM variables and the secrets are files QEMU reads (`root:qemu`, mode 0640, in
-  directories of mode 0750), never values in virt-install's `--sysinfo`, which it splits at commas: the VM variables
+  directories of mode 0750), never values in virt-install's `--sysinfo`, which it splits at commas. They lie under
+  `/var/lib/agentbox`, like the file of the VM's SSH access, in one place on every Host: libvirt's AppArmor
+  confinement of a VM's QEMU on Ubuntu lets it read no file under `/etc`
+  ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)). The VM variables
   are `/var/lib/agentbox/vm-env/<vm>.env`, entry `opt/agentbox/env`, one line
   `NAME=<base64 of the value>` per variable, or `none` without any (QEMU refuses empty
   fw_cfg files). `guest-setup` hands them on with `/usr/lib/agentbox/fwcfg-env` at every
@@ -344,16 +353,17 @@ flowchart LR
   `/run/agentbox/agent-env` (sourced by `/etc/profile.d/agentbox.sh` for shells), before
   the fixed values of Agent Box, which so win. A domain defined before the entry existed has
   none, which counts as no variables.
-  The secrets are `/etc/agentbox/secrets/env-<vm>`, entry `opt/agentbox/secrets`, in the same
-  format, and `guest-setup` hands them on the same way right after the VM variables, into the
+  The secrets are `/var/lib/agentbox/vm-secrets/<vm>.secrets`, entry `opt/agentbox/secrets`, in
+  the same format, and `guest-setup` hands them on the same way right after the VM variables, into the
   same two files only: `/run/agentbox/env` (mode 0600) and `/run/agentbox/agent-env` (0640,
   group `agent`), never into a file anyone else may read or into the Image.
   SSH access is `/var/lib/agentbox/vm-ssh/<vm>.ssh` (also `root:qemu`, 0640), entry
   `opt/agentbox/ssh`: `none` without SSH access, else a line `host_key <base64 of the host
   key>` and a line `key <type> <base64>` per SSH key. The host key is an Ed25519 key the Host
   makes once, when SSH access is first turned on or a first key is added (its secret from
-  `openssl`, written in OpenSSH's own format), and keeps beside the secrets,
-  `/etc/agentbox/secrets/ssh-host-key-<vm>` (`root:qemu`, 0640), with its public half in
+  `openssl`, written in OpenSSH's own format), and keeps in
+  `/etc/agentbox/secrets/ssh-host-key-<vm>` (`root:qemu`, 0640), the one file QEMU reads for a
+  VM under `/etc`, with its public half in
   `/etc/agentbox/ssh-host-keys/<vm>.pub` (0644, for `ssh-config`), which `regenerate` writes
   again when it is missing; a Reset leaves both, so `ssh` sees the same host key after every
   Reset. `set-ssh`, `add-ssh-key` and `remove-ssh-key` define a domain from
@@ -1036,8 +1046,9 @@ sees](#what-detection-sees) below).
   route refuses with 503 so that Activity shows it.
 - **VM secrets** (see VMs): credentials a project needs in one VM, set with `agentbox
   set-secret` or in the Control Room. Their values are kept only in
-  `/etc/agentbox/secrets/env-<vm>` (`root:qemu`, mode 0640, in the
-  `root:qemu` directory of mode 0750), and reach the VM at boot like its VM variables. A secret
+  `/var/lib/agentbox/vm-secrets/<vm>.secrets` (`root`, the group that reads QEMU's files
+  (`qemu` on Fedora; #313 on Ubuntu), mode 0640, in a directory of the same owner and group with
+  mode 0750), and reach the VM at boot like its VM variables. A secret
   protects the value from being shown and logged on the Host; it does not protect it from the
   agent in the VM, which reads it and can send it out only through the Allowlist
   ([Credentials in a VM](#credentials-in-a-vm)).
@@ -2137,7 +2148,13 @@ Host's Fedora keys from
 `/etc/pki/rpm-gpg` (`RPM_GPG`); `agentbox import` keeps its tar file in
 `/var/lib/agentbox/transfers` (`TRANSFERS`) while it is attached to the VM; the Control Room's
 sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), which the package's
-tmpfiles entry makes at every boot. An update of the RPM replaces only the package's files: it
+tmpfiles entry makes at every boot. The files QEMU reads for a VM when it starts lie under
+`/var/lib/agentbox` too, one directory for each fw_cfg entry, `root:qemu` with mode 0750 and
+the file in it mode 0640: `vm-env/<vm>.env` (the VM variables), `vm-secrets/<vm>.secrets` (the
+values of the VM secrets), `vm-claude/<vm>.placeholder` (the Claude placeholder) and
+`vm-ssh/<vm>.ssh` (SSH access) ([VMs](#vms)). The one such file under `/etc/agentbox` is the
+SSH host key, `secrets/ssh-host-key-<vm>`, with the same owner, group and modes.
+An update of the RPM replaces only the package's files: it
 restarts the Control Room, the Alert watch, the expiry timer, the Container image cleanup timer and, when their code changed, the VMs' proxies,
 and never a VM; removing it also disables and deletes the units `agentbox regenerate` wrote,
 and leaves the records, the state and the VMs ([docs/releasing.md](docs/releasing.md)).

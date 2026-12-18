@@ -298,7 +298,8 @@ class CreateTest(VmsTest):
                           ("System disk", "var/lib/agentbox/vms/lab-system.qcow2"),
                           ("Claude token", "etc/agentbox/claude/token-lab"),
                           ("Claude token", "etc/agentbox/claude/placeholder-lab"),
-                          ("Claude token", "etc/agentbox/secrets/claude-placeholder-lab"),
+                          ("Claude token", "var/lib/agentbox/vm-claude/lab.placeholder"),
+                          ("secrets", "var/lib/agentbox/vm-secrets/lab.secrets"),
                           ("Observer", "var/lib/agentbox/observer-lab/"),
                           ("Workflow grant", "etc/agentbox/github/workflows-lab.conf"),
                           ("units", "etc/systemd/system/agentbox-proxy-lab.socket")):
@@ -306,6 +307,7 @@ class CreateTest(VmsTest):
                 if rel.endswith("/"):
                     os.makedirs(self.path(rel))
                 else:
+                    os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
                     self.write(rel, "{}")
                 self.assertEqual(self.refused("create", "lab"),
                                  f"agentbox: lab: leftovers of an earlier VM exist ({what}), remove them first\n")
