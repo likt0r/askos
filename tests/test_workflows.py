@@ -255,6 +255,9 @@ class RpmWorkflowTest(unittest.TestCase):
         self.assertIn("path: ${{ runner.temp }}/dnf-cache", text)
         self.assertIn("key: dnf-fedora-${{ matrix.fedora }}-${{ steps.week.outputs.week }}", text)
         self.assertIn("restore-keys: dnf-fedora-${{ matrix.fedora }}-", text)
+        # a week's cache starts from the last one's metadata, not its packages
+        drop = next(step for step in steps(self.job) if "Drop the packages" in "".join(step))
+        self.assertIn("steps.dnf-cache.outputs.cache-hit != 'true'", "\n".join(drop))
         # the containers write it as root, the cache step saves it as the runner user
         last = steps(self.job)[-1]
         self.assertIn("chown -R", "".join(scripts(last)))

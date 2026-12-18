@@ -61,15 +61,20 @@ jobs:
       - run: npm ci && npm run generate
         working-directory: web/ui
       # One cache per Fedora release and ISO week; the first run of a week starts from the
-      # previous week's and saves its own.
+      # previous week's metadata and saves its own. The packages of the previous week are
+      # dropped then, so that the cache does not grow from week to week.
       - name: Name the week of the dnf cache
         id: week
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: dnf-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/dnf-cache
           key: dnf-fedora-${{ matrix.fedora }}-${{ steps.week.outputs.week }}
           restore-keys: dnf-fedora-${{ matrix.fedora }}-
+      - name: Drop the packages of an earlier week from the dnf cache
+        if: steps.dnf-cache.outputs.cache-hit != 'true'
+        run: rm -rf "$RUNNER_TEMP"/dnf-cache/*/packages
       - name: Build the source RPM and the RPM
         run: |
           mkdir -p "$RUNNER_TEMP/dnf-cache"

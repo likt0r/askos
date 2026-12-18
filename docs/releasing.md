@@ -30,7 +30,7 @@ workflow's token starts no other workflow:
    changelog as its notes.
 2. `rpm` checks out the tag, builds the Control Room UI from its lockfile (ADR 0011) and the RPM
    with `rpm/build.sh`, for the current and the previous Fedora release, as CI does on every
-   pull request. Then it installs the RPM in a fresh Fedora container and checks it with
+   push to `main` and every pull request that changes more than documentation. Then it installs the RPM in a fresh Fedora container and checks it with
    `rpm/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
 3. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`) and a `SHA256SUMS`
    file to the draft release. It refuses a release that is no longer a draft.
