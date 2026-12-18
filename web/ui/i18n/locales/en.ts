@@ -233,7 +233,7 @@ export default {
     helper_unavailable: 'The command helper on the Host cannot be reached.',
     helper_no_answer: 'No answer from the command helper. The action may have happened or may still be running: check its result before repeating it.',
     control_room_refused: 'Only the CLI on the Host can do this, not the Control Room.',
-    setting_cli_only: 'Only root on the Host can turn this off (sudo agentbox set-settings build_vm=false), not the Control Room: Builds would then run as root on the Host.',
+    setting_cli_only: 'Only root on the Host can turn this off (sudo agentbox set-settings build_vm=false), not the Control Room: Builds would then run as root on the Host. On Ubuntu nobody can turn it off, since Builds run only in build VMs there.',
     build_vm_no_kvm: 'The Host has no KVM, so no build VM can run. The Build does not fall back to the Host.',
     build_vm_no_image: 'There is no checked build VM image yet; the version check fetches and checks it.',
     build_vm_required: 'On Ubuntu Builds run only in build VMs.',
