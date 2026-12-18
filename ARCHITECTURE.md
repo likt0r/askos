@@ -2548,8 +2548,11 @@ laptops.
   loaded again, and a connection opened in that window stays accepted as established until it
   closes: `port_rules_not_loaded` is the only detection, and the next setup, `regenerate` or
   `set-ssh` repairs it. A drop-in for it (`rpm/nftables.service.d/agentbox.conf`, shipped by
-  the Ubuntu package, #317) reloads `agentbox-ports.service` and restarts
-  `agentbox-vmnet.service` after it starts, reloads or stops, which closes that window.
+  the Ubuntu package, #317) loads `ports.nft`, and `vm-input.nft` while
+  `agentbox-vmnet.service` runs, as the next command of each of its starts, reloads and stops,
+  so these end only once the tables are back and fail when a load fails. That narrows the
+  window to the moment between the stock command and the drop-in's, without closing it: a
+  connection opened in that moment stays accepted as established too.
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,
