@@ -277,15 +277,15 @@ class RegenerateTest(RegistryTest):
                          ("--features", "acpi=on,apic=on"), ("--osinfo", "linux2024"), ("--boot", "hd"),
                          ("--sysinfo", "type=fwcfg,entry0.name=opt/agentbox/context,entry0=priv,"
                                        "entry1.name=opt/agentbox/orca_port,entry1=6802,"
-                                        "entry2.name=opt/agentbox/claude_placeholder,"
-                                        f"entry2.file={self.path('var/lib/agentbox/vm-claude/priv.placeholder')},"
-                                        "entry3.name=opt/agentbox/pairing_address,entry3=192.0.2.8,"
-                                        "entry4.name=opt/agentbox/env,"
-                                        f"entry4.file={self.path('var/lib/agentbox/vm-env/priv.env')},"
-                                        "entry5.name=opt/agentbox/ssh,"
-                                        f"entry5.file={self.path('var/lib/agentbox/vm-ssh/priv.ssh')},"
-                                        "entry6.name=opt/agentbox/secrets,"
-                                        f"entry6.file={self.path('var/lib/agentbox/vm-secrets/priv.secrets')}"),
+                                       "entry2.name=opt/agentbox/claude_placeholder,"
+                                       f"entry2.file={self.path('var/lib/agentbox/vm-claude/priv.placeholder')},"
+                                       "entry3.name=opt/agentbox/pairing_address,entry3=192.0.2.8,"
+                                       "entry4.name=opt/agentbox/env,"
+                                       f"entry4.file={self.path('var/lib/agentbox/vm-env/priv.env')},"
+                                       "entry5.name=opt/agentbox/ssh,"
+                                       f"entry5.file={self.path('var/lib/agentbox/vm-ssh/priv.ssh')},"
+                                       "entry6.name=opt/agentbox/secrets,"
+                                       f"entry6.file={self.path('var/lib/agentbox/vm-secrets/priv.secrets')}"),
                          ("--network", "network=agentbox-priv,mac=52:54:00:77:02:02,model=virtio"),
                          ("--channel", "unix,target.type=virtio,target.name=org.qemu.guest_agent.0")]:
             with self.subTest(opt=opt):
@@ -336,6 +336,9 @@ class RegenerateTest(RegistryTest):
             for f in files:
                 self.assertTrue(f.startswith(self.path("var/lib/agentbox") + "/"), f)
                 self.assertEqual(self.mode(os.path.relpath(f, self.root)), 0o640, f)
+                self.assertEqual(self.mode(os.path.relpath(os.path.dirname(f), self.root)), 0o750, f)
+            # one directory for each entry
+            self.assertEqual(len({os.path.dirname(f) for f in files}), 4, files)
 
     def test_the_placeholder_is_made_once_and_kept(self):
         self.run_agentbox("regenerate")

@@ -164,8 +164,10 @@ Why in that order: QEMU reads these files when its process starts. A VM that was
 the update carries the old paths in its saved state, and the QEMU process that wakes it reads
 them again, so the old files have to stay until that VM has been woken. The next `sudo agentbox
 regenerate` defines every VM again once, with the new paths (a VM that is still paused only once
-its Pause ended); until then a VM that is paused again keeps the old paths. The SSH host key
-`/etc/agentbox/secrets/ssh-host-key-<vm>` and the directory `/etc/agentbox/secrets` stay where
+its Pause ended); until then a VM that is paused again keeps the old paths.
+A VM that ran across the update has the same: its running definition still names the old paths,
+so restart it before the old files go, or a Pause of it carries them into its saved state. The SSH
+host key `/etc/agentbox/secrets/ssh-host-key-<vm>` and the directory `/etc/agentbox/secrets` stay where
 they are.
 
 ### Automatic updates
