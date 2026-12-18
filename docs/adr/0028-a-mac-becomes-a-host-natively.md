@@ -55,3 +55,5 @@ The trade-offs put to the owner before they confirmed; considered, not the owner
 - The security-relevant pieces would exist twice and drift apart unless tests hold both to the same promises.
 - Intel Macs are a target whose end date is open, and they need test hardware of their own.
 - Debian and Ubuntu Hosts are not part of this. The firewall seam, the Host's facts and the package logic of #200 would also serve them; they keep systemd, journald, nftables and libvirt.
+
+  _Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026-12-18, #311):_ an Ubuntu 26.04 LTS Host is decided, and comes before the Mac Host. It uses the command helper of ADR 0029 and the firewall Adapter of ADR 0030, and keeps the Linux side of every seam. Debian stays out. Not built; the steps are tracked in #311.

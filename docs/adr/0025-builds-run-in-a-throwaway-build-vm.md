@@ -37,6 +37,8 @@ Not tested: no build VM was booted for this record. That bootc-image-builder, ro
 - **Off is visible.** While `build_vm` is off, `agentbox status` (`host_warnings`) and the `services` event's `warnings` carry `builds_on_host`, and the Control Room's System page shows a lasting notice that Builds run as root on the Host, with the command that turns the build VMs on. It goes away only when the Setting is on.
 - **No fallback.** When `build_vm` is on but a build VM cannot run (no KVM, no checked image yet, not enough memory, libvirt refuses it), the Build fails with that reason; it never falls back to the Host by itself.
 
+_Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026-12-18, #311):_ on an Ubuntu Host, Builds run only in build VMs. Setup never writes `build_vm: false` there. On a Host without KVM or with too little memory, Builds fail with `build_vm_no_kvm` or `build_vm_memory`. `agentbox set-settings build_vm=false` refuses with a new stable code, also as root on the CLI. Ubuntu's `bwrap-userns-restrict` AppArmor profile denies bootc-image-builder on the Host its mount. On Fedora the Setting stays as above. Not implemented; #315 tracks it.
+
 ### Lifecycle: two build VMs per Build, one after the other
 
 - **The first build VM** builds the container image, online: `podman build` and `podman save`; it hands out the image as an archive.

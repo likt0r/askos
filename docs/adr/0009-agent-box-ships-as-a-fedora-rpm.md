@@ -20,6 +20,8 @@ The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, th
 - deb for Debian and Ubuntu from the start: deferred; the scripts and units assume `dnf` and firewalld, and a second package doubles the testing.
 - Our own signed repository on GitHub Pages: rejected for now; COPR signs without us holding a key, at the price of depending on Fedora infrastructure.
 
+_Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026-12-18, #311):_ a deb for Ubuntu 26.04 LTS is decided. It ships next to the RPM, from the same tag and with the same package logic (`rpm/agentbox-package`). It is not built; until #317 lands, Agent Box ships as a Fedora RPM only.
+
 ## Amendment 2026-11-08: private Releases until the repository is public
 
 While the repository is private, a Release is delivered as RPM attachments of its GitHub release, unsigned and checked by SHA256. The maintainer starts it with a button in GitHub Actions (`.github/workflows/release.yml`, [docs/releasing.md](../releasing.md)): release-it tags it, the RPMs for the current and the previous Fedora release are built from the tag and attached to the draft release with a `SHA256SUMS` file, and the maintainer publishes the draft. A Host downloads them with `gh release download`, checks the SHA256 and installs the file with `dnf`; only accounts with access to the repository can, and there is no repository for `dnf` to update from. COPR, its signature and the build attestation (also the one ADR 0011 names) follow with #101, when the repository goes public: COPR builds only public free software, and attestations for private repositories need GitHub Enterprise Cloud.
