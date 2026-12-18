@@ -94,6 +94,9 @@ step() {    # step <name> <command...>: one call, its calls and the file system 
     python3 -I -B -m unittest discover -s "$src/tests" -t "$src/tests" -p test_deb_upgrade.py -v
 }
 
+# whether the maintainer scripts' AppArmor steps run here: the tests expect the profile
+# replaced only when the kernel has AppArmor on
+echo "AppArmor enabled in this kernel: $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo no module)" >&2
 python3 -I -B "$src/tests/deb_host.py" snapshot "$state/before"
 touch "$state/fail-try-restart"
 step upgraded dpkg -i "$current"            # the proxy code changes; restarting fails once
