@@ -98,6 +98,13 @@ class CreateTest(VmsTest):
         self.assertIn("ListenStream=10.77.3.1:443\n", self.read("etc/systemd/system/agentbox-proxy-lab.socket"))
         self.assertIn('    iifname "abox-lab" ip daddr != 10.77.3.1 drop\n', self.read("etc/agentbox/vm-input.nft"))
 
+    def test_ubuntu_facts_create_the_same_vm(self):
+        """paths.DISTRIBUTION from os-release: the group that reads QEMU's files is only looked up
+        as root, so create runs as before."""
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.ok("create", "lab")
+        self.assertEqual(vm_records.read(self.root, "lab")["network"], 3)
+
     def test_a_service_on_the_proxy_port_of_all_addresses_stops_it_before_any_change(self):
         self.listening(tcp=[("00000000:01BB", "0A")])
         before = self.files()

@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -185,10 +186,28 @@ class SystemTest(unittest.TestCase):
             from agentbox import paths
             print(json.dumps({name: getattr(paths, name) for name in (
                 "PREFIX", "CLI", "PROXY", "TOKEND", "FEEDS_PROGRAM", "SUSPICIOUS", "WEB_BACKEND", "WEB_UI",
-                "VM_SOURCE", "SEED_LISTS", "VERSION", "CONF", "STATE", "SYSTEMD")}))
+                "VM_SOURCE", "SEED_LISTS", "VERSION", "CONF", "STATE", "SYSTEMD",
+                "DISTRIBUTION", "VERSION_ID", "RPM_GPG")}))
             """, REPO], capture_output=True, text=True, env={"PATH": os.environ["PATH"], **env}, timeout=60,
                              check=True).stdout
         return json.loads(out)
+
+    def test_the_distribution_comes_from_os_release_with_or_without_quotes(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "etc"))
+        for text, distribution, version, keys in (
+                ('ID=ubuntu\nVERSION_ID="26.04"\n', "ubuntu", "26.04", "/usr/share/distribution-gpg-keys/fedora"),
+                ('ID="fedora"\nVERSION_ID=44\n', "fedora", "44", "/etc/pki/rpm-gpg"),
+                ("ID='ubuntu'\n", "ubuntu", "", "/usr/share/distribution-gpg-keys/fedora")):
+            with self.subTest(text=text):
+                with open(os.path.join(root, "etc", "os-release"), "w") as f:
+                    f.write(text)
+                found = self.paths(AGENTBOX_ROOT=root)
+                self.assertEqual((found["DISTRIBUTION"], found["VERSION_ID"]), (distribution, version))
+                self.assertEqual(found["RPM_GPG"], root + keys)
+        os.remove(os.path.join(root, "etc", "os-release"))
+        self.assertEqual(self.paths(AGENTBOX_ROOT=root)["DISTRIBUTION"], "fedora")
 
     def test_under_agentbox_root_what_agentbox_opens_moves_and_what_it_names_stays(self):
         root = "/tmp/agentbox-test-root"

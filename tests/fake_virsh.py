@@ -68,6 +68,7 @@ scenario.json:
               for a program the Image lacks
   attach_fails, detach_fails  attach-disk or detach-disk fails with libvirt's error
   net_info_fails  net-info fails as when libvirt cannot be reached
+  secmodels   the <secmodel><model> entries `virsh capabilities` prints (default ["apparmor"])
   attach_signals_parent  a successful attach-disk sends SIGTERM to the program that called virsh
 
 While FAKE_VIRSH_DIR/guest-devices.json exists ({vm: [device, ...]}, each as agentbox-devices
@@ -687,6 +688,13 @@ def libvirt(scenario, cmd, rest):
         print(f" vda      {system_disk(rest[0])}")
         for target, disk in (st.get("disks") or {}).items():
             print(f" {target}      {disk['source']}")
+        return 0
+    if cmd == "capabilities":
+        record({"cmd": "capabilities"})
+        print("<capabilities>")
+        for model in scenario.get("secmodels", ["apparmor"]):
+            print(f"  <secmodel>\n    <model>{model}</model>\n    <doi>0</doi>\n  </secmodel>")
+        print("</capabilities>")
         return 0
     return 1
 

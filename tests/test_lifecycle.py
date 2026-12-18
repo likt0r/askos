@@ -23,7 +23,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
-from real_cli import fake  # noqa: E402
+from real_cli import fake, getent  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
@@ -59,6 +59,7 @@ class LifecycleTest(unittest.TestCase):
         fake(os.path.join(self.dir, "bin", "ss"), "fake_ss.py")
         for program in ("systemctl", "nft", "ufw", "firewall-cmd", "firewall-offline-cmd", "ip"):
             fake(os.path.join(self.dir, "bin", program), f"fake_{program.replace('-', '_')}.py")
+        getent(os.path.join(self.dir, "bin"))
         fake(self.path("opt/Orca/resources/bin/orca-ide"), "fake_orca.py")
         vm_records.write(self.root)
         self.env = {}

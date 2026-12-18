@@ -77,6 +77,12 @@ def script(path, text):
     os.chmod(path, 0o755)
 
 
+def getent(directory):
+    """A `getent` in directory that answers from fake_accounts.py (the Host's users and groups)."""
+    script(os.path.join(directory, "getent"),
+           f'#!/bin/sh\nexec python3 "{os.path.join(TESTS, "fake_accounts.py")}" getent "$@"\n')
+
+
 def entry(domain, scope, expires=None, note="", added=1793700000, added_by="bewr"):
     """An Allowlist entry (also the shape of a Forbid) as allowlist.json stores it."""
     return {"domain": domain, "scope": scope, "expires": expires, "note": note, "added": added,
@@ -337,6 +343,7 @@ class Host:
             os.makedirs(self.path(sub), exist_ok=True)
         for name, program in PROGRAMS:
             fake(os.path.join(self.dir, "bin", name), program)
+        getent(os.path.join(self.dir, "bin"))
         self.scenario()
 
     def add_vms(self):

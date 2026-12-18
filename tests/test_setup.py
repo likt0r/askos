@@ -25,6 +25,7 @@ import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from real_cli import AGENTBOX, REPO, fake  # noqa: E402
 from test_registry import PRIV_UUID, RegistryTest  # noqa: E402
+from agentbox import hoststeps  # noqa: E402
 
 PASSWORD = "correct horse battery staple"
 # alice runs `sudo agentbox setup` (SUDO_USER) and becomes the owner user
@@ -976,7 +977,8 @@ class HostStepsTest(SetupTest):
         took back last."""
         out = self.ok("--password-file", self.password_file, "--json")
         self.assertEqual([s["step"] for s in json.loads(out)["steps"]],
-                         ["Self-test of the detection", "Directories", "Groups", "Lists", "Host firewall",
+                         ["Self-test of the detection", "Directories", "Groups", "Host facts", "Lists",
+                          "Host firewall",
                           "Network and port rules", "libvirt-guests", "Expiry of Temporary allowlist entries",
                           "Container image cleanup", "Pause on Alerts", "Build VMs",
                           "Certificate and password", "Firewall for the home network", "regenerate",
@@ -986,6 +988,7 @@ class HostStepsTest(SetupTest):
         """The configuration test_lifecycle.py checks; stopping or restarting the service would
         shut every running VM down, also when setup runs again."""
         self.ok("--password-file", self.password_file)
+        self.assertEqual(self.read("etc/sysconfig/libvirt-guests"), hoststeps.LIBVIRT_GUESTS)
         self.assertEqual(meaningful(self.read("etc/sysconfig/libvirt-guests")),
                          ["URIS=qemu:///system", "ON_BOOT=ignore", "ON_SHUTDOWN=shutdown", "PARALLEL_SHUTDOWN=254",
                           "SHUTDOWN_TIMEOUT=60"])
@@ -1428,6 +1431,116 @@ class HostStepsTest(SetupTest):
         out = self.ok("--password-file", self.password_file)
         self.assertIn(f"Directories: {self.path('var/lib/agentbox/images')} created;", out)
         self.assertNotIn("copy-on-write", out)
+
+
+KVM_GID, QEMU_FILES_GID = 108, 109
+
+
+class DistributionTest(SetupTest):
+    """What setup says and warns about on this distribution (hoststeps.host_facts): the Ubuntu
+    release, the group that reads QEMU's files, and AppArmor on Ubuntu."""
+
+    def ubuntu(self, version="26.04", apparmor="Y\n", secmodels=("apparmor",), members=("libvirt-qemu",),
+               primary=None):
+        """An Ubuntu Host: its os-release, the AppArmor module, libvirt's security models and
+        accounts, with libvirt-qemu in agentbox-qemu (members) and `primary`'s user having it
+        as primary group."""
+        self.write("etc/os-release", f'ID=ubuntu\nVERSION_ID="{version}"\n')
+        os.makedirs(self.path("sys/module/apparmor/parameters"), exist_ok=True)
+        if apparmor is None:
+            apparmor_file = self.path("sys/module/apparmor/parameters/enabled")
+            if os.path.exists(apparmor_file):
+                os.remove(apparmor_file)
+        else:
+            self.write("sys/module/apparmor/parameters/enabled", apparmor)
+        world = accounts(os.path.join(self.dir, "home"))
+        world["users"]["libvirt-qemu"] = {"uid": 64055, "gid": KVM_GID, "home": "/var/lib/libvirt",
+                                          "shell": "/usr/sbin/nologin"}
+        world["groups"]["kvm"] = {"gid": KVM_GID, "members": []}
+        world["groups"]["agentbox-qemu"] = {"gid": QEMU_FILES_GID, "members": list(members)}
+        if primary:
+            world["users"][primary]["gid"] = QEMU_FILES_GID
+        if os.path.exists(os.path.join(self.dir, "accounts.json")):
+            os.remove(os.path.join(self.dir, "accounts.json"))
+        self.scenario(accounts=world, secmodels=list(secmodels))
+
+    def codes(self):
+        code, out, err = self.run_agentbox("status", "--json")
+        self.assertEqual(code, 0, err)
+        return [w["code"] for w in json.loads(out).get("host_warnings", [])]
+
+    def setup_warns(self):
+        """One more setup run (the password only on the first) that must succeed; (out, err)."""
+        if os.path.exists(self.path("etc/agentbox/host.json")):
+            code, out, err = self.setup_run()
+        else:
+            code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        return out, err
+
+    def test_a_good_ubuntu_host_warns_not(self):
+        self.ubuntu()
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("not supported", err)
+        self.assertNotIn("AppArmor", err)
+        self.assertEqual(len(self.calls_with("capabilities")), 1)
+        self.assertEqual(self.codes(), [])
+
+    def test_only_ubuntu_2604_is_supported(self):
+        self.ubuntu(version="24.04")
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertIn("WARNING: Ubuntu 24.04 is not supported: only Ubuntu 26.04 LTS is", err)
+
+    def test_ubuntu_writes_no_libvirt_guests_configuration(self):
+        self.ubuntu()
+        out, err = self.setup_warns()
+        self.assertIn("libvirt-guests keeps its defaults", out)
+        self.assertFalse(os.path.exists(self.path("etc/sysconfig/libvirt-guests")))
+        self.assertFalse(os.path.exists(self.path("etc/default/libvirt-guests")))
+        self.assertEqual([c["argv"] for c in self.calls("systemctl") if "libvirt-guests.service" in c["argv"]], [])
+
+    def test_a_group_with_another_member_warns(self):
+        self.ubuntu(members=("libvirt-qemu", "bob"))
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertIn("The group agentbox-qemu that reads QEMU's files is shared (members besides libvirt-qemu: "
+                      "bob): only QEMU's user libvirt-qemu may be in it", err)
+        self.assertEqual(self.codes(), ["qemu_files_group_shared"])
+
+    def test_a_group_as_another_users_primary_group_warns(self):
+        self.ubuntu(primary="bob")
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertIn("The group agentbox-qemu that reads QEMU's files is shared (primary group of bob): only "
+                      "QEMU's user libvirt-qemu may be in it", err)
+        self.assertEqual(self.codes(), ["qemu_files_group_shared"])
+
+    def test_without_the_apparmor_module_enabled_setup_warns(self):
+        for apparmor in ("N\n", None):
+            with self.subTest(apparmor=apparmor):
+                self.ubuntu(apparmor=apparmor)
+                _, err = self.setup_warns()
+                self.assertIn("AppArmor is not enabled", err)
+                self.assertEqual(self.codes(), ["apparmor_not_confining"])
+
+    def test_without_libvirts_apparmor_security_model_setup_warns(self):
+        self.ubuntu(secmodels=("selinux", "dac"))
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertIn("libvirt does not confine QEMU with AppArmor", err)
+        self.assertEqual(self.codes(), ["apparmor_not_confining"])
+
+    def test_on_fedora_neither_check_runs(self):
+        code, out, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("AppArmor", err)
+        self.assertEqual(self.calls_with("capabilities"), [])
+
+    def calls_with(self, command):
+        """The fake virsh calls of this command (fake_virsh records them)."""
+        return [c for c in self.calls() if c["cmd"] == command]
 
 
 if __name__ == "__main__":

@@ -18,8 +18,8 @@ import subprocess
 import tempfile
 import time
 
-from . import activity, build_vm_run, classifier, detection, generate, host_firewall, host_units, hostsetup, list_records
-from . import paths, programs, settings, state_files, states
+from . import activity, build_vm_run, classifier, detection, generate, host_firewall, hostfacts, host_units, hostsetup
+from . import list_records, paths, programs, settings, state_files, states, virsh
 from .errors import Fail, die
 
 # the hand-maintained lists the self-test classifies with
@@ -391,9 +391,81 @@ def vm_rules():
 
 
 def libvirt_guests():
+    """libvirt-guests.service shuts the VMs down when the Host shuts down. Fedora's script reads
+    /etc/sysconfig/libvirt-guests, which setup writes (the script sets its defaults over the
+    environment, so a drop-in with Environment= would not work). On Ubuntu that settings file is
+    /etc/default/libvirt-guests, a dpkg conffile of the libvirt package: Agent Box does not edit
+    it, and the service keeps its defaults."""
+    if paths.DISTRIBUTION == "ubuntu":
+        return [f"libvirt-guests keeps its defaults ({paths.LIBVIRT_GUESTS_UBUNTU} is the libvirt package's)"]
     written = state_files.write_if_changed(paths.LIBVIRT_GUESTS, LIBVIRT_GUESTS.encode(), path=paths.LIBVIRT_GUESTS)
     said = [f"{paths.LIBVIRT_GUESTS} written"] if written else []
     return said + enable(LIBVIRT_GUESTS_UNIT)
+
+
+def _account_group(name):
+    """(gid, members) of a group, (None, set()) when there is none."""
+    rows = _getent("group", name)
+    if not rows or len(rows[0]) < 4 or not rows[0][2].isdigit():
+        return None, set()
+    return int(rows[0][2]), {m for m in rows[0][3].split(",") if m}
+
+
+def _apparmor_warnings():
+    """On Ubuntu: [{"code", "message"}] when AppArmor is not enabled or libvirt does not use it.
+    One shared group separates no VM's QEMU from another's there; only AppArmor does."""
+    try:
+        with open(paths.APPARMOR_ENABLED, encoding="utf-8", errors="replace") as f:
+            enabled = f.read().strip().startswith("Y")
+    except OSError:
+        enabled = False
+    if not enabled:
+        return [{"code": "apparmor_not_confining",
+                 "message": "AppArmor is not enabled, so nothing separates one VM's QEMU from another's: "
+                            "enable it (apparmor=1 security=apparmor on the kernel command line)"}]
+    if "apparmor" not in virsh.secmodels():
+        return [{"code": "apparmor_not_confining",
+                 "message": "libvirt does not confine QEMU with AppArmor, so nothing separates one VM's QEMU "
+                            "from another's: set security_driver = \"apparmor\" in /etc/libvirt/qemu.conf"}]
+    return []
+
+
+def qemu_files_warnings():
+    """What is wrong with the group that reads QEMU's files (a member besides QEMU's user, or
+    another user's primary group, which getent group does not list), and on Ubuntu with
+    AppArmor's confinement of QEMU, as [{"code", "message"}] (stable codes, ADR 0012)."""
+    facts = hostfacts.of(paths.DISTRIBUTION)
+    user, group = facts["qemu_user"], facts["qemu_files_group"]
+    found = []
+    gid, members = _account_group(group)
+    others = sorted(members - {user})
+    primary = []
+    if gid is not None:
+        primary = sorted(row[0] for row in _getent("passwd")
+                         if len(row) > 3 and row[3] == str(gid) and row[0] != user)
+    if others or primary:
+        shared = []
+        if others:
+            shared.append(f"members besides {user}: {', '.join(others)}")
+        if primary:
+            shared.append(f"primary group of {', '.join(primary)}")
+        found.append({"code": "qemu_files_group_shared",
+                      "message": f"The group {group} that reads QEMU's files is shared ({'; '.join(shared)}): "
+                                 f"only QEMU's user {user} may be in it"})
+    if paths.DISTRIBUTION == "ubuntu":
+        found.extend(_apparmor_warnings())
+    return found
+
+
+def host_facts(warn):
+    """Warns about what does not fit this Host's distribution: an Ubuntu release other than
+    26.04 LTS, a shared group that reads QEMU's files, and on Ubuntu AppArmor not confining
+    QEMU (qemu_files_warnings). Changes nothing."""
+    if paths.DISTRIBUTION == "ubuntu" and paths.VERSION_ID != "26.04":
+        warn(f"WARNING: Ubuntu {paths.VERSION_ID or 'without a version'} is not supported: only Ubuntu 26.04 LTS is")
+    for w in qemu_files_warnings():
+        warn(w["message"])
+    return []
 
 
 def expiry_timer():

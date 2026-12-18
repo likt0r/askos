@@ -141,6 +141,15 @@ def running_system_backing(name):
     return None
 
 
+def secmodels():
+    """The security models of libvirt's driver (`virsh capabilities`: each `<secmodel><model>`,
+    e.g. "selinux", "apparmor", "dac"), [] when virsh cannot tell."""
+    r = run("capabilities")
+    if r.returncode != 0:
+        return []
+    return re.findall(r"<secmodel>\s*<model>([^<]+)</model>", r.stdout)
+
+
 def network_info(name):
     """The VM's network as libvirt reports it (virsh net-info): (active, autostart), None when
     libvirt has no such network; raises Fail when virsh cannot tell."""

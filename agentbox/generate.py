@@ -498,8 +498,13 @@ def apply_pending(what, *systemctl, timeout=120):
 
 
 def _qemu():
-    """(uid, gid) of QEMU's user as root, else (-1, -1)."""
-    return state_files.user_ids(hostfacts.QEMU_USER, "is libvirt installed?")
+    """(uid, gid) of QEMU's user and the group that reads QEMU's files as root, else (-1, -1)."""
+    facts = hostfacts.of(paths.DISTRIBUTION)
+    uid, _ = state_files.user_ids(facts["qemu_user"], "is libvirt installed?")
+    if uid == -1:
+        return -1, -1
+    missing = "the agentbox package creates it" if paths.DISTRIBUTION == "ubuntu" else "is libvirt installed?"
+    return uid, state_files.group_id(facts["qemu_files_group"], missing)
 
 
 def _network_matches(rec):
@@ -690,9 +695,9 @@ def _placeholder(name):
 
 def fw_cfg_file(path, data):
     """Write a file QEMU passes into a VM as an fw_cfg entry, when its content or mode differ:
-    owner root, group qemu, mode 0640, in a directory of the same group with mode 0750. The
-    paths lie under the state (footprint.py): on Ubuntu, libvirt's AppArmor confinement of a
-    VM's QEMU lets it read no file under /etc. Whether it was written."""
+    owner root, the group that reads QEMU's files (hostfacts), mode 0640, in a directory of the
+    same group with mode 0750. The paths lie under the state (footprint.py): on Ubuntu, libvirt's
+    AppArmor confinement of a VM's QEMU lets it read no file under /etc. Whether it was written."""
     gid = _qemu()[1]
     state_files.directory(os.path.dirname(path), 0o750, gid)
     return state_files.write_if_changed(path, data, 0o640, gid, fail=False)
@@ -748,8 +753,8 @@ def _der(pem):
 
 def ssh_host_key(rec):
     """The VM's SSH host key, made once and kept (ADR 0020): an Ed25519 key whose secret
-    openssl makes, in OpenSSH's own format; owner root, group qemu, mode 0640, in
-    /etc/agentbox/secrets: the one file QEMU reads for a VM under /etc, the others lie under
+    openssl makes, in OpenSSH's own format; owner root, the group that reads QEMU's files,
+    mode 0640, in /etc/agentbox/secrets: the one file QEMU reads for a VM under /etc, the others lie under
     the state (footprint.py). Made when SSH access is first turned on or a first SSH key is
     added; regenerate makes one that is missing while the VM has SSH access or SSH keys. Its public
     half goes beside, readable by everyone (footprint.ssh_host_key_public_file), also for a key

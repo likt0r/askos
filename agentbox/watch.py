@@ -394,13 +394,34 @@ class BuildLines:
 
 # --- Host reboot -------------------------------------------------------------------
 
-def reboot_needed():
-    """{"needed": True/False/None (unknown), "packages": [...]} from dnf needs-restarting.
-    Without any repository: it only compares installed packages with the boot, and never
-    touches the network. (-C failed on titan: root has no metadata cache, and dnf's error
-    exit 1 looked like "reboot needed".) Exit 1 counts only with dnf's reboot sentence."""
+def _reboot_required():
+    """Ubuntu's check: /var/run/reboot-required exists while a reboot is needed, and its .pkgs
+    names the packages; None when the marker cannot be read."""
     try:
-        r = subprocess.run(list(hostfacts.REBOOT_CHECK), stdin=subprocess.DEVNULL,
+        os.stat(paths.REBOOT_REQUIRED)
+    except FileNotFoundError:
+        return {"needed": False, "packages": []}
+    except OSError:
+        return {"needed": None, "packages": []}
+    try:
+        with open(paths.REBOOT_REQUIRED + ".pkgs", encoding="utf-8", errors="replace") as f:
+            packages = [line.strip() for line in f if line.strip()]
+    except OSError:
+        packages = []
+    return {"needed": True, "packages": [p for p in packages if p.isprintable()][:50]}
+
+
+def reboot_needed():
+    """{"needed": True/False/None (unknown), "packages": [...]}: from dnf needs-restarting on
+    Fedora, from the marker file on Ubuntu (_reboot_required)."""
+    check = hostfacts.of(paths.DISTRIBUTION)["reboot_check"]
+    if check is None:
+        return _reboot_required()
+    # Without any repository: dnf only compares installed packages with the boot, and never
+    # touches the network. (-C failed on titan: root has no metadata cache, and dnf's error
+    # exit 1 looked like "reboot needed".) Exit 1 counts only with dnf's reboot sentence.
+    try:
+        r = subprocess.run(list(check), stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, errors="replace", timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return {"needed": None, "packages": []}
