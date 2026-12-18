@@ -86,14 +86,15 @@ def _base_drops(text, ufw_active=False):
         if not stripped or stripped.startswith("#"):
             continue
         if table is None:
-            match = re.fullmatch(r"table\s+(\S+)\s+(\S+)\s*\{", stripped)
+            # an owner table (firewalld's) says so after its brace: "{ # progname firewalld"
+            match = re.fullmatch(r"table\s+(\S+)\s+(\S+)\s*\{\s*(?:#.*)?", stripped)
             if not match:
-                return ["nft list ruleset: answer is not a ruleset"]
+                return [f"nft list ruleset: answer is not a ruleset: {stripped[:120]}"]
             table = match.groups()
             table_depth = 1
             continue
         if chain is None and table_depth == 1:
-            match = re.fullmatch(r"chain\s+(\S+)\s*\{", stripped)
+            match = re.fullmatch(r"chain\s+(\S+)\s*\{\s*(?:#.*)?", stripped)
             if match:
                 chain = match.group(1)
                 chain_depth = 1

@@ -2501,8 +2501,9 @@ laptops.
   table would leave them open beyond the home network; the two warnings are the only
   detection. And `nftables.service`, where the owner enables it with a configuration starting
   `flush ruleset`, removes the Own table at boot after the sockets already listen, until it is
-  loaded again: `port_rules_not_loaded` is the only detection, and the next setup,
-  `regenerate` or `set-ssh` repairs it.
+  loaded again, and a connection opened in that window stays accepted as established until it
+  closes: `port_rules_not_loaded` is the only detection, and the next setup, `regenerate` or
+  `set-ssh` repairs it.
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,

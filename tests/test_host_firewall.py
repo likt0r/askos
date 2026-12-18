@@ -66,6 +66,25 @@ table ip6 filter {
 """
 
 
+# firewalld's own table as nft lists it: an owner table names its program after the brace
+FIREWALLD_RULESET = """\
+table inet firewalld { # progname firewalld
+\tflags owner,persist
+
+\tchain filter_INPUT { # handle 7
+\t\ttype filter hook input priority filter + 10; policy accept;
+\t\tct state established,related accept
+\t\tjump filter_INPUT_ZONES
+\t\treject with icmpx admin-prohibited
+\t}
+
+\tchain filter_INPUT_ZONES {
+\t\tgoto filter_IN_public
+\t}
+}
+"""
+
+
 class AdapterTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -221,6 +240,13 @@ class DetectTest(AdapterTest):
         ])
         self.scenario(nft_ruleset=ruleset)
         self.assertEqual(host_firewall.detect()["state"], "none")
+
+    def test_firewalld_s_owner_table_is_read(self):
+        found = self.detected(systemctl_active=["firewalld.service"], nft_ruleset=FIREWALLD_RULESET)
+        self.assertEqual((found["state"], found["problems"]), ("firewalld", []))
+        broken = "table inet firewalld { flags\n}\n"
+        found = self.detected(systemctl_active=["firewalld.service"], nft_ruleset=broken)
+        self.assertEqual(found["problems"], ["nft list ruleset: answer is not a ruleset: table inet firewalld { flags"])
 
     def test_an_active_ufws_input_chains_are_ufws(self):
         found = self.detected(ufw_active=True, nft_ruleset=UFW_RULESET)

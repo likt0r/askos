@@ -536,6 +536,14 @@ class ExistingHostTest(SetupTest):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls("systemctl"), [])
 
+    def test_force_replaces_a_host_setup_that_cannot_be_read(self):
+        self.ok("--password-file", self.password_file)
+        with open(self.path("etc/agentbox/host.json"), "w") as f:
+            f.write("{not json")
+        self.ok(*NETWORK_ARGS, "--force")
+        self.assertEqual(self.host_setup()["home_network"], "192.0.2.0/24")
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+
     def test_force_replaces_it_and_rebinds_the_orca_ports_of_existing_vms(self):
         vm_records.write(self.root)
         accept, reject = rich_rules()

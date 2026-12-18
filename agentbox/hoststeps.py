@@ -20,7 +20,7 @@ import time
 
 from . import activity, build_vm_run, classifier, detection, generate, host_firewall, host_units, hostsetup, list_records
 from . import paths, programs, settings, state_files, states
-from .errors import die
+from .errors import Fail, die
 
 # the hand-maintained lists the self-test classifies with
 LISTS = (list_records.WATCHLIST, list_records.LEGITIMATE)
@@ -375,7 +375,15 @@ def vm_rules():
     This is setup's early checkpoint: a later failure still leaves ports.nft for the next
     boot. The Own table is loaded on every setup, even when its file is unchanged.
     """
-    changed = generate.load_port_rules()
+    try:
+        recorded = hostsetup.load()
+    except Fail:        # setup --force replaces a record that cannot be read; until then the
+        recorded = None     # rules loaded last stay, or none when there are none
+    if recorded is None and os.path.exists(generate.PORT_RULES):
+        programs.systemctl("reload-or-restart", host_units.PORTS)
+        changed = False
+    else:
+        changed = generate.load_port_rules({} if recorded is None else recorded)
     said = ["Own table written and loaded"] if changed else []
     said += enable(host_units.PORTS, start=False)
     said += enable(host_units.VMNET, start=os.path.exists(generate.VM_RULES))
