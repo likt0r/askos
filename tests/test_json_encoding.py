@@ -36,6 +36,9 @@ NOT_OUTPUT = {
     ("archive_import", "_in_child"): 1,       # the reading child's answer on a pipe
     ("archive_import", "_unpack"): 1,         # index.json of the layout
     ("build_vm_run", "_input_disk"): 1,       # job.json in the build VM's tar
+    ("command_helper", "answer"): 1,          # the command helper's answer lines
+    ("command_helper", "send"): 1,
+    ("command_helper", "turn_away"): 1,
     ("commands", "json_line"): 1,             # json_line itself
     ("disk_take", "rewrite"): 1,              # qemu-img's json: source
     ("entry_store", "changing"): 2,           # a comparison of the entries before and after
@@ -96,7 +99,7 @@ class SourceTest(unittest.TestCase):
 
 
 class CliTest(test_lists.CliTest):
-    """Through the real CLI with LANG=C.UTF-8, as the Control Room calls it through sudo."""
+    """Through the real CLI with LANG=C.UTF-8, as the Control Room calls it through the command helper."""
 
     def setUp(self):
         super().setUp()

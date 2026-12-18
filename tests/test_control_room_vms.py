@@ -1,6 +1,6 @@
 """Control Room backend (`web/agentbox-web`): creating and deleting a VM and its SSH access, through
 the real CLI (test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the
-Control Room's sudo rule calls it, with the fakes of the CLI's tests on PATH: virsh, qemu-img,
+command helper calls it, with the fakes of the CLI's tests on PATH: virsh, qemu-img,
 virt-install, ...). The tests check the answer, the VM's record and files after it, and the CLI's
 Activity with its actor.
 

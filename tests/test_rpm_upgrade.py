@@ -36,8 +36,13 @@ RECORDS = ("/etc/agentbox", "/var/lib/agentbox")      # the Host's records and s
 SYSTEMD = "/etc/systemd"
 PACKAGE_UNITS = sorted(n for n in os.listdir(os.path.join(REPO, "rpm", "units")) if n.endswith((".service", ".timer")))
 # on every update (%postun)
-RESTARTED = {"agentbox-web.service", "agentbox-alert-watch.service", "agentbox-allowlist-expire.timer",
-             "agentbox-container-image-cleanup.timer"}
+# (of the command helper only its service: its socket stays bound, and its running commands finish)
+RESTARTED = {"agentbox-web.service", "agentbox-command.service", "agentbox-alert-watch.service",
+             "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer"}
+# on removal (%preun): those, and the command helper's socket with its service
+REMOVED = RESTARTED | {"agentbox-command.socket"}
+# the command helper's own directories: the package's, empty while no command runs, so they go with it
+HELPER_DIRS = ["/var/lib/agentbox/command-output", "/var/lib/agentbox/command-tmp"]
 # on an update that changes the proxy code (%posttrans): the proxies that run, at once
 PROXY_RESTART = ["systemctl", "try-restart", "agentbox-proxy-*.service"]
 PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that failed, for the next update
@@ -150,14 +155,14 @@ class StepTest(unittest.TestCase):
                              {"mark-restart-system-units"} | SYSTEMD_TRIGGERS, self.calls)
         return marked, [call for call in self.calls if call[0] == "systemctl"]
 
-    def assertRecordsUntouched(self):
+    def assertRecordsUntouched(self, beside=()):
         """The Host setup, Settings, the VM registry, the lists, password, certificate, GitHub
         App, Builds, disks, domain definitions and every other file of the Host's in
         /etc/agentbox and /var/lib/agentbox: byte for byte, with their modes, owners and times."""
         records = self.under(RECORDS)
         self.assertIn("/etc/agentbox/vms/work.json", records)
         self.assertIn("/var/lib/agentbox/vms/work-data.qcow2", records)
-        self.assertEqual(self.changed(records), [])
+        self.assertEqual([p for p in self.changed(records) if p not in beside], [])
 
     def assertNothingElseChanged(self, beside=()):
         """Outside the package's own files (and the paths named), nothing on the file system
@@ -255,12 +260,10 @@ class RemovedTest(StepTest):
         # the directories that hold the Host's records stay with them
         left = sorted(p for p in lines("files-current") if os.path.lexists(p) and not p.startswith(RECORDS))
         self.assertEqual(left, [])
-        self.assertFalse(os.path.exists("/etc/sudoers.d/agentbox-web"))
-        check = subprocess.run(["visudo", "-c"], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_the_records_and_state_of_the_host_stay(self):
-        self.assertRecordsUntouched()
+        self.assertRecordsUntouched(beside=HELPER_DIRS)
+        self.assertEqual([p for p in HELPER_DIRS if os.path.lexists(p)], [])
 
     def test_the_units_regenerate_wrote_are_disabled_and_deleted(self):
         """With the links that enabled them, and the links of the Control Room and the expiry
@@ -270,7 +273,7 @@ class RemovedTest(StepTest):
         generated = self.generated()
         self.assertIn(SYSTEMD + "/system/agentbox-proxy-work.socket", generated)
         self.assertIn(SYSTEMD + "/system/agentbox-gui-priv@.service", generated)
-        names = {os.path.basename(p) for p in generated} | RESTARTED
+        names = {os.path.basename(p) for p in generated} | REMOVED
         links = {p for p, e in self.before.items() if p.startswith(SYSTEMD + "/") and e[0] == "l"
                  and os.path.basename(p) in names}
         self.assertIn(SYSTEMD + "/system/timers.target.wants/agentbox-maintenance.timer", links)
@@ -285,7 +288,7 @@ class RemovedTest(StepTest):
         forgets the units deleted."""
         self.assertNoVmOperation({"systemd-update-helper", "systemctl"})
         removed = [unit for units in self.helper("remove-system-units") for unit in units]
-        expected = {os.path.basename(p) for p in self.generated() if not p.endswith("@.service")} | RESTARTED
+        expected = {os.path.basename(p) for p in self.generated() if not p.endswith("@.service")} | REMOVED
         self.assertEqual(sorted(removed), sorted(expected))
         self.assertEqual(self.helper("mark-restart-system-units"), [])
         systemctl = [call for call in self.calls if call[0] == "systemctl"]

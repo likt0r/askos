@@ -6,7 +6,7 @@ The Host cannot be a Flatpak: it needs root, the system libvirt daemon, systemd 
 
 _Amended by [ADR 0028](0028-a-mac-becomes-a-host-natively.md) (2026-12-17, #302):_ that project is decided: a Mac becomes a Host natively, with macOS's own services in place of libvirt and KVM, systemd, journald, nftables and firewalld, and no Linux service VM. It is not built; Agent Box ships as a Fedora RPM only.
 
-_Amended by [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (2026-12-18):_ once #307 is implemented, the Host needs no sudoers rule: the Control Room runs `agentbox` through the command helper, a root service on a Unix socket.
+_Amended by [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (2026-12-18):_ the Host needs no sudoers rule: the Control Room runs `agentbox` through the command helper, a root service on a Unix socket (#307).
 
 The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, the `AGENTBOX_ROOT` test seam) but moves the files to `/usr/lib/agentbox` and `/usr/libexec`; the package manager replaces the atomic release directory switch.
 
@@ -22,7 +22,7 @@ The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, th
 - deb for Debian and Ubuntu from the start: deferred; the scripts and units assume `dnf` and firewalld, and a second package doubles the testing.
 - Our own signed repository on GitHub Pages: rejected for now; COPR signs without us holding a key, at the price of depending on Fedora infrastructure.
 
-_Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026-12-18, #311):_ a deb for Ubuntu 26.04 LTS is decided. It ships next to the RPM, from the same tag and with the same package logic (`rpm/agentbox-package`, once #307 has removed its `sudoers-check`). It is not built; until #317 lands, Agent Box ships as a Fedora RPM only.
+_Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026-12-18, #311):_ a deb for Ubuntu 26.04 LTS is decided. It ships next to the RPM, from the same tag and with the same package logic (`rpm/agentbox-package`, which has no `sudoers-check` since #307). It is not built; until #317 lands, Agent Box ships as a Fedora RPM only.
 
 ## Amendment 2026-11-08: private Releases until the repository is public
 

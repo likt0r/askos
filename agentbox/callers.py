@@ -30,8 +30,9 @@ def _libvirt_gid():
 
 
 def sudo_user():
-    """(uid, gid) of the user who ran `sudo` (SUDO_UID and SUDO_GID, which sudo sets itself);
-    None without them, for root, or for a uid the Host does not know."""
+    """(uid, gid) of the user who ran `sudo` (SUDO_UID and SUDO_GID, which sudo sets itself, and
+    the command helper for the Control Room); None without them, for root, or for a uid the Host
+    does not know."""
     try:
         uid, gid = int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
         if uid > 0 and gid >= 0:

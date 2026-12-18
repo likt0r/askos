@@ -34,7 +34,7 @@ LINKS = "run/agentbox-sign-in-links"
 URL = re.compile(r"https://127\.0\.0\.1:8800/sign-in#link=([A-Za-z0-9_-]{43})")
 
 sys.path.insert(0, REPO)
-from agentbox import activity, cli, paths, sign_in_links  # noqa: E402
+from agentbox import activity, cli, command_helper, paths, sign_in_links  # noqa: E402
 
 setUpModule = test_control_room.setUpModule
 tearDownModule = test_control_room.tearDownModule
@@ -154,8 +154,7 @@ class CommandTest(Root, unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(json.loads(err)["error"], "control_room_refused")
         self.assertFalse(cli.DECLARATIONS["sign-in-link"].control_room)
-        with open(os.path.join(REPO, "rpm", "agentbox-web.sudoers")) as f:
-            self.assertNotIn("sign-in-link", f.read())
+        self.assertNotIn("sign-in-link", command_helper.COMMANDS)
         self.assertEqual(self.links(), [])
 
     def test_without_the_directory(self):

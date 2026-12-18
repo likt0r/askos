@@ -24,11 +24,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import served_port  # noqa: E402
+from command_helper_run import Helper, fake_agentbox  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
-FAKE_AGENTBOX = os.path.join(ROOT, "tests", "fake_agentbox.py")
 FAKE_NVIDIA_SMI = os.path.join(ROOT, "tests", "fake_nvidia_smi.py")
 PASSWORD = "correct horse battery staple"
 MIB = 1024 * 1024
@@ -189,10 +189,12 @@ class HostTest(unittest.TestCase):
         self.addCleanup(journald.close)
         # agentbox's files (the Settings a sign-in reads) under a root of the test, never the Host's
         os.makedirs(os.path.join(self.dir, "root", "etc", "agentbox"))
+        self.helper = Helper(self.dir, os.path.join(self.dir, "root"), fake_agentbox(self.dir), path=bindir)
+        self.addCleanup(self.helper.stop)
         env = dict(os.environ, PATH=bindir, AGENTBOX_ROOT=os.path.join(self.dir, "root"),
                    AGENTBOX_WEB_CONF=conf.name,
                    AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0", AGENTBOX_WEB_JOURNAL=journald.path,
-                   AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE_AGENTBOX}", FAKE_AGENTBOX_DIR=self.dir,
+                   **self.helper.backend_env(),
                    FAKE_NVIDIA_SMI_DIR=self.dir,
                    AGENTBOX_WEB_PROC=os.path.join(self.dir, "proc"), AGENTBOX_WEB_SYS=os.path.join(self.dir, "sys"),
                    AGENTBOX_WEB_SAMPLE_SECONDS="0.2", AGENTBOX_WEB_HEARTBEAT_SECONDS="0.5")

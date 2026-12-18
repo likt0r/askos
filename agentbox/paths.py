@@ -16,6 +16,7 @@ lies under the prefix /usr, where the RPM puts it (ADR 0009):
   libexec/agentbox-gh-tokend                                    TOKEND
   libexec/agentbox-claude-route                                 CLAUDE_ROUTE
   libexec/agentbox-web                                          WEB_BACKEND
+  libexec/agentbox-command        the command helper            COMMAND_HELPER
   libexec/agentbox-readings       (loaded by agentbox-web)
   libexec/agentbox-package        run by the RPM's scriptlets   PACKAGE_SCRIPT
   share/agentbox/web/ui/          the Control Room UI           WEB_UI
@@ -24,8 +25,8 @@ lies under the prefix /usr, where the RPM puts it (ADR 0009):
   share/agentbox/lists/           lists a new Host starts with   SEED_LISTS
 
 A checkout names the same files, not its own, and, outside tests, changes nothing on a
-Host (cli.py). Paths named for others (units, the sudoers rule, the Control Room's sudo
-call) are the Host's even in tests; files agentbox opens or runs itself are under
+Host (cli.py). Paths named for others (units, the command helper's socket and the CLI it
+runs) are the Host's even in tests; files agentbox opens or runs itself are under
 AGENTBOX_ROOT in tests, like the Host paths. The programs in libexec that load one
 another look next to themselves and need nothing from here; only the starters
 (bin/agentbox, agentbox-web) find this package on their own.
@@ -42,7 +43,7 @@ def host(path):
 CODE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))    # the directory this package is in
 VERSION = os.path.join(CODE, "VERSION")      # the Release (agentbox version, the Control Room)
 PREFIX = "/usr"
-# A checkout is not installed: the files it names (in units, for sudo) need not exist on
+# A checkout is not installed: the files it names (in units, for the command helper) need not exist on
 # this Host, so its CLI changes nothing there (cli.py), except under AGENTBOX_ROOT.
 INSTALLED = os.path.realpath(CODE) == os.path.realpath(host(PREFIX + "/lib/agentbox"))
 CLI = PREFIX + "/bin/agentbox"
@@ -58,6 +59,8 @@ VIRTIOFSD = LIBEXEC + "/virtiofsd"
 # run or read by agentbox and the Control Room
 SUSPICIOUS = host(LIBEXEC + "/agentbox-suspicious")
 WEB_BACKEND = host(LIBEXEC + "/agentbox-web")
+# the command helper (command_helper.py), its unit's program
+COMMAND_HELPER = LIBEXEC + "/agentbox-command"
 # what the RPM's scriptlets do beyond rpm's macros (rpm/agentbox-package); agentbox never runs it
 PACKAGE_SCRIPT = LIBEXEC + "/agentbox-package"
 WEB_UI = host(SHARE + "/web/ui")
@@ -70,6 +73,10 @@ WEB_CONF = host("/etc/agentbox/web")        # Control Room: certificate, key, pa
 # Sign-in links of the Control Room, each a file named by its token's hash (sign_in_links.py);
 # the package's tmpfiles entry makes it at every boot (agentbox-web:libvirt, mode 1730)
 SIGN_IN_LINKS = host("/run/agentbox-sign-in-links")
+# The command helper's socket, through which the Control Room runs agentbox (ADR 0029), in a
+# directory of root's that the package's tmpfiles entry makes; tests name their own (the
+# helper's and the backend's seams)
+COMMAND_SOCKET = "/run/agentbox-command/socket"
 SYSTEMD = host("/etc/systemd/system")
 STATE = host("/var/lib/agentbox")
 VMS = host("/var/lib/agentbox/vms")
@@ -77,6 +84,10 @@ IMAGES = host("/var/lib/agentbox/images")    # Builds: <image>-<build>.qcow2, <i
 BUILDS = host("/var/lib/agentbox/builds")    # a record per Build
 ARCHIVE = host("/var/lib/agentbox/archive")      # Data disks of deleted VMs
 FEEDS = host("/var/lib/agentbox/feeds")         # HaGeZi lists, written by agentbox-feeds
+# root's only, on the state disk: the command helper's children's TMPDIR, and the files their
+# output goes into while they change the Host (command_helper.py); neither goes with a restart
+COMMAND_TMP = host("/var/lib/agentbox/command-tmp")
+COMMAND_OUTPUT = host("/var/lib/agentbox/command-output")
 TRANSFERS = host("/var/lib/agentbox/transfers")  # tar files of `agentbox import` while attached to a VM
 BUILD_VM = host("/var/lib/agentbox/build-vm")    # the build VMs' image and disks (build_vm*.py)
 RPM_GPG = host("/etc/pki/rpm-gpg")               # the Host's Fedora keys (fedora-gpg-keys)

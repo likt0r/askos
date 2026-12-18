@@ -96,6 +96,9 @@ and no `agentbox` command runs.
   builds from when it started.
 - **The Control Room, the Alert watch, the expiry timer** of temporary Allowlist entries **and
   the timer of the Container image cleanup** restart if they run.
+- **The command helper restarts, its socket does not.** A command it runs for the Control Room
+  at the time, a `create` say, finishes; the Control Room's request for it gets no answer
+  (`helper_no_answer`), and its result shows in Activity.
 - **The proxies of the VMs restart only when the update changes their code** (`agentbox-proxy`,
   the classifier `agentbox-suspicious` it loads, or the package's leaf modules `list_records` and `proxy_log` both import). Their sockets
   stay open, so a VM loses only its open connections; new ones wait for the restart. A proxy
@@ -186,12 +189,12 @@ the owner's choice (ADR 0009): the package runs as root on the Host.
 sudo dnf remove agentbox
 ```
 
-Removal stops and disables the Control Room, the Alert watch, the expiry timer and the timer of
-the Container image cleanup, and stops, disables and
+Removal stops and disables the Control Room, the command helper and its socket, the Alert
+watch, the expiry timer and the timer of the Container image cleanup, and stops, disables and
 deletes the units `agentbox regenerate` wrote to `/etc/systemd/system`: each VM's proxy, token
 service, Anthropic route, Orca port and SSH port, the Maintenance window, the Feeds, the version check and the Builds. So nothing is left enabled
 that would run a removed program, and the VMs lose their way out with their proxies. Then
-the package's files go, with the sudoers rule.
+the package's files go.
 
 What stays:
 

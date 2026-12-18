@@ -1,6 +1,6 @@
 """Control Room backend (`web/agentbox-web`): the Images and Builds endpoints of #17, through the
-real CLI (test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the Control
-Room's sudo rule calls it, with the fakes of the CLI's tests on PATH: systemctl, journalctl,
+real CLI (test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the command
+helper calls it, with the fakes of the CLI's tests on PATH: systemctl, journalctl,
 qemu-img, ...). The tests check the answer, the state after it (the VM's record, a Build's request
 file, the Build unit started through the fake systemctl) and the CLI's Activity with its actor.
 

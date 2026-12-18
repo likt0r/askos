@@ -26,8 +26,8 @@ installs it and runs `tests/test_rpm.py` against the installation. `rpm/upgrade-
 builds an older Release from the same commit, gives it a Host in use, updates it to the RPM,
 reinstalls and removes it, and runs `tests/test_rpm_upgrade.py` after each step. They run as
 root in a throwaway container and refuse to run anywhere else; their headers show how to run
-them with podman. Outside that container the two test modules only check the spec, the units
-and the sudoers rule it installs, and its removal against `agentbox regenerate`. Nothing is
+them with podman. Outside that container the two test modules only check the spec and the
+units it installs, and its removal against `agentbox regenerate`. Nothing is
 uploaded: an RPM exists only for a Release, whose workflow builds it the same way
 ([docs/releasing.md](docs/releasing.md)). This runs in `.github/workflows/rpm.yml`, which a pull
 request that changes only `docs/` and Markdown files other than `README.md` skips; the three

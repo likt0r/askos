@@ -2,7 +2,7 @@
 
 The dispatcher takes the global option --actor before or right after the command
 and records every command in Activity (activity.py), except commands declared
-read-only or as recording their own entries. Called through sudo by the Control
+read-only or as recording their own entries. Run by the command helper for the Control
 Room (agentbox-web), it runs only declared Control Room commands and never --force.
 """
 import os
@@ -48,22 +48,24 @@ DECLARATIONS = {name: declaration for module in MODULES for name, declaration in
 USAGE = "\n".join([HEADER, *(line for name in ORDER for line in DECLARATIONS[name].help_lines()), "", FOOTER])
 
 
-# The Control Room's backend (web/agentbox-web) runs agentbox through sudo as this user. Its
-# sudoers rule (rpm/agentbox-web.sudoers) lets the first argument be only one of these commands;
-# agentbox itself limits what it runs, which holds also should sudo's matching be got around.
+# The Control Room's backend (web/agentbox-web) runs as this user and runs agentbox through the
+# command helper (command_helper.py, ADR 0029), which names it in SUDO_USER. The helper lets the
+# first argument be only one of these commands, from a list of its own; agentbox itself limits what
+# it runs, which holds also should the helper's check be got around.
 CONTROL_ROOM_USER = "agentbox-web"
 GLOBAL_OPTIONS = {"actor": True}
-# The commands the backend runs, and no others (tests/test_control_room_sudo.py checks that it
-# calls exactly these). Never --force: what lifts strong Signals, stores an Allowlist entry while the
-# Watchlist cannot be read or replaces a Host setup is the CLI's at the Host (ADR 0009).
+# The commands the backend runs, and no others (tests/test_control_room_commands.py checks that it
+# calls exactly these, and that the helper's list holds them). Never --force: what lifts strong
+# Signals, stores an Allowlist entry while the Watchlist cannot be read or replaces a Host setup is
+# the CLI's at the Host (ADR 0009).
 def control_room_commands():
     """The commands declared for the Control Room."""
     return frozenset(name for name, declaration in DECLARATIONS.items() if declaration.control_room)
 
 
 def check_control_room(cmd, args):
-    """Called through sudo by the Control Room (SUDO_USER, which sudo sets itself, not its
-    caller): only its commands, never --force, and of a command that limits them only the
+    """Run by the command helper for the Control Room (SUDO_USER, which the helper sets itself,
+    not its caller): only its commands, never --force, and of a command that limits them only the
     options and positional arguments it declares for the Control Room (add-ssh-key: the key
     on stdin, never a file or the Host user's ~/.ssh). Before anything runs, nothing recorded."""
     if os.environ.get("SUDO_USER") != CONTROL_ROOM_USER:
@@ -193,7 +195,7 @@ def main(argv=None):
         declaration = DECLARATIONS[cmd]
         as_json = wants_json(args, {**declaration.options, **GLOBAL_OPTIONS})
         # --actor also right after the command: the Control Room passes the command first,
-        # which its sudoers rule pins
+        # which the command helper's list pins
         after, args = activity.take_actor(args)
         if after is not None:
             if actor is not None:

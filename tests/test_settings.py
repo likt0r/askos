@@ -195,7 +195,7 @@ class AutoUpdateTest(SettingsTest):
 
 class BuildVmTest(SettingsTest):
     """build_vm (ADR 0025): on by default, read by each Build run; off only by root on the CLI
-    (test_control_room_sudo.py), which agentbox status then says."""
+    (test_control_room_commands.py), which agentbox status then says."""
 
     def test_on_by_default_and_off_from_the_next_build(self):
         info = json.loads(self.ok("settings", "--json"))["settings"]["build_vm"]

@@ -1683,21 +1683,30 @@ Host after every Build
   `containerfile_url` null, and `agentbox containerfile` reads the text from that checked tar.
 
 ### Control Room
-A small Python standard-library service running as an unprivileged user; every action is one
-call of `sudo agentbox <command> …` with fixed arguments, the command first, naming the
-browser's device (from its User-Agent) and address as the actor right after it. The commands
-the Control Room may run are declared beside their handlers in `agentbox/`; tests hold that set
-equal to the commands the backend runs and to the list in its sudoers rule. That rule lets `agentbox-web`
-run `agentbox` only with one of these commands as the first argument (a sudoers regular
-expression, sudo 1.9.10 or later). Since sudo matches the arguments joined with spaces, a first
-argument such as `start setup` still passes it; agentbox knows no such command. Called through
-`sudo` by `agentbox-web`, agentbox itself also runs only these commands, and refuses every other
-command, `--force` and the options and arguments a command keeps for the CLI at the Host (of
-`add-ssh-key` everything but the VM, `--name` and `--from`: the key comes on stdin) before anything runs
-(`control_room_refused`), which no sudoers rule could tell from a note that contains them. So
-even a taken-over backend cannot run `setup`, `import` or `regenerate`, read a file on the Host
-through `add-ssh-key`, or lift strong Signals, and agentbox's own check holds should sudo's matching ever
-be got around. This holds until the Control Room uploads Recipes: a Recipe can then reach root on
+A small Python standard-library service running as an unprivileged user, `agentbox-web`, with
+no capabilities and `NoNewPrivileges`; every action is one call of `agentbox <command> …` with
+fixed arguments, the command first, naming the browser's device (from its User-Agent) and
+address as the actor right after it, which the backend hands to the **command helper**
+([ADR 0029](docs/adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md)). The helper is a root service,
+`agentbox-command.service`, started by `agentbox-command.socket` on the Unix socket
+`/run/agentbox-command/socket` (`root:agentbox-web`, mode `0660`, in a directory only root may
+write). The backend refuses a socket node, a directory or a server that is not root's
+(`helper_unavailable`). The helper serves only `agentbox-web`'s UID, which it reads with
+`SO_PEERCRED` (`peer_refused` for any other), takes one request per connection, at most 64 KiB
+of JSON within 5 s, runs `/usr/bin/agentbox` with exactly that argv and an environment of its
+own that names `agentbox-web` in `SUDO_USER`, `SUDO_UID` and `SUDO_GID`, and passes its output
+and exit code back. The commands the Control Room may run are declared beside their handlers in
+`agentbox/`; tests hold that set equal to the commands the backend runs and to the helper's own
+list, which does not import the CLI. The helper runs `agentbox` only with one of these commands
+as the first argument and never with `--force` (`control_room_refused`). It matches argv element
+by element, so a first argument such as `start setup` is no command of its list, and agentbox
+knows no such command either. Run by the helper for `agentbox-web`, agentbox itself also runs
+only these commands, and refuses every other command, `--force` and the options and arguments a
+command keeps for the CLI at the Host (of `add-ssh-key` everything but the VM, `--name` and
+`--from`: the key comes on stdin) before anything runs (`control_room_refused`). So even a
+taken-over backend cannot run `setup`, `import` or `regenerate`, read a file on the Host through
+`add-ssh-key`, or lift strong Signals, and agentbox's own check holds should the helper's ever be
+got around. This holds until the Control Room uploads Recipes: a Recipe can then reach root on
 the Host through its Build ([The Host](#the-host),
 [ADR 0019](docs/adr/0019-the-host-and-what-its-owner-writes-are-trusted.md)). HTTPS with a
 self-signed certificate, a password with scrypt, sessions in
@@ -1705,6 +1714,36 @@ memory, a login brake after five failures, CSRF protection via a custom header a
 `SameSite=Strict`. Sign-ins (successful, failed, refused by the brake) and sign-outs are
 Activity entries with address and device. Pairing codes, tokens
 and passwords never appear in logs.
+
+The command helper limits what it runs at once: 16 commands, of them at most 4 that change
+something and, apart from those, 2 `watch` streams, and 16 connections that have not yet sent
+their request; past a cap it answers `helper_busy`. A command's stdout is passed on up to
+16 MiB: past it the rest is dropped and the answer is `output_too_large` with the command's
+exit code, once the command has finished. Of stderr it keeps the first 16 KiB and the last
+48 KiB, so agentbox's `--json` failure in its last lines still reaches the backend. A read-only
+command other than `watch` is killed after 130 s (`command_timeout`), after the backend has
+answered its own `504 timeout` at 120 s; a command that changes something has no ceiling, since
+a kill halfway through a `create` would leave half a VM. A command whose client goes away or
+stops reading finishes, its further output dropped; `watch` is killed with its process group.
+Commands that change something write their output into unlinked files in
+`/var/lib/agentbox/command-output`, which the helper truncates past the cap (an earlier helper's
+commands' files after a restart nobody truncates), and read stdin from
+a memfd; every command's temporary files go to `/var/lib/agentbox/command-tmp` (`TMPDIR`), since
+the helper's private `/tmp` goes when it stops. So such a command outlives a restart of the
+helper: an update restarts `agentbox-command.service` (`KillMode=process`), never its socket.
+The new helper does not count what an earlier one started. A connection that ends without an
+answer is `helper_no_answer`: the command may have happened or may still be running.
+
+The helper logs every command's start with its PID, its end, and every refusal with its code.
+A command that hangs shows in `journalctl -u agentbox-command` as started and not ended, and
+among the processes `systemctl status agentbox-command` lists. Root ends it with
+`kill -- -<pgid>`, where the process group is the command's PID (every command runs in a session
+of its own), then `kill -KILL -- -<pgid>` if it is still there after a few seconds, and cleans up
+what it left as after any interrupted command. A helper that fails more than 5 times in 10 s
+stays down with its socket (systemd's start limit), and the backend answers
+`helper_unavailable`; root runs `systemctl reset-failed agentbox-command.socket
+agentbox-command.service` and `systemctl start agentbox-command.socket`. A helper that crashes
+that often has a fault to fix, not one to restart around.
 
 Besides the password, a **sign-in link** signs a browser in. `agentbox sign-in-link` runs only
 for root and the members of `libvirt`, who control every VM anyway; the Control Room cannot run
@@ -1755,7 +1794,7 @@ stream gets a comment every 15 s, a stream ends with its session, and at most ei
 run at once.
 
 Everything the unprivileged backend cannot see comes from one root helper, `agentbox watch`,
-which the backend starts once through sudo for all clients and starts again when it ends (1 s
+which the backend starts once through the command helper for all clients and starts again when it ends (1 s
 to 60 s apart). It writes one JSON line per event, and changes nothing but what it learns
 about a VM's answers (the VM's wakes file) and the Paired devices it saw last, and records
 Activity only for a VM it finds not responding and for a device that paired with a VM's Orca or
@@ -1900,7 +1939,7 @@ Builds and the version check's package count run in throwaway build VMs
 off on a Host without KVM or with less than 16 GiB of memory, while no value is stored
 ([Setting a Host up](#setting-a-host-up)). Only root on the CLI turns it off: the Control Room
 may turn it on, but its `PATCH` refuses `false` (`409 setting_cli_only`), and `agentbox
-set-settings` itself refuses it when the Control Room's sudo rule calls it, so a stolen session
+set-settings` itself refuses it when the command helper runs it for the Control Room, so a stolen session
 cannot make the next Build, a Recipe's included, run as root on the Host. While it is off,
 `agentbox status` (`host_warnings` with `--json`, and in text after the table) and the
 `services` event's `warnings` carry `builds_on_host`, and the Control Room's System page shows
@@ -2029,7 +2068,8 @@ A Host is installed from the RPM of a Release and set up with `sudo agentbox set
 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md); the commands are in
 [README.md](README.md#installing)). Installing the RPM opens, enables and writes nothing. `sudo
 agentbox setup` writes the **Host setup** (mode, bind address, Control Room port, home network,
-certificate name, owner user) and does the Host steps, in this order
+certificate name, owner user; the port is 1024 or higher, since the Control Room runs without
+capabilities) and does the Host steps, in this order
 ([agentbox/setup.py](agentbox/setup.py), [agentbox/hoststeps.py](agentbox/hoststeps.py)):
 
 1. **Self-test of the detection** (see Detection), with each list as it will apply. It fails
@@ -2077,7 +2117,8 @@ certificate name, owner user) and does the Host steps, in this order
     Room restart when a socket's group changed, and in the next run when that restart failed
     (see Activity).
 16. **Feeds**: the first fetch started at once, while none has run yet.
-17. **Control Room**: `agentbox-web.service` enabled and started; restarted after a new Host
+17. **Control Room**: the command helper's `agentbox-command.socket`, then `agentbox-web.service`,
+    enabled and started; the latter restarted after a new Host
     setup, also by the run that goes on after one that stopped before this step.
 18. **Firewall rules taken back**: every rule step 13 noted that the recorded Host setup does
     not need is removed, only now that `regenerate` has moved the Orca and SSH port sockets and
@@ -2117,8 +2158,8 @@ also removes them when the VM is deleted, and the names of the Host's own system
 the RPM ships and those `agentbox regenerate` writes, come from
 [agentbox/host_units.py](agentbox/host_units.py). What a Release
 installs lies under the prefix `/usr`, where the RPM puts it
-([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)), so the units, the sudoers
-rule and the Control Room's `sudo` call name the installed Release's files. A checkout
+([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)), so the units and the command
+helper name the installed Release's files. A checkout
 names the same files, not its own; its CLI therefore refuses every command that changes
 the Host unless `AGENTBOX_ROOT` is set, since the units it wrote would name files that
 need not be there or belong to another Release.
@@ -2129,13 +2170,13 @@ need not be there or belong to another Release.
 | CLI package and `VERSION` | `/usr/lib/agentbox/` | `VERSION` |
 | Proxy, classifier, Feeds, token service, Anthropic route | `/usr/libexec/agentbox-{proxy,suspicious,feeds,gh-tokend,claude-route}` | `PROXY`, `SUSPICIOUS`, `FEEDS_PROGRAM`, `TOKEND`, `CLAUDE_ROUTE` |
 | Control Room backend and its readings | `/usr/libexec/agentbox-{web,readings}` | `WEB_BACKEND` |
-| What the package's scriptlets run (the sudoers rule's check, the VM disk directories without copy-on-write, the proxies' restart, the units `agentbox regenerate` wrote) | `/usr/libexec/agentbox-package` | `PACKAGE_SCRIPT` |
+| Command helper (`python3 -I`) | `/usr/libexec/agentbox-command` | `COMMAND_HELPER` |
+| What the package's scriptlets run (the VM disk directories without copy-on-write, the proxies' restart, the units `agentbox regenerate` wrote) | `/usr/libexec/agentbox-package` | `PACKAGE_SCRIPT` |
 | Control Room UI | `/usr/share/agentbox/web/ui/` | `WEB_UI` |
 | Containerfile and guest files ([ADR 0010](docs/adr/0010-images-are-built-from-the-installed-release.md)): `vm/…` and `github-app/…` as in the repository | `/usr/share/agentbox/vm/` | `VM_SOURCE` |
 | Lists a new Host starts with (Allowlist, Watchlist, Legitimate domains) | `/usr/share/agentbox/lists/` | `SEED_LISTS` |
-| Units that come with the package (Control Room, VM network rules, Alert watch, expiry timer, Container image cleanup timer, journald socket drop-in) | `/usr/lib/systemd/system/` | |
+| Units that come with the package (Control Room, command helper and its socket, VM network rules, Alert watch, expiry timer, Container image cleanup timer, journald socket drop-in) | `/usr/lib/systemd/system/` | |
 | Service users and groups | `/usr/lib/sysusers.d/agentbox.conf` | |
-| The Control Room's sudoers rule | `/etc/sudoers.d/agentbox-web` | `CLI` |
 | Units generated by `agentbox regenerate` | `/etc/systemd/system/` | `SYSTEMD` |
 
 The Host's records and state stay where they are: `/etc/agentbox` (`CONF`) and
@@ -2147,24 +2188,28 @@ agentbox calls in `/var/lib/agentbox/locks` (among them `build-run`, `build-want
 Host's Fedora keys from
 `/etc/pki/rpm-gpg` (`RPM_GPG`); `agentbox import` keeps its tar file in
 `/var/lib/agentbox/transfers` (`TRANSFERS`) while it is attached to the VM; the Control Room's
-sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), which the package's
-tmpfiles entry makes at every boot. The files QEMU reads for a VM when it starts lie under
+sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), and the command helper's
+socket in `/run/agentbox-command` (`COMMAND_SOCKET`), which the package's tmpfiles entries make at
+every boot; the command helper's temporary files and output files lie in
+`/var/lib/agentbox/command-tmp` and `/var/lib/agentbox/command-output` (`COMMAND_TMP`,
+`COMMAND_OUTPUT`, root's, `0700`; what a command left in `command-tmp` goes after 10 days). The
+files QEMU reads for a VM when it starts lie under
 `/var/lib/agentbox` too, one directory for each fw_cfg entry, `root:qemu` with mode 0750 and
 the file in it mode 0640: `vm-env/<vm>.env` (the VM variables), `vm-secrets/<vm>.secrets` (the
 values of the VM secrets), `vm-claude/<vm>.placeholder` (the Claude placeholder) and
 `vm-ssh/<vm>.ssh` (SSH access) ([VMs](#vms)). The one such file under `/etc/agentbox` is the
 SSH host key, `secrets/ssh-host-key-<vm>`, with the same owner, group and modes.
 An update of the RPM replaces only the package's files: it
-restarts the Control Room, the Alert watch, the expiry timer, the Container image cleanup timer and, when their code changed, the VMs' proxies,
+restarts the Control Room, the command helper (never its socket), the Alert watch, the expiry timer, the Container image cleanup timer and, when their code changed, the VMs' proxies,
 and never a VM; removing it also disables and deletes the units `agentbox regenerate` wrote,
 and leaves the records, the state and the VMs ([docs/releasing.md](docs/releasing.md)).
 
 Files `agentbox` opens or runs itself are moved under `AGENTBOX_ROOT` in tests; paths it
-names for others (in units, for `sudo`) are the Host's even there. The programs in
+names for others (in units, for the command helper) are the Host's even there. The programs in
 `libexec` that load one another (the proxy and the
 Feeds the classifier, its self-test the proxy, the backend its readings) look next to
 themselves, so they work the same in a checkout. The programs that import the package find
-it on their own: `bin/agentbox` and `agentbox-web`, and the proxy and the classifier, which
+it on their own: `bin/agentbox`, `agentbox-web` and `agentbox-command`, and the proxy and the classifier, which
 import only its leaf modules `list_records` and `proxy_log` (the format of the proxy's log
 lines, which agentbox reads back), look next to themselves in a checkout and otherwise in
 `lib/agentbox` under their own prefix.
@@ -2430,9 +2475,10 @@ laptops.
   opens a link first gets the session, so a link copied elsewhere (a chat, a shared clipboard)
   is a session for whoever reads it in those two minutes. `--force` keeps a stolen session from
   lifting strong Signals, as long as it cannot write a Recipe.
-  Code that runs as the Control Room's service user gets no further than the Control Room: its
-  sudoers rule lets it run `agentbox` as root only with the Control Room's own commands, and
-  agentbox refuses it every other command and `--force` ([Control Room](#control-room));
+  Code that runs as the Control Room's service user gets no further than the Control Room: the
+  command helper runs `agentbox` as root for it only with the Control Room's own commands, and
+  both the helper and agentbox refuse it every other command and `--force`
+  ([Control Room](#control-room));
   within those commands it can do whatever they can. Mitigation: Local-only, the default; a
   long password; in Network mode, a home network you trust (or a VPN into it).
 - **A paired device has the VM.** Orca gives a Paired device full access to its VM, past every

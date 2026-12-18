@@ -1,6 +1,6 @@
 """`agentbox watch`: what happens on the Host, as one JSON line per event on stdout.
 
-The Control Room's backend runs it once through sudo and feeds every connected
+The Control Room's backend runs it once through the command helper and feeds every connected
 browser from it (Server-Sent Events). It changes nothing but a VM's wakes file and the
 Paired devices it saw last, and records Activity only for a VM it finds not responding
 (responding.py) and for a device that paired with a VM's Orca or is gone (pairings.py).

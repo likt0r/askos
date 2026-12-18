@@ -70,8 +70,8 @@ sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
 agentbox version
 ```
 
-Installing creates the service users, the directories and the Control Room's sudoers rule, and
-opens, enables and starts nothing. `sudo agentbox setup` then sets the Host up in one of two
+Installing creates the service users and the directories, and opens, enables and starts
+nothing. `sudo agentbox setup` then sets the Host up in one of two
 modes:
 
 ```sh
@@ -108,7 +108,8 @@ Options of `agentbox setup`:
 
 - `--mode local|network`; in Network mode also `--bind ADDRESS` (the Host's IPv4 address in the
   home network) and `--home-network CIDR` (e.g. `192.0.2.0/24`)
-- `--web-port N`: the Control Room's port, 8800 by default
+- `--web-port N`: the Control Room's port, 8800 by default, 1024 or higher: the Control Room
+  runs without capabilities
 - `--cert-name NAME`: the name the browser uses for the Host, put into the certificate
 - `--owner-user USER`: the person who uses the Host, by default the user who ran `sudo`. They
   go into the group `libvirt` (control of every VM), and the Builds take Orca's Node runtime

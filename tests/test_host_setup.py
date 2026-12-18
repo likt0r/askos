@@ -74,6 +74,8 @@ class RegenerateHostSetupTest(RegistryTest):
             "home network with host bits": json.dumps({**net, "home_network": "192.0.2.8/24"}),
             "bind is not an address": json.dumps({**net, "bind": "titan"}),
             "port zero": json.dumps({**net, "web_port": 0}),
+            "port below 1024": json.dumps({**net, "web_port": 443}),
+            "port 1023": json.dumps({**net, "web_port": 1023}),
             "port as text": json.dumps({**net, "web_port": "8800"}),
         }
         for name, content in cases.items():

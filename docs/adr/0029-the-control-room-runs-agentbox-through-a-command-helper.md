@@ -1,6 +1,6 @@
 # The Control Room runs agentbox through a command helper on a Unix socket, not through sudo
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-18. The proposals ("Follows from it, or proposed in review") are open to refinement in #307; the owner confirmed the point on the Control Room's port on 2026-12-18. Not implemented; the work is tracked in #307. The research behind it, with its sources, is [docs/research/control-room-command-helper.md](../research/control-room-command-helper.md).
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-18. The proposals ("Follows from it, or proposed in review") are open to refinement in #307; the owner confirmed the point on the Control Room's port on 2026-12-18. Implemented in #307. The research behind it, with its sources, is [docs/research/control-room-command-helper.md](../research/control-room-command-helper.md).
 
 ## Context
 

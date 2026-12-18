@@ -1,19 +1,21 @@
 #!/usr/bin/python3 -I
 """Control Room dashboard of Agent Box: controls the VMs from a browser on the home network.
 
-Runs as the system user agentbox-web (not root). Every action is exactly one call of
-`sudo -n agentbox <command> ...` with fixed arguments, the command first: the sudoers rule
-allows only this service's commands there, and agentbox runs only those for agentbox-web
-(agentbox/cli.py declarations, tests/test_control_room_sudo.py keeps rule, declarations and
-calls equal), never with --force; agentbox checks context and values as well. Every call names,
-right after the command, the device (from the User-Agent) and the browser's address with
---actor; agentbox records every action in the Activity with it. This service records sign-ins
+Runs as the system user agentbox-web (not root, without capabilities or setuid). Every action
+is exactly one call of `agentbox <command> ...` with fixed arguments, the command first, sent as
+one request to the command helper (agentbox/command_helper.py, ADR 0029), a root service on a
+Unix socket that runs /usr/bin/agentbox: it runs only this service's commands, never with
+--force, and agentbox runs only those for agentbox-web (agentbox/cli.py declarations;
+tests/test_control_room_commands.py keeps the helper's list, the declarations and these calls
+equal); agentbox checks context and values as well. Every call names, right after the command,
+the device (from the User-Agent) and the browser's address with --actor; agentbox records every
+action in the Activity with it. This service records sign-ins
 itself there (journal namespace agentbox, identifier agentbox-activity), never with a password.
 
 The API /api/v1/... (docs/control-room-api.md) serves the UI (Nuxt, installed as static files
 under AGENTBOX_WEB_UI). Live events (GET /api/v1/events) come from the Host's readings and from
-a single `sudo -n agentbox watch` that this service starts (and restarts when it ends) and whose
-events it distributes to all connections.
+a single `agentbox watch` that this service keeps open through the command helper (and starts
+again when it ends) and whose events it distributes to all connections.
 
   agentbox-web                     start the server (HTTPS)
   agentbox-web --hash-password     read a password from stdin, print its hash
@@ -31,8 +33,10 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
-import subprocess
+import stat
+import struct
 import sys
 import threading
 import time
@@ -95,8 +99,11 @@ def check_settings():
         refused_config(f"Settings {f.message}")
 
 
-# the launcher at the path the sudoers rule names (paths.CLI)
-AGENTBOX = os.environ.get("AGENTBOX_WEB_COMMAND", f"sudo -n {paths.CLI}").split()
+# The command helper's socket (ADR 0029). Its test seams, read only while AGENTBOX_ROOT is set as
+# the helper's are: a test's socket, and the UID that must own its directory, the node and the
+# server, root otherwise.
+COMMAND_SOCKET = (os.environ.get("AGENTBOX_WEB_COMMAND_SOCKET") if paths.ROOT else None) or paths.COMMAND_SOCKET
+SOCKET_OWNER = paths.tunable("AGENTBOX_WEB_TEST_SOCKET_OWNER", 0)
 # Journal sockets for the Activity: the agentbox namespace, else the default journal
 JOURNAL = os.environ.get("AGENTBOX_WEB_JOURNAL",
                          "/run/systemd/journal.agentbox/socket:/run/systemd/journal/socket").split(":")
@@ -185,7 +192,7 @@ def make_hash(password):
 def setting(key):
     """A value of the Settings as agentbox reads them (settings.load(); the file is world-readable),
     read anew each time: session_hours at every sign-in, default_language for GET and POST /session,
-    which the UI needs after signing in without GET /settings (a call of agentbox with sudo); a
+    which the UI needs after signing in without GET /settings (a call of agentbox as root); a
     missing file is the defaults. A file agentbox refuses is never replaced by the defaults (they
     can be wider than what the owner set, such as longer sessions): the request is answered 503
     settings_unreadable, the reason goes into the log, and the service ends once that answer is
@@ -602,12 +609,14 @@ def notify(kind, severity, text, vm=None, **ref):
 
 
 # --- agentbox watch -------------------------------------------------------------
-# A single root helper for all connections: `sudo -n agentbox watch` writes events as JSON
-# lines; when it ends, this service restarts it (with a growing pause, 1 s to 60 s). Its
-# stdin stays open as long as this service runs: when the service ends, watch ends too.
+# A single root helper for all connections: `agentbox watch`, one stream connection to the command
+# helper, writes events as JSON lines; when it ends, this service starts it again (with a growing
+# pause, 1 s to 60 s). The connection stays open as long as this service runs: when it closes, the
+# command helper ends watch.
 WATCH_RETRY_SECONDS = max(0.05, float(os.environ.get("AGENTBOX_WEB_WATCH_RETRY_SECONDS", "1")))
 WATCH_RETRY_MAX = 60
 WATCH_STABLE = 60       # ran this long: the pause starts over
+WATCH_LINE_MAX = 4 * 1024 * 1024
 # Events of watch that go on unchanged (as state: new connections get the latest)
 WATCH_FORWARD = {"activity": False, "alert": False, "held": False, "github-token": False, "build": False,
                  "build-log": False, "services": True, "host-reboot": True}
@@ -652,34 +661,52 @@ class Watch:
         while True:
             started = time.monotonic()
             try:
-                p = subprocess.Popen([*AGENTBOX, "watch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE)
-            except OSError as e:
-                log(f"agentbox watch does not start: {e.strerror or e}")
-                p = None
-            if p:
+                conn = stream("watch")
+            except ApiError as e:
+                log(f"agentbox watch does not start: {e.code}" + (f" ({e.detail})" if e.detail else ""))
+                conn = None
+            if conn:
                 self.set_status(running=True, since=iso())
-                threading.Thread(target=self.errors, args=(p.stderr,), name="watch-stderr", daemon=True).start()
-                for line in p.stdout:
-                    try:
-                        self.handle(line)
-                    except Exception as e:      # an odd line ends nothing
-                        log(f"agentbox watch: line skipped ({type(e).__name__})")
-                code = p.wait()
+                with conn:
+                    code = self.follow(conn)
                 with self.lock:
                     restarts = self.status["restarts"] + 1
                 self.set_status(running=False, last_exit=code, restarts=restarts)
-                log(f"agentbox watch ended (exit {code})")
+                log(f"agentbox watch ended ({'no answer' if code is None else f'exit {code}'})")
             if time.monotonic() - started > WATCH_STABLE:
                 delay = WATCH_RETRY_SECONDS
             time.sleep(delay)
             delay = min(delay * 2, WATCH_RETRY_MAX)
 
-    @staticmethod
-    def errors(stream):
-        # watch writes only its own messages to stderr, never contents from the journal
-        for line in stream:
-            log("agentbox watch: " + line.decode("utf-8", "replace").strip()[:300])
+    def follow(self, conn):
+        """The stream's answer lines until its end: its stdout ("out") put together into lines, each
+        an event; its stderr ("err") into the log, where watch writes only its own messages, never
+        contents from the journal. Its exit code; None when it ended without one."""
+        parts = {"out": "", "err": ""}
+        try:
+            for raw in conn.makefile("rb"):
+                msg = json.loads(raw)
+                key = next((k for k in ("out", "err") if isinstance(msg.get(k), str)), None)
+                if key is None:
+                    if "error" in msg:
+                        log(f"agentbox watch: the command helper answered {str(msg['error'])[:40]}")
+                    code = msg.get("exit")
+                    return code if isinstance(code, int) and not isinstance(code, bool) else None
+                *lines, parts[key] = (parts[key] + msg[key]).split("\n")
+                if len(parts[key]) > WATCH_LINE_MAX:
+                    log(f"agentbox watch: a line longer than {WATCH_LINE_MAX} characters skipped")
+                    parts[key] = ""
+                for line in lines:
+                    if key == "err":
+                        log("agentbox watch: " + line.strip()[:300])
+                        continue
+                    try:
+                        self.handle(line)
+                    except Exception as e:      # an odd line ends nothing
+                        log(f"agentbox watch: line skipped ({type(e).__name__})")
+        except (OSError, ValueError, AttributeError):
+            log("agentbox watch: unreadable answer from the command helper")
+        return None
 
     def handle(self, line):
         msg = json.loads(line)
@@ -970,8 +997,20 @@ def invalid(field, message):
 # English message). Codes are groups and never matched by wording (ADR 0012); the UI
 # translates them (web/ui/i18n/locales, errors.*).
 AGENTBOX_ERRORS = {
-    "sudo_failed": (500, "The Control Room may not run agentbox (sudo)"),
+    "sudo_failed": (500, "The command needs root, and agentbox did not run as root"),
     "control_room_refused": (500, "Only the CLI on the Host can do this, not the Control Room"),
+    # the command helper's own codes (agentbox/command_helper.py), and this service's when it
+    # cannot reach the helper or gets no answer
+    "bad_request": (500, "The command helper refused a malformed request"),
+    "request_too_large": (500, "The request to the command helper was too large"),
+    "request_timeout": (500, "The request did not reach the command helper in time"),
+    "peer_refused": (500, "The command helper takes requests only from the Control Room"),
+    "helper_busy": (503, "The Host is busy with other actions; try again shortly"),
+    "command_timeout": (504, "The command took too long and was stopped"),
+    "output_too_large": (502, "The command finished, but its output was too large to pass on"),
+    "helper_unavailable": (503, "The command helper on the Host cannot be reached"),
+    "helper_no_answer": (502, "No answer from the command helper: the action may have happened or may "
+                              "still be running; check its result before repeating it"),
     "setting_cli_only": (409, "Only root on the CLI at the Host can turn this Setting off, not the Control Room "
                               "(build_vm: Builds would run as root on the Host)"),
     # a Build in build VMs that cannot run one (ADR 0025), in its Activity entry: no fallback to the Host
@@ -1137,9 +1176,8 @@ def cli_error(stderr):
 
 def agentbox_failure(exit_code, stderr, stdout="", secrets_in=()):
     """ApiError for a failed call of agentbox: the code from its --json failure on stderr
-    (one the table does not know is action_failed); without one, sudo's own refusal, else by
-    exit code. detail is agentbox's message without the request's secrets; field comes from
-    the parameters."""
+    (one the table does not know is action_failed); without one, by exit code. detail is
+    agentbox's message without the request's secrets; field comes from the parameters."""
     said = cli_error(stderr)
     if said:
         error, text, params = said
@@ -1147,7 +1185,7 @@ def agentbox_failure(exit_code, stderr, stdout="", secrets_in=()):
             error = "action_failed"
     else:
         text, params = (stderr.strip() or stdout.strip()).removeprefix("agentbox: "), {}
-        error = "sudo_failed" if text.startswith("sudo: ") else AGENTBOX_EXITS.get(exit_code, "action_failed")
+        error = AGENTBOX_EXITS.get(exit_code, "action_failed")
     detail = hide(text, secrets_in).strip()[:500] or None
     return refused(error, detail, field=error_field(error, params), params=error_params(error, params))
 
@@ -1206,20 +1244,120 @@ def error_field(error, params):
     return None
 
 
-def run(command, *args, stdin=None, timeout=120, secrets_in=()):
-    """agentbox <command> with --actor right after it (the sudoers rule pins the first
-    argument to the Control Room's commands); its output (stdout) or ApiError. Every call
-    passes --json, so a failure names its code. secrets_in: values that never go back in an
-    error."""
-    actor = getattr(request, "actor", None)
-    argv = [*AGENTBOX, command, *([f"--actor={actor}"] if actor else []), *args]
+# --- the command helper ---
+
+def server_uid(conn):
+    """The UID of the process at the other end of a Unix socket (macOS: LOCAL_PEERCRED, #302)."""
+    return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
+
+
+def connect():
+    """A connection to the command helper, once root (SOCKET_OWNER) owns the socket's directory,
+    which neither group nor others may write, and the socket node, and is the server; else
+    helper_unavailable: nothing else may answer for it."""
+    directory = os.path.dirname(COMMAND_SOCKET)
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ApiError(504, "timeout", "The action did not finish in time")
-    if r.returncode != 0:
-        raise agentbox_failure(r.returncode, r.stderr, r.stdout, secrets_in)
-    return r.stdout
+        held, node = os.lstat(directory), os.lstat(COMMAND_SOCKET)
+    except OSError as e:
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET}: {e.strerror}")
+    if not stat.S_ISDIR(held.st_mode) or held.st_uid != SOCKET_OWNER or held.st_mode & 0o022:
+        raise refused("helper_unavailable", f"{directory} is not a directory of root's that only root writes")
+    if not stat.S_ISSOCK(node.st_mode) or node.st_uid != SOCKET_OWNER:
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET} is not a socket of root's")
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        conn.settimeout(10)
+        conn.connect(COMMAND_SOCKET)
+        uid = server_uid(conn)
+    except OSError as e:
+        conn.close()
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET}: {e.strerror or e}")
+    if uid != SOCKET_OWNER:
+        conn.close()
+        raise refused("helper_unavailable", f"the server on {COMMAND_SOCKET} is not root")
+    return conn
+
+
+def helper_request(argv, stdin=None):
+    """The one request line of a connection (agentbox/command_helper.py)."""
+    return (json.dumps({"v": 1, "argv": argv, "stdin": stdin}) + "\n").encode()
+
+
+def stream(command):
+    """A connection that runs the stream `agentbox <command>` (watch) through the command helper,
+    its request sent. Its input is never closed: the helper takes the end of it as the client
+    gone. ApiError helper_unavailable."""
+    conn = connect()
+    try:
+        conn.settimeout(None)
+        conn.sendall(helper_request([command]))
+    except OSError as e:
+        conn.close()
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET}: {e.strerror or e}")
+    return conn
+
+
+def call(argv, stdin, timeout):
+    """(exit, stdout, stderr, error) of `agentbox <argv>` through the command helper, within
+    timeout seconds: past it 504 timeout, and the command goes on. error: the helper's code
+    (exit then only with output_too_large). A connection that ends without its last line is
+    helper_no_answer, never success: the command may have run, or may still run. One the helper
+    closed before it took the whole request, and without an answer, is helper_unavailable."""
+    deadline = time.monotonic() + timeout
+    conn = connect()
+    out, err, unsent = [], [], None
+    with conn:
+        try:
+            conn.settimeout(max(0.01, deadline - time.monotonic()))
+            try:
+                conn.sendall(helper_request(argv, stdin))
+            except socket.timeout:
+                raise
+            except OSError as e:
+                # turned away before it read the request (helper_busy): its answer is still there
+                unsent = e
+            answer = conn.makefile("rb")
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout
+                conn.settimeout(left)
+                msg = json.loads(answer.readline() or "null")
+                if not isinstance(msg, dict):
+                    break
+                if isinstance(msg.get("out"), str):
+                    out.append(msg["out"])
+                elif isinstance(msg.get("err"), str):
+                    err.append(msg["err"])
+                elif isinstance(msg.get("error"), str) or type(msg.get("exit")) is int:
+                    code = msg.get("exit") if type(msg.get("exit")) is int else None
+                    return code, "".join(out), "".join(err), msg.get("error")
+                else:
+                    break
+        except socket.timeout:
+            raise ApiError(504, "timeout", "The action did not finish in time")
+        except (OSError, ValueError):
+            pass
+    if unsent is not None:
+        # the helper did not get the whole request, so nothing ran
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET}: {unsent.strerror or unsent}")
+    raise refused("helper_no_answer")
+
+
+def run(command, *args, stdin=None, timeout=120, secrets_in=()):
+    """agentbox <command> through the command helper, with --actor right after it; its output
+    (stdout) or ApiError. Every call passes --json, so a failure names its code. secrets_in:
+    values that never go back in an error."""
+    actor = getattr(request, "actor", None)
+    code, out, err, error = call([command, *([f"--actor={actor}"] if actor else []), *args], stdin, timeout)
+    if error == "output_too_large":
+        raise refused(error, f"agentbox {command} finished with exit {code}; its output was too large to pass on",
+                      params={"exit": code})
+    if error is not None:
+        raise refused(error if error in AGENTBOX_ERRORS else "action_failed")
+    if code != 0:
+        raise agentbox_failure(code, err, out, secrets_in)
+    return out
 
 
 def run_json(*args, **kw):
@@ -2120,7 +2258,7 @@ def patch_settings(h, m, url, body):
             raise invalid(key, f"{key} must be " + ("true or false" if key in BOOL_SETTINGS
                                                      else "text or a whole number"))
         if key in settings.CONTROL_ROOM_OFF and setting_text(key, v) == "false":
-            # agentbox refuses it too, for every caller through the Control Room's sudo rule
+            # agentbox refuses it too, for agentbox-web through the command helper
             raise refused("setting_cli_only", field=key)
         args.append(f"{key}={setting_text(key, v)}")
     return 200, run_json("set-settings", *args, "--json", timeout=120)

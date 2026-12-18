@@ -1,6 +1,6 @@
 """Control Room backend (`web/agentbox-web`): the Allowlist endpoints of #14, through the real CLI
-(test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the Control Room's
-sudo rule calls it, with the real classifier and a Watchlist naming evil.example). The tests check
+(test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the command
+helper calls it, with the real classifier and a Watchlist naming evil.example). The tests check
 the answer, the Allowlist after it (allowlist.json), and the CLI's Activity with its actor; the
 arguments of the calls only where they are the contract: never --force (ADR 0009, checked after
 every test by RealCliTest.assertCallsKeptTheContract), and nothing run for a refused request.

@@ -2,14 +2,14 @@
 # it puts the Release from the file VERSION in place of @VERSION@ (the version lives only
 # there) and takes the sources from git and the Control Room UI from its CI build (ADR 0011).
 #
-# Installing creates the service users and the directories, installs the sudoers rule of the
-# Control Room after visudo accepted it, and opens, enables and starts nothing: the Host
-# setup, the Control Room password, the certificate, the services and the other Host steps
-# (ARCHITECTURE.md, "Setting a Host up") come with `sudo agentbox setup`. The package never
+# Installing creates the service users and the directories and opens, enables and starts
+# nothing: the Host setup, the Control Room password, the certificate, the services and the
+# other Host steps (ARCHITECTURE.md, "Setting a Host up") come with `sudo agentbox setup`. The package never
 # writes Settings, the VM registry, the certificate or the Host setup (ADR 0009).
 #
-# An update restarts the Control Room, the Alert watch, the expiry and cleanup timers and, when
-# their code changed, the proxies of the VMs, and never a VM. Removal also takes the units
+# An update restarts the Control Room, the command helper (never its socket, and the commands it
+# runs finish), the Alert watch, the expiry and cleanup timers and, when their code changed, the
+# proxies of the VMs, and never a VM. Removal also takes the units
 # agentbox regenerate wrote (docs/releasing.md). rpm/upgrade-test.sh checks both. What the
 # scriptlets do beyond rpm's macros is in rpm/agentbox-package; they only call it.
 
@@ -26,13 +26,9 @@ BuildArch:      noarch
 
 BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
-# visudo for the check of the sudoers rule
-BuildRequires:  sudo >= 1.9.10
 
 Requires:       python3
 Requires:       systemd
-# regular expressions in the Control Room's sudoers rule
-Requires:       sudo >= 1.9.10
 # the VMs: libvirt with KVM, its virsh, qemu-img and virt-install
 Requires:       libvirt-daemon-kvm
 Requires:       libvirt-client
@@ -60,8 +56,7 @@ Requires:       socat
 Requires:       openssl
 Requires:       iproute
 Requires:       curl
-# visudo and chattr of agentbox-package in %%post
-Requires(post): sudo >= 1.9.10
+# chattr of agentbox-package in %%post
 Requires(post): e2fsprogs
 # agentbox setup: the owner user into libvirt and the members of agentbox-journal (usermod,
 # gpasswd), and chattr for a VM disk directory it makes
@@ -106,7 +101,8 @@ install -m 0644 VERSION %{buildroot}%{_prefix}/lib/agentbox/VERSION
 
 install -d -m 0755 %{buildroot}%{_libexecdir}
 install -m 0755 proxy/agentbox-proxy proxy/agentbox-suspicious proxy/agentbox-feeds \
-    github-app/agentbox-gh-tokend github-app/agentbox-claude-route web/agentbox-web %{buildroot}%{_libexecdir}/
+    github-app/agentbox-gh-tokend github-app/agentbox-claude-route web/agentbox-web web/agentbox-command \
+    %{buildroot}%{_libexecdir}/
 # loaded by agentbox-web from next to it, not run
 install -m 0644 web/agentbox-readings %{buildroot}%{_libexecdir}/
 # run by the scriptlets
@@ -137,7 +133,8 @@ find %{buildroot}%{_datadir}/agentbox -type f ! -perm /111 -exec chmod 0644 {} +
 # units that come with the package (agentbox/host_units.py names them, tests/test_rpm.py); agentbox
 # regenerate writes the others to /etc
 install -d -m 0755 %{buildroot}%{_unitdir}/systemd-journald@agentbox.socket.d
-install -m 0644 rpm/units/agentbox-web.service rpm/units/agentbox-vmnet.service \
+install -m 0644 rpm/units/agentbox-web.service rpm/units/agentbox-command.socket \
+    rpm/units/agentbox-command.service rpm/units/agentbox-vmnet.service \
     rpm/units/agentbox-allowlist-expire.service rpm/units/agentbox-allowlist-expire.timer \
     rpm/units/agentbox-container-image-cleanup.service rpm/units/agentbox-container-image-cleanup.timer \
     rpm/units/agentbox-alert-watch.service \
@@ -146,7 +143,6 @@ install -m 0644 rpm/units/agentbox-journal.conf %{buildroot}%{_unitdir}/systemd-
 
 install -D -m 0644 rpm/agentbox.sysusers %{buildroot}%{_sysusersdir}/agentbox.conf
 install -D -m 0644 rpm/agentbox.tmpfiles %{buildroot}%{_tmpfilesdir}/agentbox.conf
-install -D -m 0440 rpm/agentbox-web.sudoers %{buildroot}%{_sysconfdir}/sudoers.d/agentbox-web
 
 # the Host's directories; what goes into them comes from agentbox setup and the CLI
 install -d -m 0755 %{buildroot}%{_sysconfdir}/agentbox
@@ -154,10 +150,12 @@ install -d -m 0750 %{buildroot}%{_sysconfdir}/agentbox/web %{buildroot}%{_syscon
     %{buildroot}%{_sysconfdir}/agentbox/claude
 install -d -m 0755 %{buildroot}%{_sharedstatedir}/agentbox
 install -d -m 0711 %{buildroot}%{_sharedstatedir}/agentbox/images %{buildroot}%{_sharedstatedir}/agentbox/vms
+# the command helper's, root's only, on the state disk, so neither goes when it restarts under a
+# running command: its children's TMPDIR (its unit's PrivateTmp goes with it), and the files the
+# output of the commands that change the Host goes into (agentbox/command_helper.py)
+install -d -m 0700 %{buildroot}%{_sharedstatedir}/agentbox/command-tmp %{buildroot}%{_sharedstatedir}/agentbox/command-output
 
 %check
-# A sudoers rule visudo rejects would stop sudo on the Host for everyone.
-visudo -cqf rpm/agentbox-web.sudoers
 # The detection self-test agentbox setup runs before it changes anything, with the lists a
 # new Host starts with: the proxy and the classifier of this Release, on a Unix socket.
 lists=$(mktemp -d)
@@ -174,21 +172,20 @@ if [ $1 -gt 1 ] && [ -x %{_libexecdir}/agentbox-package ]; then
 fi
 
 %post
-%{_libexecdir}/agentbox-package sudoers-check
 if [ $1 -eq 1 ]; then
     %{_libexecdir}/agentbox-package nocow-directories
 fi
-# the Activity journal's runtime directory, owned as journald owns it, and the directory of
-# the Control Room's sign-in links (agentbox.tmpfiles)
+# the Activity journal's runtime directory, owned as journald owns it, the directory of the
+# Control Room's sign-in links and the command helper's socket directory (agentbox.tmpfiles)
 %tmpfiles_create agentbox.conf
 # No %%systemd_post: its preset would leave the units disabled on a new Host anyway, and
 # would disable the ones a Host has enabled. agentbox setup enables and starts what it needs.
 
 %preun
-# removal only: stop and disable the Control Room, the Alert watch, the expiry timer and the
-# timer of the Container image cleanup. agentbox-vmnet stays: its rules keep the VM networks
-# closed until the Host restarts.
-%systemd_preun agentbox-web.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
+# removal only: stop and disable the Control Room, the command helper and its socket, the Alert
+# watch, the expiry timer and the timer of the Container image cleanup. agentbox-vmnet stays:
+# its rules keep the VM networks closed until the Host restarts.
+%systemd_preun agentbox-web.service agentbox-command.socket agentbox-command.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
 # removal only: the units agentbox regenerate wrote to /etc/systemd/system run programs of
 # this package: per VM the proxy, the token service, its Anthropic route, the Orca port and its SSH port, and the Maintenance
 # window, the Feeds, the Builds and the version check. They are disabled, stopped and deleted with it, and systemd forgets
@@ -205,8 +202,10 @@ if [ $1 -eq 0 ]; then
 fi
 
 %postun
-# update only: restart what runs, so it runs the new Release; no VM is touched
-%systemd_postun_with_restart agentbox-web.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
+# update only: restart what runs, so it runs the new Release; no VM is touched. Of the command
+# helper only its service: its socket stays bound, and connections made meanwhile wait for the new
+# helper; the commands the old one started finish (KillMode=process).
+%systemd_postun_with_restart agentbox-web.service agentbox-command.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
 
 %posttrans
 # update only: the proxies of the VMs that run restart when this Release brings other proxy
@@ -224,10 +223,13 @@ fi
 %{_libexecdir}/agentbox-gh-tokend
 %{_libexecdir}/agentbox-claude-route
 %{_libexecdir}/agentbox-web
+%{_libexecdir}/agentbox-command
 %{_libexecdir}/agentbox-readings
 %{_libexecdir}/agentbox-package
 %{_datadir}/agentbox/
 %{_unitdir}/agentbox-web.service
+%{_unitdir}/agentbox-command.socket
+%{_unitdir}/agentbox-command.service
 %{_unitdir}/agentbox-vmnet.service
 %{_unitdir}/agentbox-allowlist-expire.service
 %{_unitdir}/agentbox-allowlist-expire.timer
@@ -237,7 +239,6 @@ fi
 %{_unitdir}/systemd-journald@agentbox.socket.d/
 %{_sysusersdir}/agentbox.conf
 %{_tmpfilesdir}/agentbox.conf
-%config %attr(0440,root,root) %{_sysconfdir}/sudoers.d/agentbox-web
 %dir %attr(0755,root,root) %{_sysconfdir}/agentbox
 %dir %attr(0750,root,agentbox-web) %{_sysconfdir}/agentbox/web
 %dir %attr(0750,root,agentbox-gh) %{_sysconfdir}/agentbox/github
@@ -245,3 +246,5 @@ fi
 %dir %attr(0755,root,root) %{_sharedstatedir}/agentbox
 %dir %attr(0711,root,root) %{_sharedstatedir}/agentbox/images
 %dir %attr(0711,root,root) %{_sharedstatedir}/agentbox/vms
+%dir %attr(0700,root,root) %{_sharedstatedir}/agentbox/command-tmp
+%dir %attr(0700,root,root) %{_sharedstatedir}/agentbox/command-output

@@ -1,8 +1,9 @@
 """Control Room backend (`web/agentbox-web`): the logs of a VM, Activity (the actor on every
-agentbox call, sign-ins, the timeline). Its harness, ControlRoomTest, runs the server with
-fake_agentbox.py as its agentbox, which plays only `agentbox watch`, and serves the other
-test_control_room_* modules; RealCliTest runs it with the real CLI as its agentbox instead (#264),
-as every test that calls agentbox does.
+agentbox call, sign-ins, the timeline). Its harness, ControlRoomTest, runs the server and the real
+command helper it reaches agentbox through (command_helper_run.Helper, without root), with
+fake_agentbox.py as the helper's agentbox, which plays only `agentbox watch`, and serves the other
+test_control_room_* modules; RealCliTest runs the real CLI behind the helper instead (#264), as
+every test that calls agentbox does.
 The sign-ins (SignInActivityTest) are the server's own: no agentbox runs for them.
 
 The real server runs on 127.0.0.1 with a throwaway certificate and password and no UI
@@ -11,7 +12,7 @@ what the CLI did (the VM's journal it read, the Activity it recorded with the ac
 it reads back), the server's stderr (which goes to the Host journal in production) and the entries
 it sends to a stand-in for journald's socket (fake_journald.py), never to the Host's journal. The
 arguments of the agentbox calls are checked where nothing else shows them: after every test of
-RealCliTest each call against the sudoers rule and the call contract (assertCallsKeptTheContract),
+RealCliTest each call against the helper's list and the call contract (assertCallsKeptTheContract),
 here also the actor of a read, which records no Activity; and nothing runs for a request the server
 refuses itself. That the server reports an answer that is no JSON without its content is
 tested with an injected answer (respond): the real CLI never gives one.
@@ -37,9 +38,13 @@ from urllib.parse import urlencode
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import real_cli  # noqa: E402
 import served_port  # noqa: E402
+from command_helper_run import Helper, fake_agentbox  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import write_passwd  # noqa: E402
 from real_cli import NewVms, read_back, vm_log_entry  # noqa: E402
+
+sys.path.insert(0, real_cli.REPO)
+from agentbox import command_helper  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
@@ -75,6 +80,8 @@ def failure(error, message, **params):
 
 
 class ControlRoomTest(unittest.TestCase):
+    HELPER_LIMITS = {}          # the command helper's limit seams (command_helper_run.Helper)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -89,6 +96,7 @@ class ControlRoomTest(unittest.TestCase):
         self.addCleanup(self.journald.close)
         self.ssl = ssl._create_unverified_context()
         self.lay_out()
+        self.start_helper()
         self.start_server()
         self.wait_for_server()
         self.cookie = None
@@ -98,14 +106,26 @@ class ControlRoomTest(unittest.TestCase):
         """What the server finds under AGENTBOX_ROOT when it starts: here only the directory of the
         Settings (RealCliTest: the Host of real_cli.py)."""
 
+    def start_helper(self):
+        """The command helper the server runs agentbox through, stopped after the server."""
+        self.helper = Helper(self.dir, self.root, self.agentbox_program(), path=self.helper_path(),
+                             **self.HELPER_LIMITS)
+        self.addCleanup(self.helper.stop)
+
+    def agentbox_program(self):
+        """What the helper runs as agentbox: fake_agentbox.py with its files here."""
+        return fake_agentbox(self.dir)
+
+    def helper_path(self):
+        return os.environ["PATH"]
+
     def server_env(self):
         return dict(os.environ,
                     AGENTBOX_ROOT=self.root,
                     AGENTBOX_WEB_CONF=conf.name, AGENTBOX_WEB_UI=os.path.join(self.dir, "ui"),
                     AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0",
-                    AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE}",
                     AGENTBOX_WEB_JOURNAL=self.journald.path,
-                    FAKE_AGENTBOX_DIR=self.dir)
+                    **self.helper.backend_env())
 
     def start_server(self):
         """The server, its stderr in a new server.err; it may stop at once (wait_for_server)."""
@@ -196,10 +216,11 @@ class ControlRoomTest(unittest.TestCase):
 
 
 class RealCliTest(real_cli.Host, ControlRoomTest):
-    """ControlRoomTest with the real CLI as agentbox (#264): each route runs bin/agentbox as the
-    Control Room does through sudo (SUDO_USER agentbox-web, so agentbox's own checks for the
-    Control Room apply), on the Host of real_cli.py under AGENTBOX_ROOT with the CLI tests' fakes
-    on PATH; the CLI gets the server's environment. A test lays out state with real_cli.Host's
+    """ControlRoomTest with the real CLI as agentbox (#264): each route runs bin/agentbox through
+    the command helper as the Control Room does (SUDO_USER agentbox-web, which the helper sets, so
+    agentbox's own checks for the Control Room apply), on the Host of real_cli.py under
+    AGENTBOX_ROOT with the CLI tests' fakes on PATH; the CLI gets the helper's environment, and of
+    real_cli's only where the fakes find their files and TZ. A test lays out state with real_cli.Host's
     helpers (write, add_vms, scenario, or run_agentbox as root at the Host) and checks the
     outcome: the answer, the files after it (read, snapshot), the fakes' calls (calls) and the
     CLI's Activity (self.activity, its journal). Only `agentbox watch` stays fake_agentbox.py's
@@ -211,17 +232,24 @@ class RealCliTest(real_cli.Host, ControlRoomTest):
         super().lay_out()
         self.activity = Journald(self.path("run/systemd/journal.agentbox/socket"))
         self.addCleanup(self.activity.close)
-        real_cli.script(self.sudo_agentbox(), f'''#!{sys.executable} -I
-# agentbox as the Control Room runs it: sudo -n agentbox, which names the calling user. Each call
-# but watch is noted in cli-calls.jsonl, its arguments and what it got on stdin, for cli_calls()
-# and cli_stdins(); it then runs the real CLI with that stdin, or fake_agentbox.py while a test
-# injects an answer (respond).
-import json, os, sys
+        env = {k: v for k, v in self.cli_env().items() if k in ("FAKE_VIRSH_DIR", "FAKE_DIR", "TZ")}
+        real_cli.script(self.cli_program(), f'''#!{sys.executable} -I
+# agentbox as the command helper runs it for the Control Room. Each call but watch is noted in
+# cli-calls.jsonl, its arguments and what it got on stdin, for cli_calls() and cli_stdins(); it
+# then runs the real CLI with that stdin, or fake_agentbox.py while a test injects an answer
+# (respond). With a file hold-<command> it first notes its PID in held and waits for release.
+import json, os, sys, time
+os.environ.update({env!r}, FAKE_AGENTBOX_DIR={self.dir!r})
 if sys.argv[1:2] == ["watch"]:
     os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
 data = sys.stdin.buffer.read()
 with open({self.path_of_cli_calls()!r}, "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data.decode("utf-8", "surrogateescape")}}) + "\\n")
+if os.path.exists(os.path.join({self.dir!r}, "hold-" + sys.argv[1])):
+    with open(os.path.join({self.dir!r}, "held"), "w") as f:
+        f.write(str(os.getpid()))
+    while not os.path.exists(os.path.join({self.dir!r}, "release")):
+        time.sleep(0.02)
 if data:
     # the same stdin again: a request's body is at most 8 KiB, which fits into a pipe
     r, w = os.pipe()
@@ -232,12 +260,17 @@ if data:
 if os.path.exists(os.path.join({self.injected()!r}, "response.json")):
     os.environ["FAKE_AGENTBOX_DIR"] = {self.injected()!r}
     os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
-os.environ["SUDO_USER"] = "agentbox-web"
 os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
 ''')
 
-    def sudo_agentbox(self):
-        return os.path.join(self.dir, "sudo-agentbox")
+    def cli_program(self):
+        return os.path.join(self.dir, "helper-agentbox")
+
+    def agentbox_program(self):
+        return self.cli_program()
+
+    def helper_path(self):
+        return self.cli_env()["PATH"]
 
     def path_of_cli_calls(self):
         return os.path.join(self.dir, "cli-calls.jsonl")
@@ -280,20 +313,18 @@ os.execv({real_cli.AGENTBOX!r}, [{real_cli.AGENTBOX!r}, *sys.argv[1:]])
             super().tearDown()
 
     def assertCallsKeptTheContract(self):
-        """Every call of agentbox the server made, after every test: one that the sudoers rule
-        lets through (rpm/agentbox-web.sudoers, matched as sudo matches it), with one of the Control
-        Room's commands first and the actor right after it (a read records no Activity, so only here
-        does its actor show), --json (so that a failure names its code, ADR 0012), and never --force
-        (ADR 0009: what needs it is the CLI's at the Host)."""
+        """Every call of agentbox the server made, after every test: one of the command helper's
+        list first (agentbox/command_helper.py) and the actor right after it (a read records no
+        Activity, so only here does its actor show), --json (so that a failure names its code,
+        ADR 0012), and never --force (ADR 0009: what needs it is the CLI's at the Host)."""
         for argv in self.cli_calls():
-            self.assertTrue(real_cli.sudo_allows(*argv), argv)
-            self.assertRegex(argv[0], r"^[a-z][a-z-]*$", argv)
+            self.assertIn(argv[0], command_helper.COMMANDS, argv)
             self.assertRegex(argv[1] if len(argv) > 1 else "", r"^--actor=[^\n]+ \(127\.0\.0\.1\)\Z", argv)
             self.assertIn("--json", argv)
             self.assertFalse([a for a in argv if a.startswith("--force")], argv)
 
     def server_env(self):
-        return {**super().server_env(), **self.cli_env(), "AGENTBOX_WEB_COMMAND": self.sudo_agentbox()}
+        return {**super().server_env(), **self.cli_env()}
 
     def at_the_host(self, *args, stdin=None):
         """agentbox's own JSON answer to these arguments, as root at the Host gets it."""
@@ -477,7 +508,7 @@ CHROME_ANDROID = ("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (
 
 class ActorTest(RealCliTest):
     """#15: every agentbox call names the browser's device and address with --actor, right after
-    the command (which comes first for the sudoers rule, #50); agentbox records it in the
+    the command (which comes first for the command helper's list, #50); agentbox records it in the
     Activity of each action."""
 
     def lay_out(self):
