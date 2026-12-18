@@ -82,14 +82,20 @@ FEDORA_KEYS = "/usr/share/agentbox/fedora-keys"
 # second one added is a new trust anchor of the build VMs' image check
 FEDORA_KEY_FINGERPRINTS = {"44": "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6",
                            "45": "4F50A6114CD5C6976A7F1179655A4B02F577861E"}
-# Depends, mapped from the spec (the issue's table): firewalld and sudo have no Ubuntu
-# counterpart (an Ubuntu Host needs neither, ADR 0030 and 0029), fedora-gpg-keys neither (the
-# .deb carries Fedora's keys itself), and dnsmasq-base is named because libvirt's networks run
-# dnsmasq
-DEPENDS = {"python3", "systemd", "libvirt-daemon-system", "qemu-system-x86", "libvirt-clients", "qemu-utils",
-           "virtinst", "util-linux", "iproute2", "passwd", "apparmor", "podman",
-           "skopeo", "gpgv", "virtiofsd", "xorriso", "nftables", "socat", "openssl", "curl", "e2fsprogs",
-           "dnsmasq-base"}
+# Depends, mapped from each of the spec's requirements (the issue's table): firewalld has no
+# Ubuntu counterpart (an Ubuntu Host needs none, ADR 0030), fedora-gpg-keys neither (the .deb
+# carries Fedora's keys itself)
+RPM_TO_DEB = {"python3": {"python3"}, "systemd": {"systemd"},
+              "libvirt-daemon-kvm": {"libvirt-daemon-system", "qemu-system-x86"},
+              "libvirt-client": {"libvirt-clients"}, "qemu-img": {"qemu-utils"}, "virt-install": {"virtinst"},
+              "/usr/bin/setpriv": {"util-linux"}, "/usr/bin/unshare": {"util-linux"}, "iproute": {"iproute2"},
+              "shadow-utils": {"passwd"}, "fedora-gpg-keys": set(), "firewalld": set(),
+              "podman": {"podman"}, "skopeo": {"skopeo"}, "/usr/bin/gpgv": {"gpgv"}, "virtiofsd": {"virtiofsd"},
+              "xorriso": {"xorriso"}, "nftables": {"nftables"}, "socat": {"socat"}, "openssl": {"openssl"},
+              "curl": {"curl"}, "e2fsprogs": {"e2fsprogs"}}
+# and the .deb's own: libvirt's confinement and the rule of #314, and dnsmasq for libvirt's
+# networks, which libvirt-daemon-system only recommends
+DEB_ONLY = {"apparmor", "dnsmasq-base"}
 
 
 def read(*parts):
@@ -214,14 +220,13 @@ class PackageTest(unittest.TestCase):
             self.assertEqual([f[9] for f in records if f[0] == "fpr"], [fingerprint], release)
 
     def test_it_requires_what_a_host_needs(self):
-        self.assertEqual(depends(), DEPENDS)
-        self.assertNotIn("firewalld", depends())
-        self.assertNotIn("sudo", depends())
-        self.assertNotIn("distribution-gpg-keys", depends())
-        # the same as the RPM's requirements, mapped
-        requires = set(re.findall(r"^Requires:\s+(\S+)", read("rpm", "agentbox.spec"), re.MULTILINE))
-        self.assertLessEqual({"libvirt-daemon-kvm", "libvirt-client", "qemu-img", "virt-install", "podman",
-                              "nftables", "firewalld", "socat", "openssl", "python3", "systemd"}, requires)
+        """Each of the RPM's requirements is mapped (a new one needs a decision here), and
+        Depends is exactly what they map to, with the .deb's own."""
+        requires = set(re.findall(r"^Requires(?:\([^)]*\))?:\s+(\S+)", read("rpm", "agentbox.spec"), re.MULTILINE))
+        self.assertEqual(requires, set(RPM_TO_DEB))
+        self.assertEqual(depends(), set().union(*RPM_TO_DEB.values()) | DEB_ONLY)
+        for absent in ("firewalld", "sudo", "distribution-gpg-keys", "fedora-gpg-keys"):
+            self.assertNotIn(absent, depends())
 
     def test_the_architecture_is_amd64(self):
         """Not all: the Host's facts name x86_64 only, and qemu-system-x86 is a dependency."""
@@ -512,6 +517,14 @@ class InstalledTest(unittest.TestCase):
         pairs += [(os.path.join(REPO, "github-app", n), f"/usr/share/agentbox/vm/github-app/{n}") for n in GUEST_TOOLS]
         pairs += [(os.path.join(DEB, "fedora-keys", n), f"{FEDORA_KEYS}/{n}")
                   for n in os.listdir(os.path.join(DEB, "fedora-keys"))]
+        # the files both packages ship, from the RPM's one place, and the .deb's own sysusers file
+        pairs += [(os.path.join(UNITS, n), f"/usr/lib/systemd/system/{n}")
+                  for n in os.listdir(UNITS) if n != "agentbox-journal.conf"]
+        pairs += [(os.path.join(UNITS, "agentbox-journal.conf"),
+                   "/usr/lib/systemd/system/systemd-journald@agentbox.socket.d/agentbox-journal.conf"),
+                  (os.path.join(RPM, "agentbox.sysusers"), "/usr/lib/sysusers.d/agentbox.conf"),
+                  (os.path.join(RPM, "agentbox.tmpfiles"), "/usr/lib/tmpfiles.d/agentbox.conf"),
+                  (os.path.join(DEB, "agentbox-qemu.sysusers"), "/usr/lib/sysusers.d/agentbox-qemu.conf")]
         for top, dirs, names in os.walk(os.path.join(REPO, "vm")):
             dirs[:] = [d for d in dirs if d != "__pycache__"]
             for n in names:

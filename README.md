@@ -68,7 +68,7 @@ On Fedora:
 
 ```sh
 gh release download vX.Y.Z -R likt0r/askos -p '*.rpm' -p SHA256SUMS
-sha256sum -c SHA256SUMS                                   # every file: OK
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
 sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
 agentbox version
 ```
@@ -78,7 +78,7 @@ platforms](#unsupported-platforms)):
 
 ```sh
 gh release download vX.Y.Z -R likt0r/askos -p '*.deb' -p SHA256SUMS
-sha256sum -c SHA256SUMS                                   # every file: OK
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
 sudo apt install ./agentbox_X.Y.Z_amd64.deb
 agentbox version
 ```

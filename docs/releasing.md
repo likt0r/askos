@@ -39,8 +39,9 @@ workflow's token starts no other workflow:
    container and checks it with `rpm/install-test.sh`, which also requires the installed
    `agentbox version` to report the tag.
 4. `deb` checks out the tag, unpacks the same UI and builds the `.deb` with `deb/build.sh` in an
-   Ubuntu 26.04 container, as `deb.yml` does on every pull request, and checks it with
-   `deb/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
+   Ubuntu 26.04 container, as `deb.yml` does on every pull request that changes more than
+   documentation, and checks it with `deb/install-test.sh`, which also requires the installed
+   `agentbox version` to report the tag.
 5. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`), the `.deb`
    (`agentbox_X.Y.Z_amd64.deb`), the UI tarball and a `SHA256SUMS` file over all of them to the
    draft release. It refuses a release that is no longer a draft.
@@ -80,7 +81,7 @@ On Fedora:
 
 ```
 gh release download vX.Y.Z -R likt0r/askos -p '*.rpm' -p SHA256SUMS
-sha256sum -c SHA256SUMS                                   # every file: OK
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
 sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
 ```
 
@@ -90,7 +91,7 @@ On Ubuntu 26.04 LTS:
 
 ```
 gh release download vX.Y.Z -R likt0r/askos -p '*.deb' -p SHA256SUMS
-sha256sum -c SHA256SUMS                                   # every file: OK
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
 sudo apt install ./agentbox_X.Y.Z_amd64.deb
 ```
 

@@ -12,6 +12,7 @@ line after it that is indented deeper.
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
+import fnmatch
 import hashlib
 import os
 import re
@@ -628,6 +629,49 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # what a Host runs after `gh release download` (docs/releasing.md)
         check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=packages, capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_the_documented_check_passes_for_what_an_owner_downloads(self):
+        """README.md and docs/releasing.md: each Host downloads its own package and SHA256SUMS,
+        which covers every file of the Release; the check passes for those and fails for a
+        damaged one."""
+        r, _, packages = self.attach("true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        found = 0
+        for doc in ("README.md", os.path.join("docs", "releasing.md")):
+            lines = read(doc).splitlines()
+            for i, line in enumerate(lines):
+                if not line.startswith("gh release download "):
+                    continue
+                found += 1
+                patterns = re.findall(r"-p '?([^' ]+)'?", line)
+                check = lines[i + 1].split("#", 1)[0].strip()
+                self.assertTrue(check.startswith("sha256sum "), (doc, check))
+                host = os.path.join(self.tmp, f"host-{found}")
+                os.mkdir(host)
+                got = [n for n in os.listdir(packages) if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+                self.assertIn("SHA256SUMS", got)
+                self.assertEqual(len(got), {"*.rpm": 3, "*.deb": 2}[patterns[0]], got)
+                for name in got:
+                    shutil.copy(os.path.join(packages, name), host)
+                done = subprocess.run(["bash", "-c", check], cwd=host, capture_output=True, text=True,
+                                      env={**os.environ, "LC_ALL": "C"})
+                self.assertEqual(done.returncode, 0, (doc, check, done.stdout + done.stderr))
+                self.assertEqual(sorted(done.stdout.splitlines()),
+                                 sorted(f"{n}: OK" for n in got if n != "SHA256SUMS"), doc)
+                damaged = next(n for n in got if n != "SHA256SUMS")
+                with open(os.path.join(host, damaged), "ab") as f:
+                    f.write(b"x")
+                done = subprocess.run(["bash", "-c", check], cwd=host, capture_output=True, text=True,
+                                      env={**os.environ, "LC_ALL": "C"})
+                self.assertNotEqual(done.returncode, 0, (doc, check))
+                # a download that brought no package checks nothing, and fails
+                for name in got:
+                    if name != "SHA256SUMS":
+                        os.remove(os.path.join(host, name))
+                done = subprocess.run(["bash", "-c", check], cwd=host, capture_output=True, text=True,
+                                      env={**os.environ, "LC_ALL": "C"})
+                self.assertNotEqual(done.returncode, 0, (doc, check))
+        self.assertEqual(found, 4)
 
     def test_nothing_is_attached_to_a_published_release(self):
         r, calls, packages = self.attach("false")
