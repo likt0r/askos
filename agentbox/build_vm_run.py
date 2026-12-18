@@ -92,7 +92,7 @@ import tarfile
 import tempfile
 import time
 
-from . import build_vm, domain_args, host_firewall, host_units, hostfacts, paths, programs, settings, state_files, states, virsh
+from . import build_vm, domain_args, host_firewall, host_units, hostfacts, hostsetup, paths, programs, settings, state_files, states, virsh
 from .errors import Fail
 from .registry import dom
 from .sanitize import clean
@@ -103,9 +103,13 @@ BRIDGE = "aboxbuild"                # outside the abox-* the VM networks' rules 
 ADDRESS = "10.77.0.1"               # no VM network has the number 0
 GUEST = "10.77.0.2"
 MAC = "52:54:00:77:00:02"
-# where a build VM's packets never go: the home network, the VMs, the Host's own and reserved ranges
+# where a build VM's packets never go: the VMs, the Host's own ranges, and every block IANA's
+# IPv4 Special-Purpose Address Registry marks not globally reachable (private, shared, loopback,
+# link-local, protocol assignments, documentation, benchmarking, reserved) and multicast;
+# rule_lines() adds the Host setup's home network, which may be any IPv4 network
 BLOCKED = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-           "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")
+           "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+           "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4")
 USER = "agentbox-buildvm"           # rpm/agentbox.sysusers: runs nothing but virtiofsd
 NAME_PREFIX = "buildvm-"            # longer than any VM's name with the rest of an id
 DOMAIN_PREFIX = dom(NAME_PREFIX)    # agentbox-buildvm-
@@ -212,11 +216,23 @@ def input_jump():
     return f'    iifname "{BRIDGE}" jump from_build'
 
 
-def rule_lines():
+def blocked(home_network=None):
+    """BLOCKED with the Host setup's home network (None in Local-only), each address once: a
+    home network inside a blocked range adds nothing, one around blocked ranges replaces them,
+    so nft never sees overlapping intervals."""
+    nets = [ipaddress.IPv4Network(n) for n in BLOCKED]
+    if home_network:
+        home = ipaddress.IPv4Network(home_network)
+        if not any(home.subnet_of(n) for n in nets):
+            nets = [n for n in nets if not n.subnet_of(home)] + [home]
+    return [str(n) for n in nets]
+
+
+def rule_lines(home_network=None):
     """The chains of the build network in the VM network rules (generate.nft_rules): to the
-    Host only DHCP and DNS to ADDRESS; nothing forwarded to BLOCKED or over IPv6; nothing
-    forwarded to a build VM that it did not ask for. A drop in this table is final whatever
-    libvirt's own rules accept."""
+    Host only DHCP and DNS to ADDRESS; nothing forwarded to blocked(home_network) or over IPv6;
+    nothing forwarded to a build VM that it did not ask for. A drop in this table is final
+    whatever libvirt's own rules accept, and whatever a Host firewall's (ufw's route rule)."""
     return [
         "  chain from_build {",
         "    meta nfproto ipv6 drop",
@@ -228,7 +244,7 @@ def rule_lines():
         "  chain forward {",
         "    type filter hook forward priority -5; policy accept",
         f'    iifname "{BRIDGE}" meta nfproto ipv6 drop',
-        f'    iifname "{BRIDGE}" ip daddr {{ {", ".join(BLOCKED)} }} drop',
+        f'    iifname "{BRIDGE}" ip daddr {{ {", ".join(blocked(home_network))} }} drop',
         f'    oifname "{BRIDGE}" ct state established,related accept',
         f'    oifname "{BRIDGE}" drop',
         "  }",
@@ -239,11 +255,11 @@ def _words(line):
     return " ".join(line.split()).rstrip(";").strip()
 
 
-def _expected():
+def _expected(home_network=None):
     """{chain: (hook or None, [rule])} of the build network's rules as rule_lines() and
     input_jump() give them, in nft's words."""
     chains, name = {"input": ("input", [_words(input_jump())])}, None
-    for line in rule_lines():
+    for line in rule_lines(home_network):
         words = _words(line)
         if words.startswith("chain "):
             name = words.split()[1]
@@ -291,12 +307,13 @@ def _merged(intervals):
     return merged
 
 
-def rules_problem(listings):
+def rules_problem(listings, home_network=None):
     """What is missing from the build network's rules in the kernel, from `nft list chain inet
     agentbox_vm <chain>` of each chain ({chain: its output, None when nft found no such chain});
     None when every one is there as it should be. The input chain must hold its jump; from_build
-    and forward exactly their rules in their order, forward hooked into forwarding."""
-    for chain, (hook, rules) in _expected().items():
+    and forward exactly their rules in their order, forward hooked into forwarding and dropping
+    the Host setup's home network (None in Local-only) with the rest."""
+    for chain, (hook, rules) in _expected(home_network).items():
         text = listings.get(chain)
         if text is None:
             return f"the chain {chain} is not loaded"
@@ -315,7 +332,12 @@ def rules_problem(listings):
 
 
 def _rules():
-    """The build network's rules are loaded in the kernel (not only written): nft lists them."""
+    """The build network's rules are loaded in the kernel (not only written): nft lists them,
+    with the recorded Host setup's home network, as regenerate wrote them."""
+    try:
+        home_network = hostsetup.load()["home_network"]
+    except Fail as f:
+        raise Failed(f"the build network's rules cannot be checked: {f.message}")
     listings = {}
     for chain in _expected():
         try:
@@ -323,7 +345,7 @@ def _rules():
         except Fail as f:
             raise Failed(f"the build network's rules cannot be read: {f.message}")
         listings[chain] = r.stdout if r.returncode == 0 else None
-    why = rules_problem(listings)
+    why = rules_problem(listings, home_network)
     if why:
         raise Failed(f"the build network's rules are not loaded in the kernel: {why} "
                      f"(sudo agentbox regenerate; systemctl restart {host_units.stem(host_units.VMNET)})")

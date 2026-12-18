@@ -20,6 +20,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 """
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -56,7 +57,8 @@ KERNEL = {
                "\t\ttype filter hook forward priority filter - 5; policy accept;\n"
                '\t\tiifname "aboxbuild" meta nfproto ipv6 drop\n'
                '\t\tiifname "aboxbuild" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, '
-               '169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop\n'
+               '169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, '
+               '198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } drop\n'
                '\t\toifname "aboxbuild" ct state established,related accept\n\t\toifname "aboxbuild" drop\n'
                "\t}\n}\n",
 }
@@ -758,6 +760,63 @@ class NetworkTest(BuildVmTest):
         self.assertIn('    iifname "abox-*" jump from_vm', rules)
         self.assertNotRegex("aboxbuild", r"^abox-")
 
+    def test_the_build_networks_drops_cover_every_special_purpose_range_that_is_not_global(self):
+        """IANA's IPv4 Special-Purpose Address Registry, the blocks it marks not globally
+        reachable, and multicast: no build VM reaches them, whatever the Host's LAN is."""
+        blocked = [ipaddress.IPv4Network(n) for n in build_vm_run.BLOCKED]
+        for block in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+                      "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15",
+                      "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32"):
+            with self.subTest(block=block):
+                self.assertTrue(any(ipaddress.IPv4Network(block).subnet_of(n) for n in blocked))
+        # and nothing the internet routes, where public registries are
+        for network in blocked:
+            self.assertFalse(network.is_global and not network.is_multicast, network)
+
+    def test_the_build_networks_drops_cover_the_home_network_of_the_host_setup(self):
+        def blocked(home):
+            rules = generate.nft_rules([], home_network=home).splitlines()
+            line = next(l for l in rules if 'iifname "aboxbuild" ip daddr {' in l)
+            return line.split("{", 1)[1].split("}", 1)[0].replace(",", " ").split()
+        self.assertEqual(blocked(None), list(build_vm_run.BLOCKED))
+        # a home network the internet routes too (ADR 0025: nothing of the home network)
+        self.assertEqual(blocked("81.2.3.0/24"), [*build_vm_run.BLOCKED, "81.2.3.0/24"])
+        # one inside a blocked range adds nothing; one around blocked ranges replaces them, so
+        # nft never sees overlapping intervals
+        self.assertEqual(blocked("192.168.1.0/24"), list(build_vm_run.BLOCKED))
+        wide = blocked("192.0.0.0/16")
+        self.assertIn("192.0.0.0/16", wide)
+        self.assertNotIn("192.0.0.0/24", wide)
+        self.assertNotIn("192.0.2.0/24", wide)
+
+    def network_mode(self, home="81.2.3.0/24", bind="81.2.3.8"):
+        self.write("etc/agentbox/host.json", json.dumps({"mode": "network", "bind": bind, "web_port": 8800,
+                                                         "home_network": home}))
+
+    def test_regenerate_writes_the_home_network_into_the_build_networks_drops(self):
+        self.network_mode()
+        self.ok("regenerate")
+        with open(self.path("etc/agentbox/vm-input.nft")) as f:
+            written = f.read()
+        line = next(l for l in written.splitlines() if 'iifname "aboxbuild" ip daddr {' in l)
+        self.assertEqual(line, next(l for l in generate.nft_rules([], home_network="81.2.3.0/24").splitlines()
+                                    if 'iifname "aboxbuild" ip daddr {' in l))
+        self.assertIn(", 81.2.3.0/24 } drop", line)
+
+    def test_no_build_vm_starts_while_the_kernel_lets_it_reach_the_home_network(self):
+        self.network_mode()
+        self.scenario(nft_chains=KERNEL)
+        new, _ = self.in_vm()
+        self.assertEqual(new["error"], "the build network's rules are not loaded in the kernel: the chain forward "
+                                       "is not the build network's (sudo agentbox regenerate; systemctl restart "
+                                       "agentbox-vmnet)")
+        self.assertEqual(self.calls("create"), [])
+        time.sleep(1.1)
+        self.forget_calls()
+        self.scenario(nft_chains={**KERNEL, "forward": KERNEL["forward"].replace(
+            " } drop\n", ", 81.2.3.0/24 } drop\n")})
+        self.ok_in_vm()
+
     def test_without_the_rules_loaded_in_the_kernel_no_build_vm_starts(self):
         """Written is not loaded: the check asks nft for the chains in the kernel."""
         forward = KERNEL["forward"]
@@ -803,6 +862,33 @@ class NetworkTest(BuildVmTest):
         self.assertIsNotNone(build_vm_run.rules_problem({**listings, "forward": listings["forward"].replace(
             "10.0.0.0/8, ", "")}))
 
+
+    @unittest.skipUnless(shutil.which("nft") and shutil.which("unshare") and subprocess.run(
+        ["unshare", "-rn", "true"], capture_output=True).returncode == 0, "needs nft and user namespaces")
+    def test_the_home_network_in_the_drops_passes_the_check_as_a_real_nft_lists_them(self):
+        """A home network the internet routes, one inside a blocked range and one around
+        blocked ranges: a real nft loads each, and the check finds exactly the build network's
+        drops, the home network among them. Not in the claims: it skips itself where
+        unprivileged namespaces are not allowed."""
+        for home in ("81.2.3.0/24", "192.168.1.0/24", "192.0.0.0/16"):
+            with self.subTest(home=home):
+                rules = os.path.join(self.dir, "rules.nft")
+                with open(rules, "w") as f:
+                    f.write(generate.nft_rules([], home_network=home))
+                script = f"nft -f {rules} && " + " && ".join(
+                    f"nft list chain inet agentbox_vm {c} > {os.path.join(self.dir, c)}.txt" for c in KERNEL)
+                self.assertEqual(subprocess.run(["unshare", "-rn", "sh", "-c", script]).returncode, 0)
+                listings = {}
+                for chain in KERNEL:
+                    with open(os.path.join(self.dir, f"{chain}.txt")) as f:
+                        listings[chain] = f.read()
+                self.assertIsNone(build_vm_run.rules_problem(listings, home_network=home))
+                if home == "81.2.3.0/24":
+                    # the check tells a forward chain without the home network
+                    self.assertIsNotNone(build_vm_run.rules_problem(listings))
+                    self.assertIsNotNone(build_vm_run.rules_problem(
+                        {**listings, "forward": listings["forward"].replace("81.2.3.0/24", "81.2.3.0/25")},
+                        home_network=home))
 
     @unittest.skipUnless(shutil.which("nft") and shutil.which("unshare") and subprocess.run(
         ["unshare", "-rn", "true"], capture_output=True).returncode == 0, "needs nft and user namespaces")

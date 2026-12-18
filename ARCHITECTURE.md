@@ -638,10 +638,11 @@ flowchart LR
 - The build VMs' network `agentbox-build` (bridge `aboxbuild`, `10.77.0.0/24`, NAT, IPv4 only)
   gives a build VM open egress, without the proxy or an Allowlist
   ([ADR 0025](docs/adr/0025-builds-run-in-a-throwaway-build-vm.md)): the VM network rules let it
-  reach the Host only for DHCP (to `10.77.0.1` or broadcast) and DNS on `10.77.0.1`, drop what it sends over IPv6 or to
-  private, shared, link-local, loopback, multicast and reserved addresses (the home network,
-  the VMs, every address of the Host), and forward nothing to a build VM that it did not ask
-  for. Its bridge is outside the `abox-*` names of the VM networks' rules. With an active ufw
+  reach the Host only for DHCP (to `10.77.0.1` or broadcast) and DNS on `10.77.0.1`, drop what it sends over IPv6, to
+  the Host setup's home network, whatever network that is, or to multicast and every range
+  IANA's special-purpose registry marks not globally reachable (private, shared, link-local,
+  loopback, documentation, benchmarking and reserved addresses: the VMs, every address of the
+  Host), and forward nothing to a build VM that it did not ask for. Its bridge is outside the `abox-*` names of the VM networks' rules. With an active ufw
   the Adapter lets the bridge's DHCP and DNS reach the Host and lets ufw forward from it
   (`route allow`); what a build VM reaches is still the build network's chains' to decide,
   since their drop comes first. A build VM's start
