@@ -100,7 +100,8 @@ def parse(raw):
 
 def port_listen(setup, port):
     """ListenStream of a VM's Orca or SSH port: only on this Host in Local-only, on every
-    address in Network mode (the firewall lets the home network through, firewall.py)."""
+    address in Network mode (the Own table lets the home network through, with the Host
+    firewall told by the Adapter)."""
     return f"{LOOPBACK}:{port}" if setup["mode"] == LOCAL else str(port)
 
 

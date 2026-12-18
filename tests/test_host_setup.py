@@ -40,6 +40,15 @@ class RegenerateHostSetupTest(RegistryTest):
         return [e for e in sysinfo if e.startswith("entry3=")], \
             [e for e in sysinfo if e == "entry3.name=opt/agentbox/pairing_address"]
 
+    def test_the_port_sockets_require_the_own_table_in_both_modes(self):
+        for setup in ({"mode": "local"},
+                      {"mode": "network", "bind": "192.0.2.8", "home_network": "192.0.2.0/24"}):
+            with self.subTest(setup=setup):
+                vm_records.write_host_setup(self.root, setup)
+                self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+                self.assertIn("Requires=agentbox-ports.service\nAfter=agentbox-ports.service\n",
+                              self.gui_socket())
+
     def test_without_a_record_the_host_is_local_only(self):
         self.assertEqual(self.run_agentbox("regenerate")[0], 0)
         self.assertIn("ListenStream=127.0.0.1:6802\n", self.gui_socket())

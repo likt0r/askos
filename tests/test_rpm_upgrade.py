@@ -267,9 +267,9 @@ class RemovedTest(StepTest):
 
     def test_the_units_regenerate_wrote_are_disabled_and_deleted(self):
         """With the links that enabled them, and the links of the Control Room and the expiry
-        timer. The rest of systemd's configuration stays: the link of agentbox-vmnet (whose rules
-        stay loaded until the Host restarts, and which a new install brings back), the
-        journald namespace of Activity."""
+        timer. The rest of systemd's configuration stays: the links of agentbox-vmnet and
+        agentbox-ports (whose rules stay loaded until the Host restarts, and which a new install
+        brings back; the ports unit's link dangles), the journald namespace of Activity."""
         generated = self.generated()
         self.assertIn(SYSTEMD + "/system/agentbox-proxy-work.socket", generated)
         self.assertIn(SYSTEMD + "/system/agentbox-gui-priv@.service", generated)
@@ -280,6 +280,7 @@ class RemovedTest(StepTest):
         self.assertEqual(self.changed(self.under((SYSTEMD,))), sorted(generated | links))
         self.assertEqual({p for p in self.after if p.startswith(SYSTEMD + "/")} - self.before.keys(), set())
         self.assertIn(SYSTEMD + "/system/multi-user.target.wants/agentbox-vmnet.service", self.after)
+        self.assertIn(SYSTEMD + "/system/sockets.target.wants/agentbox-ports.service", self.after)
         self.assertNothingElseChanged(beside=generated | links)
 
     def test_no_vm_is_touched(self):

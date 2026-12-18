@@ -11,6 +11,9 @@ scenario.json (the firewall before any change, permanent and running alike):
   firewall_zones  other zones by name: {"ports": [...], "services": [...], "rich_rules": [...]};
                   without it the zone libvirt has Fedora's services (dhcp, dhcpv6, dns, ssh, tftp)
   firewall_down   every call fails as when firewalld does not run (exit 252)
+  firewall_interfaces  {interface: zone} answered by --get-zone-of-interface (others: exit 2)
+  firewall_runtime_zones / firewall_runtime_rules
+                   optional running state differing from the permanent state
 
 A call does what its options say, in order. With --permanent it changes and asks the permanent
 configuration, else the running firewall; --reload makes the running firewall the permanent one.
@@ -44,7 +47,13 @@ def initial():
     zones = {"libvirt": FEDORA_LIBVIRT, default: {"rich_rules": scenario.get("firewall_rules", [])},
              **scenario.get("firewall_zones", {})}
     zones = {name: {key: list(zone.get(key, [])) for key in KINDS.values()} for name, zone in zones.items()}
-    return {"default": default, "permanent": zones, "runtime": copy.deepcopy(zones)}
+    runtime = copy.deepcopy(zones)
+    if "firewall_runtime_zones" in scenario:
+        runtime = {name: {key: list(zone.get(key, [])) for key in KINDS.values()}
+                   for name, zone in scenario["firewall_runtime_zones"].items()}
+    elif "firewall_runtime_rules" in scenario:
+        runtime[default]["rich_rules"] = list(scenario["firewall_runtime_rules"])
+    return {"default": default, "permanent": zones, "runtime": runtime}
 
 
 def save(state):
@@ -65,8 +74,17 @@ with open(os.path.join(DIR, "firewall.lock"), "a") as lock:
     zone = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--zone=")), state["default"])
     changed = False
     for arg in sys.argv[1:]:
-        if arg == "--get-default-zone":
+        if arg == "--state":
+            print("running")
+        elif arg == "--get-default-zone":
             print(state["default"])
+        elif arg.startswith("--get-zone-of-interface="):
+            interface = arg.split("=", 1)[1]
+            assigned = scenario.get("firewall_interfaces", {}).get(interface)
+            if assigned is None:
+                print("no zone", file=sys.stderr)
+                sys.exit(2)
+            print(assigned)
         elif arg == "--reload":
             state["runtime"] = copy.deepcopy(state["permanent"])
             changed = True
@@ -78,6 +96,9 @@ with open(os.path.join(DIR, "firewall.lock"), "a") as lock:
                 sys.exit(112)
             items = side[zone][KINDS[kind]]
             if verb == "query":
+                if scenario.get("firewall_query_error"):
+                    print("Error: query failed", file=sys.stderr)
+                    sys.exit(2)
                 print("yes" if value in items else "no")
                 sys.exit(0 if value in items else 1)
             if verb == "add" and value not in items:

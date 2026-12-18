@@ -385,7 +385,8 @@ class SetSshTest(SshTest):
                          f"key {LAPTOP.rsplit(' ', 1)[0]}\n")
         # the SSH port on the loopback address; each connection wakes the VM, then goes to port 22
         self.assertEqual(self.read(SOCKET.format("work")),
-                         "[Unit]\nDescription=SSH access to VM work\n\n[Socket]\nListenStream=127.0.0.1:2201\n"
+                         "[Unit]\nDescription=SSH access to VM work\nRequires=agentbox-ports.service\n"
+                         "After=agentbox-ports.service\n\n[Socket]\nListenStream=127.0.0.1:2201\n"
                          "Accept=yes\nMaxConnections=32\n\n[Install]\nWantedBy=sockets.target\n")
         service = self.read(SERVICE.format("work"))
         self.assertIn('\nExecStartPre=/usr/bin/agentbox "--actor=SSH (${REMOTE_ADDR})" wake work\n'
@@ -393,7 +394,8 @@ class SetSshTest(SshTest):
         self.assertIn("StandardInput=socket\nStandardOutput=socket\n", service)
         # sshd may start a moment after Orca answers: the forward tries port 22 for 10 seconds
         self.assertEqual(re.findall(r"retry=(\d+),interval=([\d.]+)", service), [("20", "0.5")])
-        self.assertEqual(self.systemctl(), [["daemon-reload"], ["enable", "--now", "agentbox-ssh-work.socket"]])
+        self.assertEqual(self.systemctl(), [["reload-or-restart", "agentbox-ports.service"],
+                                            ["daemon-reload"], ["enable", "--now", "agentbox-ssh-work.socket"]])
         # nothing of the VM stops or starts now; priv has no SSH port
         self.assertEqual(self.virsh("shutdown", "destroy", "start", "managedsave"), [])
         self.assertFalse(self.exists(SOCKET.format("priv")))
@@ -447,6 +449,7 @@ class SetSshTest(SshTest):
         self.assertEqual((result["enabled"], result["keys"], result["applies"]), (False, 1, "now"))
         # the port closes, then every connection unit of it stops
         self.assertEqual(self.systemctl(), [["disable", "--now", "agentbox-ssh-work.socket"], ["daemon-reload"],
+                                            ["reload-or-restart", "agentbox-ports.service"],
                                             ["stop", "agentbox-ssh-work@*.service"]])
         self.assertFalse(self.exists(SOCKET.format("work")))
         self.assertFalse(self.exists(SERVICE.format("work")))
@@ -630,6 +633,12 @@ class NetworkModeTest(SshTest):
         except FileNotFoundError:
             return []
 
+    def table(self):
+        """The rules of the Own table file, without its table wrapper."""
+        lines = [line.strip() for line in self.read("etc/agentbox/ports.nft").splitlines()]
+        return [line for line in lines if line and line != "}"
+                and not line.startswith(("table inet agentbox_ports", "delete table inet agentbox_ports"))]
+
     def firewall_changes(self):
         """The firewall-cmd calls that change something: adding, removing, reloading."""
         return [c["argv"] for c in self.calls("firewall-cmd")
@@ -642,6 +651,8 @@ class NetworkModeTest(SshTest):
         vm_records.write_host_setup(self.root)
         self.ok("set-ssh", "work", "on")
         self.assertIn("\nListenStream=2201\n", self.read(SOCKET.format("work")))
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        self.assertIn(["reload-or-restart", "agentbox-ports.service"], self.systemctl())
         for side in ("permanent", "runtime"):
             self.assertEqual(self.rules(side), SSH_RULES)
         # the rules are loaded before systemd reads the new socket and opens it
@@ -650,9 +661,24 @@ class NetworkModeTest(SshTest):
         self.assertLess(reload, self.index("systemctl", ["enable", "--now", "agentbox-ssh-work.socket"]))
         # the Orca port the same way, once regenerate applies the Host setup
         self.forget_calls()
-        self.assertEqual(self.json("regenerate")["ssh_rules"], 0)
+        self.assertEqual(self.json("regenerate")["host_firewall"]["changes"], [])
         self.assertIn("\nListenStream=6801\n", self.read("etc/systemd/system/agentbox-gui-work.socket"))
         self.assertEqual(self.firewall_changes(), [])
+
+    def test_an_unchanged_table_is_loaded_again_after_a_failed_reload(self):
+        vm_records.write_host_setup(self.root)
+        self.scenario(systemctl_fails=["reload-or-restart"])
+        code, _, err = self.run_input("set-ssh", "work", "on")
+        self.assertEqual(code, 1, err)
+        table = self.read("etc/agentbox/ports.nft")
+        self.assertFalse(self.exists(SOCKET.format("work")))
+        self.scenario()
+        self.forget_calls()
+        self.ok("set-ssh", "work", "on")
+        self.assertEqual(self.read("etc/agentbox/ports.nft"), table)
+        calls = self.systemctl()
+        self.assertLess(calls.index(["reload-or-restart", "agentbox-ports.service"]),
+                        calls.index(["enable", "--now", "agentbox-ssh-work.socket"]))
 
     def test_regenerate_adds_the_rules_without_setup_after_an_update(self):
         # a Host in Network mode as the Release before left it: the SSH port on the loopback
@@ -670,9 +696,11 @@ class NetworkModeTest(SshTest):
         self.forget_calls()
         code, out, err = self.run_agentbox("regenerate")
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("3 firewall rules of the SSH ports added for the home network\n", out)
+        for rule in SSH_RULES:
+            self.assertIn("firewalld zone public: rich rule added: " + rule + "\n", out)
         self.assertIn("work: changed sockets restarted on their new addresses\n", out)
         self.assertIn("\nListenStream=2201\n", self.read(SOCKET.format("work")))
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
         for side in ("permanent", "runtime"):
             self.assertEqual(self.rules(side), SSH_RULES)
         self.assertEqual(sorted(self.firewall_changes()), sorted(
@@ -682,35 +710,39 @@ class NetworkModeTest(SshTest):
                         self.index("systemctl", ["restart", "agentbox-ssh-work.socket"]))
         # nothing changes the firewall when nothing changed: regenerate and set-ssh only ask
         self.forget_calls()
-        self.assertEqual(self.json("regenerate")["ssh_rules"], 0)
+        self.assertEqual(self.json("regenerate")["host_firewall"]["changes"], [])
         self.assertEqual(self.ok("set-ssh", "work", "on"), "work: SSH access stays on\n")
         self.assertEqual(self.firewall_changes(), [])
 
     def test_the_rules_come_from_the_host_setup_also_without_ssh_access(self):
         vm_records.write_host_setup(self.root)
-        self.assertEqual(self.json("regenerate")["ssh_rules"], 3)
+        self.assertEqual(len(self.json("regenerate")["host_firewall"]["changes"]), 3)
         self.assertEqual(self.rules(), SSH_RULES)
         self.assertFalse(self.exists(SOCKET.format("work")))
 
     def test_local_only_has_no_rule_and_asks_the_firewall_nothing(self):
         self.ok("set-ssh", "work", "on")
-        self.assertEqual(self.json("regenerate")["ssh_rules"], 0)
+        self.assertEqual(self.json("regenerate")["host_firewall"]["changes"], [])
         self.assertIn("\nListenStream=127.0.0.1:2201\n", self.read(SOCKET.format("work")))
+        self.assertEqual(self.table(), [])
+        self.assertIn(["reload-or-restart", "agentbox-ports.service"], self.systemctl())
         self.assertEqual(self.rules(), [])
-        # only regenerate's questions about the zone of the VM networks
-        self.assertEqual([c["argv"] for c in self.calls("firewall-cmd") if "--zone=libvirt" not in c["argv"]], [])
+        # no Network-mode rich rule: only the running-state question, and the VM zone
+        calls = [c["argv"] for c in self.calls("firewall-cmd") if "--zone=libvirt" not in c["argv"]]
+        self.assertTrue(calls)
+        self.assertTrue(all(argv == ["--state"] for argv in calls), calls)
 
     def test_without_the_rules_the_ssh_port_does_not_open(self):
         vm_records.write_host_setup(self.root)
         self.add()
-        self.scenario(firewall_down=True)
+        self.scenario(systemctl_fails=["reload-or-restart"])
         self.forget_calls()
         code, out, err = self.run_input("set-ssh", "work", "on")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("work: the change is saved, but not applied: ", err)
         self.assertIn("agentbox regenerate finishes it", err)
         self.assertFalse(self.exists(SOCKET.format("work")))
-        self.assertEqual(self.systemctl(), [])
+        self.assertEqual(self.systemctl(), [["reload-or-restart", "agentbox-ports.service"]])
         # regenerate stops there as well, before any unit is written
         code, _, err = self.run_agentbox("regenerate")
         self.assertEqual(code, 1)

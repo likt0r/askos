@@ -5,6 +5,8 @@
 # socket it still serves and answers helper_unavailable.
 [Unit]
 Description=Agent Box Control Room
+Requires=agentbox-ports.service
+After=agentbox-ports.service
 After=network-online.target agentbox-command.socket
 Wants=network-online.target agentbox-command.socket
 

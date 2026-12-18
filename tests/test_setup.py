@@ -33,7 +33,7 @@ NETWORK_ARGS = ["--mode", "network", "--bind", "192.0.2.8", "--home-network", "1
 LIBVIRT_GID = 975
 # the units setup enables itself; all of them run once it is done
 ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-command.socket",
-           "agentbox-container-image-cleanup.timer", "agentbox-vmnet.service",
+           "agentbox-container-image-cleanup.timer", "agentbox-vmnet.service", "agentbox-ports.service",
            "agentbox-web.service",
            "libvirt-guests.service"]
 SEEDS = ("allowlist.json", "watchlist.json", "legitimate.json")
@@ -273,6 +273,7 @@ class SetupTest(RegistryTest):
                                                     for a in argv):
                 out.append(c)
             elif c["cmd"] == "systemctl" and argv[0] not in ("is-enabled", "is-active") \
+                    and argv != ["reload-or-restart", "agentbox-ports.service"] \
                     and not (argv[:2] == ["enable", "--now"] and not set(argv[2:]) & set(ENABLED)):
                 out.append(c)
         return out
@@ -286,7 +287,9 @@ class LocalOnlyTest(SetupTest):
         self.assertRegex(out, r"fingerprint[^:]*: ([0-9A-F]{2}:){31}[0-9A-F]{2}")
         # the Control Room is started with the new mode
         systemctl = [c["argv"] for c in self.calls("systemctl")]
-        self.assertEqual(systemctl[-2:], [["enable", "agentbox-web.service"], ["restart", "agentbox-web.service"]])
+        self.assertLess(systemctl.index(["enable", "agentbox-web.service"]),
+                        systemctl.index(["restart", "agentbox-web.service"]))
+        self.assertEqual(systemctl[-1], ["reload-or-restart", "agentbox-ports.service"])
         # nothing is opened towards a network: no rule, only the zone of the VM networks changes
         self.assertEqual(self.rich("add"), [])
         changes = [c["argv"] for c in self.changing_calls() if c["cmd"] == "firewall-cmd"]
@@ -348,7 +351,9 @@ class NetworkModeTest(SetupTest):
         self.assertIn("https://192.0.2.8:8800", out)
         self.assertIn("192.0.2.0/24", out)
         systemctl = [c["argv"] for c in self.calls("systemctl")]
-        self.assertEqual(systemctl[-2:], [["enable", "agentbox-web.service"], ["restart", "agentbox-web.service"]])
+        self.assertLess(systemctl.index(["enable", "agentbox-web.service"]),
+                        systemctl.index(["restart", "agentbox-web.service"]))
+        self.assertEqual(systemctl[-1], ["reload-or-restart", "agentbox-ports.service"])
 
     def test_the_firewall_accepts_only_that_network_and_rejects_the_rest(self):
         self.ok(*NETWORK_ARGS, "--password-file", self.password_file)
@@ -366,6 +371,12 @@ class NetworkModeTest(SetupTest):
         calls = [c["argv"] for c in self.firewall_calls()]
         self.assertEqual([c["argv"] for c in self.changing_calls() if c["cmd"] == "firewall-cmd"][-1], ["--reload"])
         self.assertTrue(all("--permanent" in a for a in calls if any(x.startswith("--add-rich-rule") for x in a)))
+        # the Own table carries the same accept, and was loaded before the Adapter was told
+        self.assertIn('ip saddr 192.0.2.0/24 tcp dport { 8800, 6801-7054, 2201-2454 } accept',
+                      self.read("etc/agentbox/ports.nft"))
+        argv = [c["argv"] for c in self.calls("systemctl")]
+        self.assertLess(argv.index(["reload-or-restart", "agentbox-ports.service"]),
+                        argv.index(["restart", "agentbox-web.service"]))
 
     def test_rules_that_are_already_there_are_not_added_again(self):
         accept, reject = rich_rules()
@@ -406,30 +417,59 @@ class NetworkModeTest(SetupTest):
         self.ok(*NETWORK_ARGS[:5], "10.0.0.0/24", "--force")
         self.assertEqual(sorted(self.rich("remove")), sorted(old_accept))
         self.assertEqual(sorted(self.rich("add")), sorted(new_accept))
+        table = self.read("etc/agentbox/ports.nft")
+        self.assertIn("10.0.0.0/24", table)
+        self.assertNotIn("192.0.2.0/24", table)
+
+    def test_a_switch_that_stops_after_the_host_setup_keeps_the_old_table_for_regenerate(self):
+        """A Network-to-Local-only switch writes the new Host setup, then stops. NOTED keeps the
+        old setup and openings, so regenerate (or a reboot) still has them; the next setup
+        takes them back only once every listener moved."""
+        self.ok(*NETWORK_ARGS, "--password-file", self.password_file)
+        old_accept, reject = rich_rules()
+        self.scenario(systemctl_fails=["restart"])
+        code, _, err = self.setup_run("--mode", "local", "--force")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.host_setup()["mode"], "local")
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        self.scenario()
+        self.forget_calls()
+        self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        for side in ("permanent", "runtime"):
+            self.assertEqual(sorted(self.zone("public", side)["rich_rules"]), sorted(old_accept + reject))
+        self.ok()
+        self.assertNotIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        for side in ("permanent", "runtime"):
+            self.assertEqual(self.zone("public", side)["rich_rules"], [])
 
     def test_a_change_that_stops_before_the_host_setup_leaves_no_rule_of_the_new_home_network(self):
-        """The rules of the new home network come first; a run that stops before the Host
+        """The Own table of the new home network comes first; a run that stops before the Host
         setup is written keeps the old one. Running setup again leaves exactly the rules of the
         recorded Host setup: those of the new home network go, those of the old one stay."""
         self.ok(*NETWORK_ARGS, "--password-file", self.password_file)
         old_accept, reject = rich_rules()
         new_accept, _ = rich_rules(net="10.0.0.0/24")
         self.forget_calls()
-        os.chmod(self.path("etc/agentbox"), 0o555)      # host.json cannot be replaced
+        os.chmod(self.path("etc/agentbox"), 0o555)      # ports.nft cannot be replaced
         try:
             code, _, err = self.setup_run(*NETWORK_ARGS[:5], "10.0.0.0/24", "--force")
         finally:
             os.chmod(self.path("etc/agentbox"), 0o755)
         self.assertEqual(code, 1, err)
-        self.assertIn("setup stopped at regenerate: ", err)
+        self.assertIn("setup stopped at Firewall for the home network: ", err)
         self.assertEqual(self.host_setup()["home_network"], "192.0.2.0/24")
-        self.assertEqual(sorted(self.rich("add")), sorted(new_accept))
+        # The new Own table was noted but could not be loaded, so no new Adapter rule was added.
+        self.assertEqual(self.rich("add"), [])
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        self.assertNotIn("10.0.0.0/24", self.read("etc/agentbox/ports.nft"))
         self.forget_calls()
         self.ok()
-        self.assertEqual(sorted(self.rich("remove")), sorted(new_accept))
+        # It was noted, never added: there is nothing to remove, and nothing was claimed.
+        self.assertEqual(self.rich("remove"), [])
         for side in ("permanent", "runtime"):
             self.assertEqual(sorted(self.zone("public", side)["rich_rules"]), sorted(old_accept + reject))
-        # and nothing is left to take back
+        # and nothing is left to take back: the next run changes no rule
         self.forget_calls()
         self.ok()
         self.assertEqual(self.rich("remove"), [])
@@ -553,6 +593,9 @@ class ExistingHostTest(SetupTest):
         for socket in ("agentbox-gui-work.socket", "agentbox-ssh-work.socket", "agentbox-gui-priv.socket"):
             self.assertIn(("systemctl", ["restart", socket]), calls)
         self.assertLess(added[-1], moved[0])
+        argv = [c["argv"] for c in self.calls("systemctl")]
+        self.assertLess(argv.index(["reload-or-restart", "agentbox-ports.service"]),
+                        argv.index(["restart", "agentbox-gui-work.socket"]))
 
     def test_a_switch_to_local_only_takes_the_rules_back_only_once_every_port_left_every_address(self):
         """#150: the sockets on 127.0.0.1 again and the Control Room on it, then the rules go."""
@@ -568,6 +611,14 @@ class ExistingHostTest(SetupTest):
                      "agentbox-web.service"):
             self.assertLess(calls.index(("systemctl", ["restart", unit])), removed[0], unit)
         self.assertEqual(self.zone("public", "runtime")["rich_rules"], [])
+        self.assertNotIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
+        everything = [(c["cmd"], c.get("argv", [])) for c in self.calls()]
+        last_own = max(i for i, call in enumerate(everything)
+                       if call == ("systemctl", ["reload-or-restart", "agentbox-ports.service"]))
+        last_adapter = max(i for i, (cmd, argv) in enumerate(everything)
+                           if cmd == "firewall-cmd" and any(a.startswith("--remove-") or a == "--reload"
+                                                           for a in argv))
+        self.assertLess(last_adapter, last_own)
 
     def test_a_switch_to_local_only_that_stops_keeps_the_rules_until_a_run_again_moved_the_ports(self):
         """#150: regenerate fails before the sockets left every address: the rules stay, and
@@ -583,6 +634,7 @@ class ExistingHostTest(SetupTest):
         for side in ("permanent", "runtime"):
             self.assertEqual(sorted(self.zone("public", side)["rich_rules"]), sorted(accept + reject))
         self.assertEqual(self.rich("remove"), [])
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
         # once the cause is gone, a run again without options moves the ports, then the rules go
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}})
         self.forget_calls()
@@ -596,6 +648,7 @@ class ExistingHostTest(SetupTest):
             self.assertLess(calls.index(("systemctl", ["restart", unit])), removed[0], unit)
         for side in ("permanent", "runtime"):
             self.assertEqual(self.zone("public", side)["rich_rules"], [])
+        self.assertNotIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
         # and nothing is left to take back
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}}, systemctl_active=ENABLED)
         self.forget_calls()
@@ -625,6 +678,7 @@ class ExistingHostTest(SetupTest):
         self.assertEqual(self.rich("remove"), [])
         for side in ("permanent", "runtime"):
             self.assertEqual(sorted(self.zone("public", side)["rich_rules"]), sorted(accept + reject))
+        self.assertIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
         # once the delete finished, running setup again takes them back
         code, _, err = self.run_agentbox("delete", "work", "--confirm", "work")
         self.assertEqual(code, 0, err)
@@ -633,6 +687,7 @@ class ExistingHostTest(SetupTest):
         self.assertEqual(sorted(self.rich("remove")), sorted(accept + reject))
         for side in ("permanent", "runtime"):
             self.assertEqual(self.zone("public", side)["rich_rules"], [])
+        self.assertNotIn("192.0.2.0/24", self.read("etc/agentbox/ports.nft"))
 
     def test_never_touches_settings_the_registry_the_certificate_or_the_github_app(self):
         vm_records.write(self.root)
@@ -854,8 +909,9 @@ class HostStepsTest(SetupTest):
         # each step says what it did
         for step in ("Self-test of the detection: passed", "Groups: alice in the group libvirt",
                      f"; watchlist.json: {len(self.seed('watchlist.json'))} entries from",
-                     "Firewall zone libvirt: port 53/udp open",
-                     "Network rules of the VMs: agentbox-vmnet.service enabled", "regenerate: Host setup written",
+                     "Host firewall: firewalld running; firewalld: port 53/udp open",
+                     "Network and port rules: Own table written and loaded; agentbox-ports.service enabled",
+                     "regenerate: Host setup written",
                      "Control Room: agentbox-command.socket enabled; agentbox-command.socket started; "
                      "agentbox-web.service enabled and restarted"):
             self.assertIn(step, out)
@@ -864,6 +920,14 @@ class HostStepsTest(SetupTest):
         self.assertLess(systemctl.index(["start", "agentbox-command.socket"]),
                         systemctl.index(["enable", "agentbox-web.service"]))
 
+    def test_a_failed_own_table_load_stops_before_a_socket(self):
+        self.scenario(systemctl_fails=["reload-or-restart"])
+        code, _, err = self.setup_run("--password-file", self.password_file)
+        self.assertEqual(code, 1)
+        self.assertIn("setup stopped at Network and port rules: ", err)
+        self.assertFalse(os.path.exists(self.path("etc/systemd/system/agentbox-gui-work.socket")))
+        self.assertIn("ports.nft", os.listdir(self.path("etc/agentbox")))
+
     def test_the_steps_run_in_their_order(self):
         """ARCHITECTURE.md, "Setting a Host up": the self-test before anything changes, the lists
         before regenerate writes the Host setup, the sockets of the Activity journal only after
@@ -871,8 +935,8 @@ class HostStepsTest(SetupTest):
         took back last."""
         out = self.ok("--password-file", self.password_file, "--json")
         self.assertEqual([s["step"] for s in json.loads(out)["steps"]],
-                         ["Self-test of the detection", "Directories", "Groups", "Lists", "Firewall zone libvirt",
-                          "Network rules of the VMs", "libvirt-guests", "Expiry of Temporary allowlist entries",
+                         ["Self-test of the detection", "Directories", "Groups", "Lists", "Host firewall",
+                          "Network and port rules", "libvirt-guests", "Expiry of Temporary allowlist entries",
                           "Container image cleanup", "Pause on Alerts", "Build VMs",
                           "Certificate and password", "Firewall for the home network", "regenerate",
                           "Activity journal", "Feeds", "Control Room", "Firewall rules taken back"])
@@ -905,7 +969,7 @@ class HostStepsTest(SetupTest):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.changing_calls(), [])
         self.assertIn("Host setup unchanged: Local-only", out)
-        for step in ("Directories", "Groups", "Lists", "Firewall zone libvirt", "Network rules of the VMs",
+        for step in ("Directories", "Groups", "Lists", "Network and port rules",
                      "libvirt-guests", "Pause on Alerts", "regenerate", "Activity journal", "Feeds", "Control Room", "Firewall rules taken back"):
             self.assertIn(f"\n{step}: up to date\n", "\n" + out)
         # also in Network mode, with its rules in place
@@ -980,8 +1044,9 @@ class HostStepsTest(SetupTest):
         self.scenario(systemctl_fails=["enable"])
         code, _, err = self.setup_run("--password-file", self.password_file)
         self.assertEqual(code, 1, err)
-        self.assertIn("setup stopped at Network rules of the VMs", err)
+        self.assertIn("setup stopped at Network and port rules", err)
         self.assertFalse(os.path.exists(self.path("etc/agentbox/host.json")))
+        self.assertTrue(os.path.exists(self.path("etc/agentbox/ports.nft")))
         os.remove(self.path("etc/agentbox/watchlist.json"))
         legitimate = self.read("etc/agentbox/legitimate.json")
         self.scenario()
@@ -1127,8 +1192,8 @@ class HostStepsTest(SetupTest):
         cases = [("Self-test of the detection", broken_watchlist, "not valid JSON"),
                  ("Directories", image_dir_is_a_file, images),
                  ("Groups", without_libvirt, "the group libvirt is missing"),
-                 ("Firewall zone libvirt", lambda: self.scenario(firewall_down=True), "FirewallD is not running"),
-                 ("Network rules of the VMs", lambda: self.scenario(systemctl_fails=["enable"]), "systemctl enable"),
+                 ("Host firewall", lambda: self.scenario(firewall_query_error=True), "firewall-cmd"),
+                 ("Network and port rules", lambda: self.scenario(systemctl_fails=["enable"]), "systemctl enable"),
                  ("libvirt-guests", no_sysconfig, "libvirt-guests")]
         for step, breaks, said in cases:
             with self.subTest(step):

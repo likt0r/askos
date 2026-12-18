@@ -1,16 +1,15 @@
-"""firewalld, as agentbox setup and regenerate change it: the libvirt zone of the VM networks
-and the rules of Network mode (ADR 0009), the SSH ports' among them (ADR 0020).
+"""The firewalld rules of Agent Box, written by the Host firewall Adapter (host_firewall.py).
 
 ensure() makes a zone's permanent configuration hold what it should and reloads only when it
 changed something or the running firewall still differs from it, so running setup again calls
 firewall-cmd only to ask.
 
-In Network mode rich rules of the default zone accept the home network on the Control Room's
-port, the Orca ports and the SSH ports, and reject everything else there, over IPv4 and IPv6.
-setup sets them all and, once no port listens on every address any more, takes back those it
-added or replaced that the recorded Host setup does not need (setup.py); regenerate (and every
-command that writes a VM's units) adds the SSH ports' rules, so an update that brings them
-needs no setup. In Local-only there is no rule and nothing is called.
+In Network mode the rich rules accept the home network on the Control Room's port, the Orca
+ports and the SSH ports, and reject everything else there, over IPv4 and IPv6. They are one
+opening the Adapter writes into the zone of the bind address's interface (or the default
+zone), beside the VM services in the zone libvirt. Agent Box's own nft table carries the
+security decision; these rules only tell firewalld what it must let through (ADR 0030).
+In Local-only there is no home-network rule.
 """
 from . import hostsetup, programs
 
@@ -33,7 +32,7 @@ def default_zone():
     return _cmd("--get-default-zone").stdout.strip() or "public"
 
 
-def _has(zone, kind, value, permanent):
+def has(zone, kind, value, permanent):
     """Whether the zone has it, permanently or in the running firewall. firewall-cmd answers
     0 (yes) or 1 (no); anything else (no such zone, firewalld not running) stops."""
     args = [*(["--permanent"] if permanent else []), f"--zone={zone}", f"--query-{kind}={value}"]
@@ -46,12 +45,12 @@ def ensure(zone, add=(), remove=()):
     changed, behind = [], False
     for wanted, items in ((True, add), (False, remove)):
         for kind, value in items:
-            if _has(zone, kind, value, True) != wanted:
+            if has(zone, kind, value, True) != wanted:
                 verb = "add" if wanted else "remove"
                 args = ["--permanent", f"--zone={zone}", f"--{verb}-{kind}={value}"]
                 _cmd(*args)
                 changed.append((verb, kind, value))
-            elif _has(zone, kind, value, False) != wanted:
+            elif has(zone, kind, value, False) != wanted:
                 behind = True       # permanent already, but not loaded (an earlier run stopped)
     if changed or behind:
         _cmd("--reload")

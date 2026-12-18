@@ -117,8 +117,8 @@ class PackageTest(unittest.TestCase):
         cls.spec = read("rpm", "agentbox.spec")
 
     def test_the_package_brings_the_units_setup_enables(self):
-        """The Control Room, the command helper and its socket, the rules of the VM networks, the
-        Alert watch, the expiry timer, the timer of the Container image cleanup and the drop-in of
+        """The Control Room, the command helper and its socket, both tables' rules, the Alert
+        watch, the expiry timer, the timer of the Container image cleanup and the drop-in of
         the Activity journal's sockets; agentbox setup enables the units (libvirt-guests is
         libvirt's own). The Control Room's address and port come from the Host setup instead of
         its unit (agentbox setup), so the package's unit binds nothing on its own."""
@@ -127,9 +127,10 @@ class PackageTest(unittest.TestCase):
                                    "agentbox-allowlist-expire.service", "agentbox-allowlist-expire.timer",
                                    "agentbox-command.service", "agentbox-command.socket",
                                    "agentbox-container-image-cleanup.service", "agentbox-container-image-cleanup.timer",
-                                   "agentbox-journal.conf", "agentbox-vmnet.service", "agentbox-web.service"])
+                                   "agentbox-journal.conf", "agentbox-ports.service",
+                                   "agentbox-vmnet.service", "agentbox-web.service"])
         self.assertLessEqual({host_units.EXPIRY_TIMER, host_units.CONTAINER_IMAGE_CLEANUP_TIMER, host_units.ALERT_WATCH,
-                              host_units.VMNET, host_units.WEB, host_units.COMMAND_HELPER,
+                              host_units.VMNET, host_units.PORTS, host_units.WEB, host_units.COMMAND_HELPER,
                               host_units.COMMAND_HELPER_SOCKET}, set(shipped))
         self.assertNotIn("AGENTBOX_WEB_BIND", read("rpm", "units", host_units.WEB))
         # all of them installed, the journald drop-in where systemd looks for it
@@ -140,6 +141,23 @@ class PackageTest(unittest.TestCase):
         vmnet = meaningful(read("rpm", "units", host_units.VMNET))
         self.assertIn(f"ExecStart=/usr/sbin/nft -f {generate.VM_RULES}", vmnet)
         self.assertIn("ExecStop=/usr/sbin/nft delete table inet agentbox_vm", vmnet)
+        # the Own table: loaded at boot before every port socket, deliberately never deleted
+        ports = meaningful(read("rpm", "units", host_units.PORTS))
+        self.assertEqual([line for line in ports if line.startswith(("ExecStart=", "ExecReload=", "ExecStop="))],
+                         [f"ExecStart=/usr/sbin/nft -f {generate.PORT_RULES}",
+                          f"ExecReload=/usr/sbin/nft -f {generate.PORT_RULES}"])
+        for line in ("DefaultDependencies=no", "After=local-fs.target", "Before=sockets.target",
+                     "WantedBy=sockets.target", "Type=oneshot", "RemainAfterExit=yes"):
+            self.assertIn(line, ports)
+        web = meaningful(read("rpm", "units", host_units.WEB))
+        self.assertIn(f"Requires={host_units.PORTS}", web)
+        self.assertIn(f"After={host_units.PORTS}", web)
+
+    @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze is not installed")
+    def test_the_shipped_units_pass_systemd_analyze_verify(self):
+        units = sorted(os.path.join(UNITS, name) for name in os.listdir(UNITS) if name != "agentbox-journal.conf")
+        r = subprocess.run(["systemd-analyze", "verify", *units], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_the_spec_lists_the_units_host_units_names_shipped(self):
         """agentbox/host_units.py names every unit of the package: rpm/units holds them (beside the
@@ -159,7 +177,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r"^%\{_unitdir\}/(agentbox-\S+)$", spec_sections(self.spec, ("files",)),
                                            re.MULTILINE)), shipped)
         started_by_timers = {t.replace(".timer", ".service") for t in shipped if t.endswith(".timer")}
-        running = sorted(set(shipped) - {host_units.VMNET} - started_by_timers)
+        running = sorted(set(shipped) - {host_units.VMNET, host_units.PORTS} - started_by_timers)
         scriptlets = spec_sections(self.spec, SCRIPTLETS)
         for macro, units in (("systemd_preun", running),
                              ("systemd_postun_with_restart", sorted(set(running) - {host_units.COMMAND_HELPER_SOCKET}))):
@@ -672,7 +690,7 @@ class InstalledSetupTest(unittest.TestCase):
     # the units setup enables itself (agentbox/hoststeps.py, agentbox/setup.py)
     ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-command.socket",
                "agentbox-container-image-cleanup.timer",
-               "agentbox-vmnet.service", "agentbox-web.service",
+               "agentbox-vmnet.service", "agentbox-ports.service", "agentbox-web.service",
                "libvirt-guests.service"]
     WATCHED = ("/etc", "/var/lib/agentbox", "/var/lib/systemd")
     JOURNAL = "/run/systemd/journal.agentbox"
@@ -683,7 +701,8 @@ class InstalledSetupTest(unittest.TestCase):
         cls.fakes = tempfile.mkdtemp()
         os.makedirs(os.path.join(cls.fakes, "bin"))
         for name, program in (("systemctl", "fake_systemctl.py"), ("firewall-cmd", "fake_firewall_cmd.py"),
-                              ("virsh", "fake_virsh.py")):
+                              ("virsh", "fake_virsh.py"), ("nft", "fake_nft.py"), ("ufw", "fake_ufw.py"),
+                              ("firewall-offline-cmd", "fake_firewall_offline_cmd.py"), ("ip", "fake_ip.py")):
             path = os.path.join(cls.fakes, "bin", name)
             with open(path, "w") as f:
                 f.write(f'#!/bin/sh\nexec python3 -B "{os.path.join(REPO, "tests", program)}" "$@"\n')
@@ -699,7 +718,8 @@ class InstalledSetupTest(unittest.TestCase):
             os.chmod(os.path.join(cls.JOURNAL, name), 0o666)
             os.chown(os.path.join(cls.JOURNAL, name), 0, grp.getgrnam("systemd-journal").gr_gid)
         # a new Host: no VMs in libvirt
-        cls.scenario(vms={"work": {"defined": False}, "priv": {"defined": False}})
+        cls.scenario(vms={"work": {"defined": False}, "priv": {"defined": False}},
+                     systemctl_active=["firewalld.service"])
         cls.first = cls.setup("--password-stdin", "--cert-name", "rpm-test", stdin="a password of twenty characters\n")
         cls.first_calls = cls.calls()
         # what the first run started runs, and the first Feeds are there
@@ -787,7 +807,7 @@ class InstalledSetupTest(unittest.TestCase):
         self.assertFalse(os.path.lexists("/etc/agentbox/build.conf"))
         with open("/etc/sysconfig/libvirt-guests") as f:
             self.assertIn("ON_BOOT=ignore\n", f.read())
-        for path in ("/etc/sysconfig/libvirt-guests", "/etc/agentbox/vm-input.nft"):
+        for path in ("/etc/sysconfig/libvirt-guests", "/etc/agentbox/vm-input.nft", "/etc/agentbox/ports.nft"):
             self.assertOwned(path, "root", "root", 0o644)
         # the units regenerate wrote name the package's programs
         for name in os.listdir("/etc/systemd/system"):
@@ -812,7 +832,8 @@ class InstalledSetupTest(unittest.TestCase):
         changing = [c for c in self.calls()
                     if (c["cmd"] == "firewall-cmd" and any(a.startswith(("--add-", "--remove-")) or a == "--reload"
                                                            for a in c["argv"]))
-                    or (c["cmd"] == "systemctl" and c["argv"][0] not in ("is-enabled", "is-active", "enable"))
+                    or (c["cmd"] == "systemctl" and c["argv"][0] not in ("is-enabled", "is-active", "enable")
+                        and c["argv"] != ["reload-or-restart", "agentbox-ports.service"])
                     or (c["cmd"] == "systemctl" and c["argv"][0] == "enable" and set(c["argv"]) & set(self.ENABLED))]
         self.assertEqual(changing, [])
 

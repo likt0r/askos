@@ -59,6 +59,11 @@ class SettingsTest(VmsTest):
     def unit(self, name):
         return self.read("etc/systemd/system/" + name)
 
+    def changes(self):
+        """What systemctl was asked to change, besides enabling and the mandatory Own-table reload."""
+        return [c for c in self.systemctl() if c[0] not in ("enable", "is-active")
+                and c != ["reload-or-restart", "agentbox-ports.service"]]
+
 
 class ShowTest(SettingsTest):
     def test_without_a_file_every_setting_has_its_default(self):
@@ -190,7 +195,7 @@ class AutoUpdateTest(SettingsTest):
         self.ok("regenerate")
         self.forget_calls()
         self.ok("set-settings", "auto_update=false")
-        self.assertEqual([c for c in self.systemctl() if c[0] != "enable"], [])
+        self.assertEqual(self.changes(), [])
 
 
 class BuildVmTest(SettingsTest):
@@ -198,6 +203,7 @@ class BuildVmTest(SettingsTest):
     (test_control_room_commands.py), which agentbox status then says."""
 
     def test_on_by_default_and_off_from_the_next_build(self):
+        self.scenario(systemctl_active=[])
         info = json.loads(self.ok("settings", "--json"))["settings"]["build_vm"]
         self.assertEqual((info["value"], info["default"], info["allowed"], info["applies_later"]),
                          (True, True, "true or false", "from the next Build"))
@@ -406,10 +412,6 @@ class TimerTest(SettingsTest):
         self.assertEqual(self.changes(), [["stop", "agentbox-maintenance.timer"], ["daemon-reload"],
                                           ["start", "agentbox-maintenance.timer"]])
 
-    def changes(self):
-        """What systemctl was asked for besides enabling."""
-        return [c for c in self.systemctl() if c[0] != "enable"]
-
     def test_one_reload_for_every_changed_unit(self):
         self.ok("regenerate")
         self.forget_calls()
@@ -470,7 +472,7 @@ class TimerTest(SettingsTest):
         # the rebuild day needs no unit: the window reads it when it runs
         self.forget_calls()
         self.ok("set-settings", "rebuild_day=fri")
-        self.assertEqual([c for c in self.systemctl() if c[0] != "enable"], [])
+        self.assertEqual(self.changes(), [])
 
     def test_a_changed_rebuild_day_is_recorded_for_the_maintenance_window(self):
         # the window takes a rebuild_day for a missed one only after the change (maintenance.rebuild_due)
@@ -488,7 +490,7 @@ class TimerTest(SettingsTest):
         self.ok("regenerate")
         self.forget_calls()
         self.ok("regenerate")
-        self.assertEqual([c for c in self.systemctl() if c[0] != "enable"], [])
+        self.assertEqual(self.changes(), [])
 
     def test_a_failed_restart_is_retried_by_the_next_regenerate(self):
         self.ok("regenerate")

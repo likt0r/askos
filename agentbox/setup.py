@@ -9,10 +9,11 @@ is none, does the Host steps (hoststeps.py) and starts the Control Room.
   agentbox setup [--json]            on a Host set up already: the Host steps only
 
 Local-only (the default): the Control Room, the Orca ports and the SSH ports are reachable
-only from the Host itself and no firewall rule is added for any network. Network mode: they
-are also reachable from the named home network, and only from it: the firewall accepts that
-network on the Control Room's, the Orca and the SSH ports and rejects everything else on them
-(firewall.py).
+only from the Host itself, and the Own table has no rule for any other network. Network
+mode: they are also reachable from the named home network, and only from it: the Own table
+accepts that network on each recorded or noted setup's Control Room port, the Orca and the
+SSH ports, and rejects everything else on them (generate.py). The Host firewall is told to
+match, and about the VM bridges' ports, by the Adapter (host_firewall.py).
 
 The owner user (--owner-user, else the user who ran sudo) is stored in the Host setup: they
 go into the group libvirt. It has to be a person's account, and setup refuses to run through
@@ -45,7 +46,7 @@ import sys
 import tempfile
 from getpass import getpass
 
-from . import firewall, footprint, generate, host_units, hoststeps, hostsetup, paths, programs, state_files
+from . import footprint, generate, host_firewall, host_units, hoststeps, hostsetup, paths, programs, state_files
 from .commands import Result, declare
 from .errors import Fail, die
 
@@ -171,47 +172,48 @@ def _fingerprint():
     return r.stdout.strip().partition("=")[2] or None
 
 
-# the home-network rules a run of setup added, or found in the Host setup it replaces, until
-# the last step (_take_back) leaves only those the recorded Host setup needs
-NOTED = os.path.join(paths.STATE, "pending", "home-network-rules.json")
+# Host setups and Adapter openings a run must keep until its last step. The module owns the
+# file's current and legacy formats; setup owns the transaction around it.
+NOTED = host_firewall.NOTED
 
 
-def _noted():
-    rules = state_files.read_json(NOTED)
-    return [r for r in rules if isinstance(r, str)] if isinstance(rules, list) else []
+def _noted_setup(setup):
+    if setup is None:
+        return None
+    return {key: setup.get(key) for key in ("mode", "web_port", "home_network")}
 
 
-def _note(rules):
-    if rules:
-        state_files.directory(os.path.dirname(NOTED), 0o700, only_new=True)
-        state_files.write_json(NOTED, rules, 0o600)
-    else:
-        state_files.remove(NOTED)
-
-
-def _flat(setup):
-    return [r for rules in firewall.home_network_rules(setup) for r in rules] if setup else []
+def _host_firewall():
+    """Report the Adapter's detection and open the VM services on their bridges."""
+    found = host_firewall.detect()
+    return [host_firewall.describe_detection(found)] + host_firewall.vm_ports(found=found)
 
 
 def _firewall(new, old):
-    """Add the rules of `new` (a Host setup), before any port listens on every address. Every
-    rule it adds and every rule of `old` that `new` does not have is noted first (NOTED), so
-    _take_back can take back what the recorded Host setup does not need, also when this run
-    stops before `new` is recorded. Nothing is called when there is nothing to add."""
-    add, drop = _flat(new), _flat(old)
-    noted = _noted()
-    wanted = list(dict.fromkeys(noted + [r for r in add if r not in drop] + [r for r in drop if r not in add]))
-    if wanted != noted:
-        _note(wanted)
-    if not add:
-        return []
-    changed = firewall.ensure(firewall.default_zone(), add=[("rich-rule", r) for r in add])
-    # a rule that was there already is not agentbox's to take back
-    added = {value for _, _, value in changed}
-    kept = [r for r in wanted if r in noted or r in drop or r in added]
-    if kept != wanted:
-        _note(kept)
-    return [f"{len(changed)} rules added"] if changed else []
+    """Note both Host setups and the Adapter openings, load the Own table, then open.
+
+    A new or replaced setup survives an interrupted run in NOTED, so regenerate and reboot
+    keep both layers until _take_back. An opening that already existed and was neither noted
+    nor part of the replaced setup is not claimed as Agent Box's own.
+    """
+    found = host_firewall.detect()
+    add = host_firewall.plan_home_network(new, found=found)
+    drop = host_firewall.plan_home_network(old, found=found) if old else []
+    previous = host_firewall.read_noted()
+    candidates = [item for item in add if item not in drop] + [item for item in drop if item not in add]
+    noted = host_firewall.note(
+        setups=[s for s in (_noted_setup(new), _noted_setup(old)) if s and s["mode"] == hostsetup.NETWORK],
+        openings=candidates)
+    generate.load_port_rules(new)
+    added = host_firewall.apply(add, found=found)
+    kept = [item for item in noted["openings"]
+            if item in previous["openings"] or item in drop or item in added]
+    if kept != noted["openings"]:
+        host_firewall.write_noted({"setups": noted["setups"], "openings": kept})
+    said = [host_firewall.describe_detection(found)]
+    if added:
+        said.append(f"{len(added)} Host firewall openings added")
+    return said
 
 
 def _still_listening():
@@ -223,16 +225,21 @@ def _still_listening():
 
 
 def _take_back():
-    """The firewall reconciled with the recorded Host setup, once regenerate moved the Orca and
-    SSH port sockets and the Control Room was restarted onto it: every noted rule (NOTED) it
-    does not need is removed. Without any rule needed (Local-only) none goes while a VM being
-    deleted may still listen on every address."""
-    needed = _flat(hostsetup.load())
-    rules = [r for r in _noted() if r not in needed]
-    if not rules:
-        state_files.remove(NOTED)
-        return []
-    if not needed:
+    """Take back the old Adapter openings, then contract the Own table, then clear NOTED.
+
+    This is deliberately last, after every listener moved. In Local-only the existing guard
+    keeps Network mode's rules while a half-deleted VM may still have a wildcard listener.
+    Each opening is removed from the firewall and zone named by its noted item.
+    """
+    recorded = hostsetup.load()
+    noted = host_firewall.read_noted()
+    found = host_firewall.detect()
+    if found["problems"]:
+        return [host_firewall.describe_detection(found) + "; noted rules stay"]
+    needed = host_firewall.plan_home_network(recorded, found=found)
+    stale = [item for item in noted["openings"] if item not in needed]
+    old_network = any(s.get("mode") == hostsetup.NETWORK for s in noted["setups"])
+    if recorded["mode"] == hostsetup.LOCAL and (stale or old_network):
         with state_files.locked(paths.REGISTRY):
             names = _still_listening()
         if names:
@@ -240,11 +247,13 @@ def _take_back():
             one = len(names) == 1
             die(f"the rules of Network mode stay while {', '.join(names)} {'is' if one else 'are'} being deleted: "
                 f"{'its' if one else 'their'} Orca and SSH ports may still listen on every address. Finish the "
-                f"delete with {finish}",
-                error="action_failed", vms=names)
-    changed = firewall.ensure(firewall.default_zone(), remove=[("rich-rule", r) for r in rules])
-    state_files.remove(NOTED)
-    return [f"{len(changed)} rules removed"] if changed else []
+                f"delete with {finish}", error="action_failed", vms=names)
+    changed = host_firewall.take_back(stale)
+    own = generate.load_port_rules(recorded, noted=())
+    host_firewall.write_noted({"setups": [], "openings": []})
+    if own:
+        changed.append("Own table taken back to the recorded Host setup")
+    return changed
 
 
 def _sudo_user():
@@ -355,9 +364,9 @@ def setup(parsed, say):
     steps.run("Directories", hoststeps.directories)
     steps.run("Groups", hoststeps.groups, owner)
     steps.run("Lists", hoststeps.seed_lists, steps.warn)
-    # the VM networks closed before regenerate (below) can bring up a VM
-    steps.run("Firewall zone libvirt", hoststeps.libvirt_zone)
-    steps.run("Network rules of the VMs", hoststeps.vm_rules)
+    # the Host firewall told, and both own rule files loaded, before regenerate can open a port
+    steps.run("Host firewall", _host_firewall)
+    steps.run("Network and port rules", hoststeps.vm_rules)
     steps.run("libvirt-guests", hoststeps.libvirt_guests)
     steps.run("Expiry of Temporary allowlist entries", hoststeps.expiry_timer)
     steps.run("Container image cleanup", hoststeps.container_image_cleanup_timer)

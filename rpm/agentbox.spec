@@ -134,7 +134,7 @@ find %{buildroot}%{_datadir}/agentbox -type f ! -perm /111 -exec chmod 0644 {} +
 # regenerate writes the others to /etc
 install -d -m 0755 %{buildroot}%{_unitdir}/systemd-journald@agentbox.socket.d
 install -m 0644 rpm/units/agentbox-web.service rpm/units/agentbox-command.socket \
-    rpm/units/agentbox-command.service rpm/units/agentbox-vmnet.service \
+    rpm/units/agentbox-command.service rpm/units/agentbox-vmnet.service rpm/units/agentbox-ports.service \
     rpm/units/agentbox-allowlist-expire.service rpm/units/agentbox-allowlist-expire.timer \
     rpm/units/agentbox-container-image-cleanup.service rpm/units/agentbox-container-image-cleanup.timer \
     rpm/units/agentbox-alert-watch.service \
@@ -183,8 +183,9 @@ fi
 
 %preun
 # removal only: stop and disable the Control Room, the command helper and its socket, the Alert
-# watch, the expiry timer and the timer of the Container image cleanup. agentbox-vmnet stays:
-# its rules keep the VM networks closed until the Host restarts.
+# watch, the expiry timer and the timer of the Container image cleanup. agentbox-vmnet and
+# agentbox-ports stay: their rules keep the VM networks and Host-access ports closed until the
+# Host restarts.
 %systemd_preun agentbox-web.service agentbox-command.socket agentbox-command.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
 # removal only: the units agentbox regenerate wrote to /etc/systemd/system run programs of
 # this package: per VM the proxy, the token service, its Anthropic route, the Orca port and its SSH port, and the Maintenance
@@ -231,6 +232,7 @@ fi
 %{_unitdir}/agentbox-command.socket
 %{_unitdir}/agentbox-command.service
 %{_unitdir}/agentbox-vmnet.service
+%{_unitdir}/agentbox-ports.service
 %{_unitdir}/agentbox-allowlist-expire.service
 %{_unitdir}/agentbox-allowlist-expire.timer
 %{_unitdir}/agentbox-container-image-cleanup.service
