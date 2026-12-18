@@ -1,6 +1,6 @@
 # Agent Box's own nft rules carry every port rule; an Adapter tells the Host firewall
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. The owner confirmed five of them on 2026-12-18: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309 with a CI job against real firewalls. Not implemented; the work is tracked in #309.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. The owner confirmed five of them on 2026-12-18: the names, the firewalld zone, the update path, `Requires: firewalld`, and the ufw side in #309 with a CI job against real firewalls. Implemented in #309.
 
 ## Context
 

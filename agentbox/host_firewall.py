@@ -239,6 +239,8 @@ def _clean_opening(raw):
 
 
 def _clean_setup(raw):
+    """A noted Host setup with what of it makes sense. A Network-mode one is kept with a field
+    that does not as None: port_rules still closes the ports for it, with no accept."""
     if not isinstance(raw, dict) or not any(k in raw for k in _SETUP_FIELDS):
         return None
     setup = {}
@@ -246,16 +248,25 @@ def _clean_setup(raw):
         if raw["mode"] not in (hostsetup.LOCAL, hostsetup.NETWORK):
             return None
         setup["mode"] = raw["mode"]
+    keep = setup.get("mode") == hostsetup.NETWORK
+
+    def bad(field):
+        setup[field] = None
+        return keep
+
     if "bind" in raw:
         try:
             setup["bind"] = str(ipaddress.IPv4Address(raw["bind"]))
         except (ipaddress.AddressValueError, ValueError, TypeError):
-            return None
+            if not bad("bind"):
+                return None
     if "web_port" in raw:
         port = raw["web_port"]
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-            return None
-        setup["web_port"] = port
+            if not bad("web_port"):
+                return None
+        else:
+            setup["web_port"] = port
     if "home_network" in raw:
         network = raw["home_network"]
         if network is None:
@@ -264,7 +275,8 @@ def _clean_setup(raw):
             try:
                 setup["home_network"] = str(ipaddress.IPv4Network(network, strict=True))
             except (ValueError, TypeError):
-                return None
+                if not bad("home_network"):
+                    return None
     return setup
 
 
@@ -517,10 +529,11 @@ def _remove_ufw(items):
     for item in items:
         argv = ["ufw", "delete", *_ufw_words(item["rule"])]
         r = _run(argv, ok=None)
-        if r.returncode == 0:
-            changed.append(item)
-        elif "non-existent" not in (r.stdout + r.stderr).lower():
+        if "non-existent" in (r.stdout + r.stderr).lower():     # ufw says so, with exit 0 or 1
+            continue
+        if r.returncode:
             programs.fail(r, " ".join(argv), program="ufw")
+        changed.append(item)
     return changed
 
 

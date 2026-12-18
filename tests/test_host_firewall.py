@@ -488,11 +488,22 @@ class NotedTest(AdapterTest):
                 noted = host_firewall.read_noted()
                 self.assertIsInstance(noted, dict)
                 if isinstance(raw, dict) and isinstance(raw.get("openings"), list):
-                    self.assertEqual(noted["setups"], [{"mode": "network", "web_port": 8800}])
+                    # a Network-mode setup keeps its mode with a field that makes no sense as None
+                    self.assertEqual(noted["setups"], [{"mode": "network", "web_port": 8800},
+                                                       {"mode": "network", "web_port": None}])
                     self.assertEqual(noted["openings"], [
                         {"firewall": "firewalld", "zone": "work", "rule": "ok"}])
                 else:
                     self.assertEqual(noted, {"setups": [], "openings": []})
+
+    def test_a_damaged_network_mode_note_still_closes_the_ports(self):
+        from agentbox import generate
+        self.write_noted_raw({"setups": [{"mode": "network", "web_port": "abc", "home_network": "10.0.0.0/24"},
+                                         {"mode": "network", "web_port": 9443, "home_network": "not a net"}]})
+        text = generate.port_rules(LOCAL, noted=host_firewall.read_noted()["setups"])
+        self.assertIn("tcp dport { 9443, 6768-7054, 16768, 2201-2454 } jump ports", text)
+        self.assertNotIn("saddr", text)
+        self.assertIn("    reject\n", text)
 
     def test_new_object_round_trip_deduplicates_and_uses_private_modes(self):
         noted = {"setups": [NETWORK, NETWORK],
@@ -564,6 +575,8 @@ class TakeBackTest(AdapterTest):
         self.assertEqual(len(host_firewall.take_back([{"firewall": "ufw", "rule": rule}])), 1)
         self.assertEqual(self.state("ufw")["rules"], [])
         self.assertEqual([r["argv"][:2] for r in self.calls("ufw")], [["delete", "allow"]])
+        # a rule that is gone already is not reported as taken back (ufw says so with exit 0)
+        self.assertEqual(host_firewall.take_back([{"firewall": "ufw", "rule": rule}]), [])
 
     def test_take_back_does_not_depend_on_current_unknown_detection(self):
         rule = "allow in on abox-+ to any port 53 proto udp comment 'Agent Box VM ports'"

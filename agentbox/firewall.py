@@ -28,10 +28,6 @@ def _cmd(*args, ok=(0,)):
     return programs.run(["firewall-cmd", *args], 120, ok=ok)
 
 
-def default_zone():
-    return _cmd("--get-default-zone").stdout.strip() or "public"
-
-
 def has(zone, kind, value, permanent):
     """Whether the zone has it, permanently or in the running firewall. firewall-cmd answers
     0 (yes) or 1 (no); anything else (no such zone, firewalld not running) stops."""
@@ -79,14 +75,3 @@ def ssh_rules(setup):
     if setup["mode"] != hostsetup.NETWORK:
         return [], []
     return _rich(setup, (SSH_PORTS,), (SSH_PORTS,))
-
-
-def ssh_ports(setup):
-    """The SSH ports' rules of a Host setup in the default zone, before an SSH port may listen
-    on every address: in Network mode they are added where missing, in Local-only nothing is
-    called. How many it added."""
-    accept, reject = ssh_rules(setup)
-    if not accept:
-        return 0
-    changed = ensure(default_zone(), add=[("rich-rule", r) for r in accept + reject])
-    return len(changed)

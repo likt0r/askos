@@ -83,8 +83,8 @@ with open(os.path.join(DIR, "ufw.lock"), "a") as lock:
     rule = shlex.join(words)
     if deleting:
         if rule not in state["rules"]:
-            print("Could not delete non-existent rule", file=sys.stderr)
-            sys.exit(1)
+            print("Could not delete non-existent rule")       # as ufw says it: exit 0
+            sys.exit(0)
         state["rules"].remove(rule)
         save(state)
         print("Rule deleted")
