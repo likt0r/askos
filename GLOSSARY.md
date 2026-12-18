@@ -114,12 +114,12 @@ _Avoid_: LAN mode, remote mode, server mode
 The firewall the Host's owner runs on the Host: firewalld, ufw or none. It is the owner's choice, not part of Agent Box, and it can only add drops to what Agent Box's own nft rules accept ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
 _Avoid_: system firewall, OS firewall
 
-**Adapter** (of the host firewall):
-The part of Agent Box that tells the active host firewall to let the ports through that Agent Box's own rules accept: the VMs' ports on the VM bridges, and in Network mode the Control Room's, Orca and SSH ports from the home network only. It never carries a security rule of its own ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
+**Adapter** (of the Host firewall):
+The part of Agent Box that tells the active Host firewall to let the ports through that Agent Box's own rules accept: the VMs' ports on the VM bridges, and in Network mode the Control Room's, Orca and SSH ports from the home network only. It never carries a security rule of its own ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
 _Avoid_: firewall backend, firewall driver
 
 **Own table**:
-Agent Box's nft table of the Control Room's, Orca and SSH ports (`inet agentbox_ports`, as proposed): loopback and the home network accepted, everything else rejected; empty in Local-only. Decided in [ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) and built by #309; until then firewalld's rich rules keep these ports. Not the VM networks' table (`inet agentbox_vm`).
+Agent Box's nft table of the Control Room's, Orca and SSH ports, `inet agentbox_ports`: loopback and the home network accepted, everything else rejected; empty in Local-only ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)). Not the VM networks' table (`inet agentbox_vm`).
 _Avoid_: port firewall, Network-mode rules
 
 ## VM lifecycle

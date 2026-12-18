@@ -11,7 +11,7 @@ Until 0.5.1 a VM reached the internet through an explicit HTTPS proxy: `CONNECT 
 - **The log** keeps its lines (`ALLOWED`, `BLOCKED`, `ALERT`, `CLOSED`, `ERROR`), so Activity, the Control Room, `agentbox watch` and the detection self-test work as before; the self-test sends ClientHellos. The reasons `not a TLS handshake` and `no server name` have the codes `not-tls` and `no-server-name`.
 - **Tunnels** are closed as [ADR 0005](0005-ending-access-closes-only-disallowed-tunnels.md) says; nothing changes there.
 
-_Amended by [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) (2026-12-18, #309):_ it is decided that an adapter will tell whatever host firewall is active about the ports a VM reaches on the Host; #309 implements it. The firewalld zone `libvirt` will then be where the adapter opens them while firewalld is active. With ufw the adapter will open them on the VM bridges (`abox-+`), and with no host firewall it will open nothing. Agent Box's own nftables rules keep the VM networks as before.
+_Amended by [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) (2026-12-18, #309):_ it is decided that an Adapter will tell whatever Host firewall is active about the ports a VM reaches on the Host; #309 implements it. The firewalld zone `libvirt` will then be where the Adapter opens them while firewalld is active. With ufw the Adapter will open them on the VM bridges (`abox-+`), and with no Host firewall it will open nothing. Agent Box's own nftables rules keep the VM networks as before.
 
 ## Why not filter DNS alone
 
