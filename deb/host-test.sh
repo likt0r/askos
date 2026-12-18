@@ -7,7 +7,7 @@
 # and Network mode's rules from a home network and from outside it. Every command and its
 # output go to the log.
 #
-#   deb/host-test.sh [options] <agentbox_*.deb>
+#   deb/host-test.sh --throwaway-vm [options] <agentbox_*.deb>
 #
 # It changes the machine it runs on (it is the Host under test), so it refuses anything but
 # a root shell on a Ubuntu 26.04 VM with /dev/kvm: run it on a throwaway VM with nested KVM,
@@ -34,6 +34,7 @@ STATE=/var/lib/agentbox-host-test
 DIRECT_IP=1.1.1.1
 RESUME=0
 NO_REBOOT=0
+THROWAWAY=0
 DEB=
 RUNID=
 
@@ -42,7 +43,9 @@ TEEING=0            # 1 once standard output and error go through tee into the l
 DONE=0              # 1 once the run ended with its result
 STOPPING_FOR=       # reboot or poweroff while the Host goes down for it
 PROBE_PID=          # the Network-mode probe listener, while it runs
-UFW_OFF_BY_US=0     # 1 while Network mode has ufw off for the Own-table-alone check
+UFW_OFF_BY_US=0     # 1 while ufw is off for a check (the drop-in's, Network mode's Own table alone)
+FLUSHED=0           # 1 once nftables.service flushed ufw's and libvirt's rules (a boot restores them)
+NETWORK_MODE_ON=0   # 1 while the Host is in Network mode for step 10
 MARKER=.agentbox-host-test      # in every state directory this script made
 POLL=10             # seconds between looks at a running Base Build
 BUILD_LIMIT=$((6 * 3600 + 300)) # agentbox-build@.service's RuntimeMaxSec, and a little
@@ -50,10 +53,14 @@ UNIT=agentbox-build@base.service
 RESUME_UNIT=agentbox-host-test-resume.service
 UNIT_DIR=/etc/systemd/system    # where the resume unit goes (the tests point it elsewhere)
 PROC=/proc                      # the tests point it at a tree of their own
+OS_RELEASE=/etc/os-release      # the guards' facts, also pointed elsewhere by the tests
+KVM_DEV=/dev/kvm
+SYSTEMD_RUN=/run/systemd/system
+HOST_JSON=/etc/agentbox/host.json
 
 usage() {
     cat <<'USAGE'
-Usage: deb/host-test.sh [options] <agentbox_*.deb>
+Usage: deb/host-test.sh --throwaway-vm [options] <agentbox_*.deb>
 
 Checks a whole Ubuntu 26.04 Host by hand: installs the .deb and runs every step a
 container cannot (setup with ufw inactive and active, a Base Build in build VMs, a VM
@@ -65,6 +72,8 @@ the log, /var/lib/agentbox-host-test/host-test.log. Run it inside tmux: the Base
 alone takes about 30 minutes.
 
 Options:
+  --throwaway-vm        required for a new run: confirms this VM is a throwaway one, since
+                        the run enables ufw, flushes the firewall, reboots and powers it off
   --resume              continue a run that rebooted or powered off (the unit passes this)
   --state DIR           where the run's state and log go (default /var/lib/agentbox-host-test);
                         an absolute path that does not exist yet, or a state directory of an
@@ -96,6 +105,7 @@ parse_args() {
             --bind) [ $# -ge 2 ] || { echo "--bind needs an address" >&2; exit 2; }; BIND=$2; shift ;;
             --direct-ip) [ $# -ge 2 ] || { echo "--direct-ip needs an address" >&2; exit 2; }; DIRECT_IP=$2; shift ;;
             --no-reboot) NO_REBOOT=1 ;;
+            --throwaway-vm) THROWAWAY=1 ;;
             -h|--help) usage; exit 0 ;;
             -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
             *) [ -z "$DEB" ] || { echo "give one .deb, not $DEB and $1" >&2; exit 2; }; DEB=$1 ;;
@@ -143,6 +153,18 @@ on_exit() {
         log "host-test: FAILED (exit $rc); the log is $LOG"
         if [ -n "$LOG" ] && ! grep -q '^failed' "$STATE/result" 2>/dev/null; then
             printf 'failed: exit %s\n' "$rc" > "$STATE/result" 2>/dev/null || :
+        fi
+        if [ -f "$STATE/phase" ] || [ -f "$UNIT_DIR/$RESUME_UNIT" ]; then
+            log "the run ends here: $RESUME_UNIT and the phase go, so no boot continues it"
+            forget_resume_unit
+            rm -f "$STATE/phase"
+        fi
+        netns_cleanup
+        if [ "$NETWORK_MODE_ON" = 1 ]; then
+            log "the Host is left in Network mode: sudo agentbox setup --mode local --owner-user $OWNER --force puts it back"
+        fi
+        if [ "$FLUSHED" = 1 ]; then
+            log "nftables.service flushed ufw's and libvirt's rules in this boot: reboot the VM to have them back"
         fi
     fi
 }
@@ -297,6 +319,15 @@ check_state_dir() {
     case "$STATE/" in
         */./*|*/../*|*//*) fail "--state: no '.', '..' or empty parts in '$STATE'" ;;
     esac
+    case $STATE in
+        /etc/agentbox|/etc/agentbox/*|/var/lib/agentbox|/var/lib/agentbox/*)
+            fail "--state: not inside Agent Box's own directories: $STATE" ;;
+    esac
+    local parent
+    parent=$(dirname -- "$STATE")
+    if [ ! -d "$parent" ] || [ "$(readlink -f -- "$parent")" != "$parent" ]; then
+        fail "--state: its parent directory $parent must exist and its path hold no symlink"
+    fi
     if [ -e "$STATE" ] || [ -L "$STATE" ]; then
         if [ -L "$STATE" ] || [ ! -d "$STATE" ] || [ ! -f "$STATE/$MARKER" ]; then
             fail "--state $STATE exists and is no state directory of this script (no $MARKER in it): give a path that does not exist yet; nothing was changed"
@@ -304,7 +335,6 @@ check_state_dir() {
     elif [ "$RESUME" = 1 ]; then
         fail "--resume: there is no $STATE to continue from"
     else
-        mkdir -p -- "$(dirname -- "$STATE")"
         mkdir -m 0700 -- "$STATE"
         : > "$STATE/$MARKER"
     fi
@@ -314,16 +344,51 @@ check_state_dir() {
 
 guards() {    # root, Ubuntu 26.04, a VM with KVM; before anything is changed
     [ "$(id -u)" -eq 0 ] || fail "run it as root: it installs packages and changes the Host (sudo $0 ...)"
-    [ -r /etc/os-release ] || fail "no /etc/os-release: this script is for Ubuntu 26.04 LTS only"
+    [ -r "$OS_RELEASE" ] || fail "no $OS_RELEASE: this script is for Ubuntu 26.04 LTS only"
     local ID VERSION_ID PRETTY_NAME
-    # shellcheck disable=SC1091
-    . /etc/os-release
+    # shellcheck disable=SC1090
+    . "$OS_RELEASE"
     [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 26.04 ] || \
         fail "Ubuntu 26.04 LTS only, not ${PRETTY_NAME:-this system}"
-    [ -d /run/systemd/system ] || fail "systemd is not running"
+    [ -d "$SYSTEMD_RUN" ] || fail "systemd is not running"
     systemd-detect-virt --vm --quiet || \
         fail "not a VM (systemd-detect-virt says '$(systemd-detect-virt || true)'): this script changes the machine it runs on, so run it only on a throwaway Ubuntu 26.04 VM"
-    [ -e /dev/kvm ] || fail "no /dev/kvm: the VM needs nested KVM"
+    [ -e "$KVM_DEV" ] || fail "no $KVM_DEV: the VM needs nested KVM"
+}
+
+check_inputs() {    # --home-network, --bind and --direct-ip, before anything is changed
+    local problem
+    problem=$(python3 - "$HOME_NETWORK" "$BIND" "$DIRECT_IP" "$(ip -4 -o route show 2>/dev/null || :)" <<'PY'
+import ipaddress, sys
+try:
+    net = ipaddress.IPv4Network(sys.argv[1], strict=True)
+    bind = ipaddress.IPv4Address(sys.argv[2])
+    direct = ipaddress.IPv4Address(sys.argv[3])
+except ValueError as e:
+    sys.exit(f"--home-network, --bind or --direct-ip: {e}")
+if net.prefixlen > 27:
+    sys.exit(f"--home-network {net}: at most a /27, it needs the addresses .10 and .20")
+if bind not in net or bind in (net.network_address, net.broadcast_address, net.network_address + 20):
+    sys.exit(f"--bind {bind}: a host address in {net}, not its .20 (the home client's)")
+if not direct.is_global:
+    sys.exit(f"--direct-ip {direct}: a public address, which the Host itself reaches on 443")
+for other, what in (("198.51.100.0/24", "the outside namespace's network"),
+                    ("10.77.0.0/16", "Agent Box's VM and build networks")):
+    if net.overlaps(ipaddress.IPv4Network(other)):
+        sys.exit(f"--home-network {net} overlaps {other}, {what}")
+for line in sys.argv[4].splitlines():
+    dest = line.split()[0] if line.split() else "default"
+    if dest == "default":
+        continue
+    try:
+        route = ipaddress.IPv4Network(dest, strict=False)
+    except ValueError:
+        continue
+    if net.overlaps(route):
+        sys.exit(f"--home-network {net} overlaps this VM's route {line.strip()}: choose a network it does not use")
+PY
+) || fail "${problem:-the options could not be checked}"
+    [ -z "$problem" ] || fail "$problem"
 }
 
 resolve_owner() {    # --owner-user, else the sudo user, else uid 1000; kept in the config
@@ -393,6 +458,7 @@ log_versions() {
 
 step_install() {
     step_begin 1 "install the .deb from $DEB_FILE with apt"
+    log "the .deb: $(sha256sum "$DEB_FILE")"
     run env DEBIAN_FRONTEND=noninteractive apt-get -y -q update
     run env DEBIAN_FRONTEND=noninteractive apt-get -y -q install "$DEB_FILE"
     local status release shown
@@ -678,6 +744,8 @@ step_build_base() {
             grep -qxF "summary: $domain confined=yes rule=yes" "$STATE/apparmor-evidence.txt"
     done < "$STATE/seen-build-vms"
     kernel_denials_into denials "$started"
+    assert "the kernel log since the Build started can be read (so no denial in it means something)" \
+        bash -c 'journalctl -k -q --no-pager --since "@$1" | grep -q .' _ "$started"
     {
         echo
         echo "== AppArmor DENIED lines in the kernel log since the Build started:"
@@ -725,7 +793,8 @@ vm_capture() {    # vm_capture <variable> <shell script>: what the script prints
     # lines (motd, profile scripts) first.
     local _var=$1 _out _rc=0
     log "+ in $VM: $2"
-    _out=$(vm_exec "printf '<<<begin>>>\\n'; $2; printf '<<<end>>>\\n'") || _rc=$?
+    _out=$(vm_exec "printf '<<<begin>>>\\n'; $2
+_r=\$?; printf '<<<end>>>\\n'; exit \$_r") || _rc=$?
     if [ "$_rc" != 0 ]; then
         printf '%s\n' "$_out"
         fail "the command in $VM failed (exit $_rc): $2"
@@ -923,7 +992,7 @@ step_vm_checks() {
         printf '%s\n' "${denials:-  (none)}"
     } | tee -a "$STATE/apparmor-evidence.txt"
     assert_not_contains "AppArmor denied QEMU nothing under /var/lib/agentbox" "$denials" "/var/lib/agentbox/"
-    step_end 7 "agentbox import, its disk allowed by virt-aa-helper's listing"
+    step_end 7 "agentbox import, and no AppArmor denial under /var/lib/agentbox"
 }
 
 # --- QEMU's files group, units, the nftables.service drop-in ------------------------------------
@@ -1021,6 +1090,7 @@ step_nftables_dropin() {
     # A table of this run's own shows whether the operation flushed the ruleset; the second
     # restart and the stop flush it whatever the configuration (nftables.service's ExecStop),
     # so the check cannot pass with nothing flushed.
+    FLUSHED=1
     for op in restart restart reload stop; do
         run nft add table inet "$mark"
         run systemctl "$op" nftables.service
@@ -1034,8 +1104,10 @@ step_nftables_dropin() {
     done
     log "the flush took ufw's and libvirt's own rules too; ufw is enabled again to make its rules again"
     if ufw status | head -1 | grep -q 'Status: active'; then
+        UFW_OFF_BY_US=1
         run ufw --force disable
         run ufw --force enable
+        UFW_OFF_BY_US=0
         assert "ufw's rules are in the kernel again" bash -c 'iptables -S ufw-user-input >/dev/null'
     fi
     log "libvirt's network rules come back with the next boot (nothing before it needs them)"
@@ -1047,7 +1119,8 @@ step_nftables_dropin() {
 write_resume_unit() {    # the one-shot unit that runs this script again at the next boot
     # STATE holds only plain characters (check_state_dir), so nothing needs quoting. It runs
     # after the services the checks need, and is not ordered after multi-user.target, which
-    # it is wanted by (that would be an ordering cycle).
+    # it is wanted by (that would be an ordering cycle); Type=exec, so the boot does not wait
+    # for the whole continued run.
     cat > "$UNIT_DIR/$RESUME_UNIT" <<UNIT
 [Unit]
 Description=Agent Box host test: continue after the reboot or poweroff
@@ -1056,9 +1129,8 @@ After=network-online.target libvirtd.service libvirt-guests.service agentbox-vmn
 ConditionPathExists=$STATE/phase
 
 [Service]
-Type=oneshot
+Type=exec
 ExecStart=$SELF --resume --state $STATE
-TimeoutStartSec=infinity
 StandardOutput=journal+console
 StandardError=journal+console
 
@@ -1139,7 +1211,8 @@ step_reboot() {
     set_phase after-reboot
     write_resume_unit
     STOPPING_FOR=reboot
-    run systemctl reboot --no-block
+    log "+ systemctl reboot --no-block"
+    systemctl reboot --no-block || { STOPPING_FOR=; fail "systemctl reboot --no-block failed"; }
     sleep 600
     STOPPING_FOR=
     fail "the Host did not reboot (systemctl reboot --no-block returned, it is still up)"
@@ -1175,7 +1248,8 @@ step_shutdown() {
     set_phase after-shutdown
     write_resume_unit
     STOPPING_FOR=poweroff
-    run systemctl poweroff --no-block
+    log "+ systemctl poweroff --no-block"
+    systemctl poweroff --no-block || { STOPPING_FOR=; fail "systemctl poweroff --no-block failed"; }
     sleep 600
     STOPPING_FOR=
     fail "the Host did not power off (systemctl poweroff --no-block returned, it is still up)"
@@ -1265,6 +1339,7 @@ step_network_mode() {
     local curl_home=(ip netns exec "$NS_HOME" curl -ksS --connect-timeout 10 --max-time 15 -o /dev/null)
     local curl_out=(ip netns exec "$NS_OUT" curl -ksS --connect-timeout 10 --max-time 15 -o /dev/null)
 
+    NETWORK_MODE_ON=1
     run agentbox setup --mode network --bind "$BIND" --home-network "$HOME_NETWORK" \
         --web-port "$port" --owner-user "$OWNER" --force
     wait_until "agentbox-web answers on https://$BIND:$port/" 60 \
@@ -1279,12 +1354,6 @@ step_network_mode() {
     log "--- ufw in Network mode"
     ufw status verbose || :
 
-    log "--- with ufw active, as a Host runs"
-    wait_until "the home network reaches the Control Room (ufw active)" 30 \
-        control_room_answers ip netns exec "$NS_HOME" curl -ksS --max-time 5 -o /dev/null -D - "https://$BIND:$port/"
-    expect_exit "the outside does not reach the Control Room (ufw active: refused or dropped)" 7,28 \
-        "${curl_out[@]}" "https://$BIND:$port/"
-
     log "--- the Own table alone: ufw off for a moment"
     UFW_OFF_BY_US=1
     run ufw --force disable
@@ -1298,8 +1367,15 @@ step_network_mode() {
     UFW_OFF_BY_US=0
     assert_eq "ufw is active again" "Status: active" "$(ufw status | head -1)"
 
+    log "--- with ufw active, as a Host runs (the probe above showed the outside reaches $BIND)"
+    wait_until "the home network reaches the Control Room (ufw active)" 30 \
+        control_room_answers ip netns exec "$NS_HOME" curl -ksS --max-time 5 -o /dev/null -D - "https://$BIND:$port/"
+    expect_exit "the outside does not reach the Control Room (ufw active: refused or dropped)" 7,28 \
+        "${curl_out[@]}" "https://$BIND:$port/"
+
     log "--- back to Local-only"
     run agentbox setup --mode local --web-port "$port" --owner-user "$OWNER" --force
+    NETWORK_MODE_ON=0
     wait_until "agentbox-web answers on https://127.0.0.1:$port/ again" 60 \
         control_room_answers curl -ksS --max-time 5 -o /dev/null -D - "https://127.0.0.1:$port/"
     check_listeners "$port" 127.0.0.1
@@ -1315,10 +1391,18 @@ main() {
     parse_args "$@"
     guards
     if [ "$RESUME" = 0 ]; then
+        [ "$THROWAWAY" = 1 ] || \
+            fail "give --throwaway-vm to confirm this VM is a throwaway one: the run enables ufw, flushes the firewall, reboots and powers it off; nothing was changed"
         [ -n "$DEB" ] || { usage >&2; fail "no .deb given"; }
         [ -f "$DEB" ] || fail "no such file: $DEB"
-        [ ! -f /etc/agentbox/host.json ] || \
-            fail "this is no fresh Host (/etc/agentbox/host.json exists): run it on a fresh Ubuntu 26.04 VM, or a snapshot of one"
+        [ ! -f "$HOST_JSON" ] || \
+            fail "this is no fresh Host ($HOST_JSON exists): run it on a fresh Ubuntu 26.04 VM, or a snapshot of one"
+        if [ -z "$BIND" ]; then
+            BIND=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 10)' "$HOME_NETWORK" 2>/dev/null) \
+                || fail "--home-network: not a network: $HOME_NETWORK"
+        fi
+        check_inputs
+        resolve_owner
     fi
     check_state_dir
     local phase=
@@ -1330,11 +1414,6 @@ main() {
         . "$STATE/config"
     else
         [ -z "$phase" ] || fail "$STATE holds a run at phase '$phase': continue it with --resume, or give a new --state"
-        resolve_owner
-        if [ -z "$BIND" ]; then
-            BIND=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 10)' "$HOME_NETWORK") \
-                || fail "--home-network: not a network: $HOME_NETWORK"
-        fi
         RUNID=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
         {
             printf 'VM=%q\nHOME_NETWORK=%q\nBIND=%q\nOWNER=%q\n' "$VM" "$HOME_NETWORK" "$BIND" "$OWNER"

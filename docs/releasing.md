@@ -116,8 +116,12 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
 
    ```
    tmux
-   sudo deb/host-test.sh agentbox_X.Y.Z_amd64.deb
+   sudo deb/host-test.sh --throwaway-vm agentbox_X.Y.Z_amd64.deb
    ```
+
+   `--throwaway-vm` confirms that the VM may be changed, rebooted and powered off; without it
+   the script refuses, as it refuses anything but root on an Ubuntu 26.04 VM with `/dev/kvm`
+   that is not set up yet.
 
    It installs the `.deb` with apt, runs `agentbox setup` in Local-only with ufw inactive and
    again with ufw active, runs a Base Build in build VMs (recording the AppArmor evidence around
@@ -132,8 +136,8 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    VM's SSH server listens on (from `ssh.socket`, `sshd -T` and the listening sockets, since
    `sudo` drops `SSH_CONNECTION`), with the comment `agentbox host-test: SSH into this VM`. A VM
    without an SSH server is reached through its console.
-4. The reboot and the poweroff continue the run by themselves through a one-shot systemd unit
-   (`agentbox-host-test-resume.service`) once the VM is up again; after the poweroff, start the
+4. The reboot and the poweroff continue the run by themselves through a systemd unit that runs
+   once at the next boot (`agentbox-host-test-resume.service`); after the poweroff, start the
    VM again by hand. The continued run writes to the same log; follow it with
    `sudo tail -f /var/lib/agentbox-host-test/host-test.log` or
    `journalctl -fu agentbox-host-test-resume.service`.
@@ -145,7 +149,9 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    (exit 0) only when every step ran and passed. `--no-reboot` leaves the reboot and the
    poweroff out, for a quicker run while debugging; its result is `INCOMPLETE` (exit 3) and the
    summary lists the skipped steps, so it is never a record. A failed check ends with
-   `host-test: FAIL:` and what was expected and found (exit 1).
+   `host-test: FAIL:` and what was expected and found (exit 1); a failed run removes the
+   resume unit and its network namespaces, and its last lines say what it left (ufw's rules
+   after the drop-in check, Network mode). After a failure, start again from the snapshot.
 7. Attach the log, `/var/lib/agentbox-host-test/host-test.log`, and the AppArmor evidence,
    `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md's
    "Unsupported platforms" changes only after a recorded run has passed.

@@ -60,10 +60,8 @@ class ScriptTest(unittest.TestCase):
         """It changes the machine it runs on: the guards come before the state directory."""
         main = self.text[self.text.index("\nmain() {"):]
         self.assertLess(main.index("guards"), main.index("check_state_dir"))
-        self.assertLess(main.index("/etc/agentbox/host.json"), main.index("check_state_dir"))
-        for phrase in ('[ "${ID:-}" = ubuntu ]', 'VERSION_ID:-}" = 26.04', "systemd-detect-virt --vm",
-                       "[ -e /dev/kvm ]"):
-            self.assertIn(phrase, self.text)
+        self.assertLess(main.index('"$HOST_JSON"'), main.index("check_state_dir"))
+        self.assertLess(main.index("--throwaway-vm"), main.index("check_state_dir"))
 
     def test_it_checks_every_step_of_the_issue(self):
         for phrase in ("apt-get -y -q install \"$DEB_FILE\"", "agentbox setup",
@@ -73,10 +71,6 @@ class ScriptTest(unittest.TestCase):
                        "libvirt-guests", "agentbox-qemu", "aa-status", "log\\.sock",
                        "ip netns", "nftables.service", "sockets.target"):
             self.assertIn(phrase, self.text)
-
-    def test_ssh_is_allowed_before_ufw_is_enabled(self):
-        step = self.text[self.text.index("step_setup_ufw_active() {"):]
-        self.assertLess(step.index("keep_ssh_open"), step.index("ufw --force enable"))
 
     def test_a_reboot_that_did_not_happen_is_a_failure(self):
         self.assertIn('fail "the Host did not reboot', self.text)
@@ -209,7 +203,7 @@ class BuildRecordTest(Driven):
     def setUp(self):
         super().setUp()
         self.fake("df", "echo header; echo 'dev 1 1 999999999999 1% /'\n")
-        self.fake("journalctl", "exit 0\n")
+        self.fake("journalctl", "[ \"$1\" = -k ] && echo 'aboxbuild: port 1(vnet0) entered forwarding state'; exit 0\n")
         self.fake("agentbox", f"""\
             [ "$1" = build ] && exit 0
             cat "$FAKE/images"
@@ -300,7 +294,7 @@ class StateDirTest(Driven):
         return self.drive(f"STATE={path}\nRESUME={resume}\ncheck_state_dir\necho RESULT=ok\n", setup=False)
 
     def test_a_new_path_is_made_0700_with_the_marker(self):
-        path = os.path.join(self.tmp, "new", "state")
+        path = os.path.join(self.tmp, "newstate")
         self.assertPassed(self.check(path))
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700)
         self.assertTrue(os.path.exists(os.path.join(path, ".agentbox-host-test")))
@@ -326,8 +320,161 @@ class StateDirTest(Driven):
         os.symlink(self.state, link)
         self.assertFailed(self.check(link), "is no state directory of this script")
 
+    def test_a_missing_or_symlinked_parent_is_refused(self):
+        self.assertFailed(self.check(os.path.join(self.tmp, "missing", "state")), "must exist")
+        os.symlink(self.tmp, os.path.join(self.tmp, "via"))
+        self.assertFailed(self.check(os.path.join(self.tmp, "via", "state")), "hold no symlink")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "state")))
+
+    def test_agentbox_own_directories_are_refused(self):
+        self.assertFailed(self.check("/var/lib/agentbox/test"), "not inside Agent Box's own directories")
+
     def test_resume_needs_the_directory(self):
         self.assertFailed(self.check(os.path.join(self.tmp, "gone"), resume=1), "no")
+
+
+class GuardsTest(Driven):
+    """main refuses anything but a confirmed throwaway Ubuntu 26.04 VM with KVM, before it
+    makes the state directory."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("id", '[ "$1" = -u ] && echo 0 || /usr/bin/id "$@"\n')
+        self.fake("systemd-detect-virt", '[ "${FAKE_VIRT:-kvm}" = none ] && { echo none; exit 1; }; echo kvm\n')
+        self.osr = os.path.join(self.tmp, "os-release")
+        self.kvm = os.path.join(self.tmp, "kvm")
+        open(self.kvm, "w").close()
+        self.deb = os.path.join(self.tmp, "agentbox_1.0.0_amd64.deb")
+        open(self.deb, "w").close()
+        self.new_state = os.path.join(self.tmp, "run-state")
+
+    def main(self, os_id="ubuntu", version="26.04", *args, env=None):
+        with open(self.osr, "w") as f:
+            f.write(f'ID={os_id}\nVERSION_ID="{version}"\nPRETTY_NAME="{os_id} {version}"\n')
+        argv = " ".join(args)
+        return self.drive(f"""\
+            OS_RELEASE={self.osr}; KVM_DEV={self.kvm}; SYSTEMD_RUN={self.tmp}; HOST_JSON={self.tmp}/no-host.json
+            main --state {self.new_state} {argv}
+            """, env=env, setup=False)
+
+    def assertRefusedUntouched(self, r, words):
+        self.assertFailed(r, words)
+        self.assertFalse(os.path.exists(self.new_state))
+
+    def test_another_os_is_refused(self):
+        self.assertRefusedUntouched(self.main("fedora", "44", "--throwaway-vm", self.deb), "Ubuntu 26.04 LTS only")
+        self.assertRefusedUntouched(self.main("ubuntu", "24.04", "--throwaway-vm", self.deb), "Ubuntu 26.04 LTS only")
+
+    def test_a_machine_that_is_no_vm_is_refused(self):
+        self.assertRefusedUntouched(self.main("ubuntu", "26.04", "--throwaway-vm", self.deb, env={"FAKE_VIRT": "none"}),
+                                    "not a VM")
+
+    def test_no_kvm_is_refused(self):
+        os.unlink(self.kvm)
+        self.assertRefusedUntouched(self.main("ubuntu", "26.04", "--throwaway-vm", self.deb), "nested KVM")
+
+    def test_a_run_without_the_throwaway_confirmation_is_refused(self):
+        self.assertRefusedUntouched(self.main("ubuntu", "26.04", self.deb), "give --throwaway-vm")
+
+    def test_a_missing_deb_is_refused(self):
+        self.assertRefusedUntouched(self.main("ubuntu", "26.04", "--throwaway-vm", self.deb + ".gone"), "no such file")
+
+    def test_a_home_network_on_the_vm_own_route_is_refused(self):
+        self.fake("ip", 'echo "192.0.2.0/24 dev enp1s0 proto kernel scope link src 192.0.2.5"\n')
+        self.assertRefusedUntouched(self.main("ubuntu", "26.04", "--throwaway-vm", self.deb),
+                                    "overlaps this VM's route 192.0.2.0/24")
+
+
+class InputsTest(Driven):
+    def setUp(self):
+        super().setUp()
+        self.fake("ip", 'echo "default via 10.0.2.2 dev enp1s0"; echo "10.0.2.0/24 dev enp1s0 scope link"\n')
+
+    def check(self, net="192.0.2.0/24", bind="192.0.2.10", direct="1.1.1.1"):
+        return self.drive(f"HOME_NETWORK={net}; BIND={bind}; DIRECT_IP={direct}\ncheck_inputs\necho RESULT=ok\n")
+
+    def test_the_defaults_pass(self):
+        self.assertPassed(self.check())
+
+    def test_bad_inputs_are_refused(self):
+        for kwargs, words in (({"net": "192.0.2.0/30"}, "at most a /27"),
+                              ({"bind": "192.0.3.10"}, "a host address in 192.0.2.0/24"),
+                              ({"bind": "192.0.2.20"}, "not its .20"),
+                              ({"direct": "10.0.0.1"}, "a public address"),
+                              ({"net": "10.77.5.0/24", "bind": "10.77.5.10"}, "Agent Box's VM and build networks"),
+                              ({"net": "10.0.2.0/24", "bind": "10.0.2.10"}, "overlaps this VM's route"),
+                              ({"net": "not-a-net"}, "--home-network, --bind or --direct-ip")):
+            with self.subTest(**kwargs):
+                self.assertFailed(self.check(**kwargs), words)
+
+
+class OnExitTest(Driven):
+    """A run that ends early leaves no resume, no namespaces of its own, and ufw on."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("systemctl", 'echo "systemctl $*" >> "$FAKE/calls"\n')
+        self.fake("ufw", 'echo "ufw $*" >> "$FAKE/calls"\n')
+        self.fake("ip", 'echo "ip $*" >> "$FAKE/calls"\n')
+
+    def calls(self):
+        path = os.path.join(self.tmp, "calls")
+        return open(path).read() if os.path.exists(path) else ""
+
+    PRELUDE = """\
+        UNIT_DIR=$FAKE; SELF=$STATE/host-test.sh
+        trap 'on_exit $?' EXIT
+        write_resume_unit
+        set_phase after-reboot
+        """
+
+    def test_a_failure_removes_the_resume_unit_and_the_phase(self):
+        r = self.drive(self.PRELUDE + 'echo hthome-abc123 > "$STATE/netns-made"\nfail "the Host did not reboot"\n')
+        self.assertFailed(r, "the Host did not reboot")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "agentbox-host-test-resume.service")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "phase")))
+        self.assertIn("systemctl disable agentbox-host-test-resume.service", self.calls())
+        self.assertIn("ip netns del hthome-abc123", self.calls())
+
+    def test_a_reboot_on_its_way_keeps_them(self):
+        r = self.drive(self.PRELUDE + "STOPPING_FOR=reboot\nexit 143\n")
+        self.assertEqual(r.returncode, 143, r.stdout + r.stderr)
+        self.assertIn("the run stops here for the reboot", r.stdout)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "agentbox-host-test-resume.service")))
+        self.assertTrue(os.path.exists(os.path.join(self.state, "phase")))
+
+    def test_a_failed_reboot_request_is_a_failure(self):
+        self.fake("systemctl", '[ "$1" = reboot ] && exit 1; echo "systemctl $*" >> "$FAKE/calls"\n')
+        self.fake("agentbox", 'exit 0\n')
+        r = self.drive("UNIT_DIR=$FAKE; SELF=$STATE/host-test.sh\ntrap 'on_exit $?' EXIT\n"
+                       "vm_runs_unsaved() { :; }\nstep_reboot\n")
+        self.assertFailed(r, "systemctl reboot --no-block failed")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "agentbox-host-test-resume.service")))
+
+    def test_ufw_turned_off_by_the_run_is_turned_on_again(self):
+        r = self.drive("trap 'on_exit $?' EXIT\nUFW_OFF_BY_US=1\nfail 'broke while ufw was off'\n")
+        self.assertFailed(r, "broke while ufw was off")
+        self.assertIn("ufw --force enable", self.calls())
+
+
+class UfwActiveTest(Driven):
+    def test_ssh_is_allowed_before_ufw_is_enabled(self):
+        self.fake("ufw", """\
+            echo "ufw $*" >> "$FAKE/calls"
+            case $1 in
+                --force) [ "$2" = enable ] && touch "$FAKE/ufw-on" ;;
+                status) if [ -f "$FAKE/ufw-on" ]; then echo 'Status: active'; echo 'on aboxbuild # Agent Box VM ports'; else echo 'Status: inactive'; fi ;;
+            esac
+            """)
+        self.fake("systemctl", '[ "$*" = "show -p Listen --value ssh.socket" ] && echo "[::]:22 (Stream)"; exit 0\n')
+        self.fake("sshd", "exit 1\n")
+        self.fake("ss", "exit 0\n")
+        self.fake("agentbox", """[ "$1" = status ] && echo '{}'; exit 0\n""")
+        r = self.drive("step_setup_ufw_active\necho RESULT=ok\n")
+        self.assertPassed(r)
+        calls = open(os.path.join(self.tmp, "calls")).read().splitlines()
+        self.assertLess(calls.index("ufw allow 22/tcp comment agentbox host-test: SSH into this VM"),
+                        calls.index("ufw --force enable"))
 
 
 class ExpectExitTest(Driven):
@@ -390,6 +537,17 @@ class VmSecretTest(Driven):
         r = self.drive(self.BODY)
         self.assertFailed(r, "agentbox env shows the secret's value")
         self.assertNotIn(self.secret(), r.stdout + r.stderr)
+
+
+class VmCaptureTest(Driven):
+    def test_a_command_failing_in_the_vm_fails(self):
+        """The end marker comes after the command: its exit code must still come back."""
+        self.fake("ssh", 'exec bash -c "${@: -1}"\n')
+        r = self.drive("VM=v; ssh_port=1; SSH_OPTS=()\nvm_capture x 'echo partial; false'\n")
+        self.assertFailed(r, "the command in v failed (exit 1)")
+        r = self.drive("VM=v; ssh_port=1; SSH_OPTS=()\nvm_capture x 'echo fine'\necho \"RESULT=ok [$x]\"\n")
+        self.assertPassed(r)
+        self.assertIn("RESULT=ok [fine]", r.stdout)
 
 
 class QemuGroupTest(Driven):
@@ -611,6 +769,7 @@ class ResumeUnitTest(Driven):
         self.assertPassed(r)
         unit = open(os.path.join(self.tmp, "agentbox-host-test-resume.service")).read()
         self.assertIn("WantedBy=multi-user.target", unit)
+        self.assertIn("Type=exec", unit)
         after = [line for line in unit.splitlines() if line.startswith("After=")]
         self.assertNotIn("multi-user.target", " ".join(after))
         self.assertIn(f"ConditionPathExists={self.state}/phase\n", unit)
@@ -627,6 +786,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("host-test.log", text)
         self.assertIn("SSH", text)
         self.assertIn("INCOMPLETE", text)
+        self.assertIn("sudo deb/host-test.sh --throwaway-vm agentbox_X.Y.Z_amd64.deb", text)
 
     def test_architecture_names_what_only_this_check_covers(self):
         text = read("ARCHITECTURE.md")
