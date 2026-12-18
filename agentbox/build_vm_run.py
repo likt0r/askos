@@ -34,8 +34,8 @@ A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "buil
            sparse image file BUILD_VM/out-<id>.img (root, 0600), loop-mounted nosuid,nodev,noexec,
            its root USER's (0700) while the VM runs; served as the virtiofs tag OUT_TAG by a
            virtiofsd Agent Box starts, not libvirt's (which runs as root): a transient unit
-           (systemd-run) of USER, whose listening socket systemd makes (root:qemu 0660, in
-           RUN/<id>, root:qemu 0770) and hands it as fd 3, so root never touches a file USER
+           (systemd-run) of USER, whose listening socket systemd makes (root and the group that reads QEMU's files, 0660, in
+           RUN/<id>, the same group, 0770) and hands it as fd 3, so root never touches a file USER
            could replace; in its own sandbox (namespace) as the root of a user namespace that
            maps only USER, every guest uid and gid squashed onto it, so every file the VM
            writes is USER's on the Host whatever uid or setuid bit the VM gives it
@@ -584,7 +584,15 @@ def _prepare(vm, image, job, context, hand_in, src, ids, say):
         os.umask(umask)
     _give_way(vm)
     _out_fs(vm, ids, say)
-    qemu_gid = state_files.group_id(hostfacts.QEMU_GROUP, "is libvirt installed?")
+    run_directory(vm)
+
+
+def run_directory(vm):
+    """The build VM's run directory, which holds virtiofsd's socket: writable by the group
+    that reads QEMU's files (hostfacts)."""
+    facts = hostfacts.of(paths.DISTRIBUTION)
+    missing = "the agentbox package creates it" if paths.DISTRIBUTION == "ubuntu" else "is libvirt installed?"
+    qemu_gid = state_files.group_id(facts["qemu_files_group"], missing)
     state_files.directory(os.path.dirname(RUN), 0o755)
     state_files.directory(RUN, 0o755)
     state_files.directory(vm["run"], 0o770, qemu_gid)
@@ -660,8 +668,8 @@ def _disks(vm, image, job, context, hand_in, src, say):
 
 
 def virtiofsd_argv(vm, ids):
-    """systemd-run of virtiofsd as USER, socket-activated: systemd makes the socket (root:qemu
-    0660) and hands it over as fd 3.
+    """systemd-run of virtiofsd as USER, socket-activated: systemd makes the socket (root and
+    the group that reads QEMU's files, 0660) and hands it over as fd 3.
 
     Unprivileged, virtiofsd's namespace sandbox makes a user namespace of its own; --uid-map and
     --gid-map map USER, and only it, to root there (virtiofsd README, "--uid-map ... map your own
@@ -674,7 +682,8 @@ def virtiofsd_argv(vm, ids):
     uid, gid = ids
     return ["systemd-run", "--quiet", "--collect", f"--unit={vm['unit']}",
             f"--socket-property=ListenStream={vm['fs_socket']}", "--socket-property=SocketUser=root",
-            f"--socket-property=SocketGroup={hostfacts.QEMU_GROUP}", "--socket-property=SocketMode=0660",
+            f"--socket-property=SocketGroup={hostfacts.of(paths.DISTRIBUTION)['qemu_files_group']}",
+            "--socket-property=SocketMode=0660",
             f"--property=User={USER}", f"--property=Group={USER}", "--property=NoNewPrivileges=yes",
             "--property=ProtectSystem=strict", f"--property=ReadWritePaths={vm['out']}", "--property=ProtectHome=yes",
             "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_UNIX", "--property=MemoryMax=2G",

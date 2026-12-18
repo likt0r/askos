@@ -30,7 +30,7 @@ import fake_virsh  # noqa: E402
 import vm_records  # noqa: E402
 from fake_journald import Journald  # noqa: E402
 from journal_writers import CONTROL_ROOM, FORGED, proxy, token_service, write_passwd, writer  # noqa: E402
-from real_cli import fake  # noqa: E402
+from real_cli import fake, getent  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTBOX = os.path.join(REPO, "bin", "agentbox")
@@ -80,6 +80,7 @@ class WatchTest(unittest.TestCase):
                              ("ufw", "fake_ufw.py"), ("firewall-offline-cmd", "fake_firewall_offline_cmd.py"),
                              ("ip", "fake_ip.py")):
             fake(os.path.join(self.dir, "bin", prog), script)
+        getent(os.path.join(self.dir, "bin"))
         vm_records.write(self.root)
         write_passwd(self.root)
         self.journald = Journald(self.path("run/systemd/journal.agentbox/socket"))
@@ -698,6 +699,32 @@ class RebootTest(WatchTest):
         self.scenario(needs_restarting={"exit": 1, "stdout": "Cache-only enabled but no cache for 'fedora'"})
         self.start()
         self.assertEqual(self.event("host-reboot")["needed"], None)
+
+
+class UbuntuRebootTest(WatchTest):
+    """On Ubuntu the reboot check reads /var/run/reboot-required and its .pkgs, not dnf."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.path("etc"), exist_ok=True)
+        with open(self.path("etc/os-release"), "w") as f:
+            f.write('ID=ubuntu\nVERSION_ID="26.04"\n')
+
+    def marker(self, *packages):
+        os.makedirs(self.path("var/run"), exist_ok=True)
+        open(self.path("var/run/reboot-required"), "w").close()
+        with open(self.path("var/run/reboot-required.pkgs"), "w") as f:
+            f.write("".join(p + "\n" for p in packages))
+
+    def test_the_marker_file_not_dnf(self):
+        self.start()
+        self.assertEqual(self.event("host-reboot")["needed"], False)
+        self.stop()
+        self.marker("linux-image-generic", "libc6")
+        self.start()
+        r = self.event("host-reboot")
+        self.assertEqual((r["needed"], r["packages"]), (True, ["linux-image-generic", "libc6"]))
+        self.assertEqual(self.calls("dnf"), [])
 
 
 class LifetimeTest(WatchTest):

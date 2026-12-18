@@ -4,6 +4,10 @@ Host paths: AGENTBOX_ROOT moves every Host path under a test directory, so the C
 run as a normal user against fake state (the test seam of ADR 0006). External programs
 (virsh, qemu-img, journalctl, ss, curl) are looked up on PATH.
 
+The distribution comes from /etc/os-release, read once through host(): DISTRIBUTION is its
+ID (Ubuntu's facts for ID=ubuntu, Fedora's for anything else, hostfacts.of). Paths that
+differ between the two are chosen here from it.
+
 Files of Agent Box (ARCHITECTURE.md, "Where the files live"): what a Release installs
 lies under the prefix /usr, where the RPM puts it (ADR 0009):
 
@@ -40,6 +44,29 @@ def host(path):
     return ROOT + path if ROOT else path
 
 
+def _os_release(path):
+    """The KEY=VALUE lines of an os-release file, values unquoted; {} when it cannot be read."""
+    values = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                name, _, value = line.partition("=")
+                values[name.strip()] = value.strip().strip("'\"")
+    except OSError:
+        pass
+    return values
+
+
+_OS_RELEASE = _os_release(host("/etc/os-release"))
+# the distribution this Host runs (os-release ID) and its version: Ubuntu's facts for
+# ID=ubuntu, Fedora's for anything else (hostfacts.of)
+DISTRIBUTION = _OS_RELEASE.get("ID") or "fedora"
+VERSION_ID = _OS_RELEASE.get("VERSION_ID", "")
+
+
 CODE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))    # the directory this package is in
 VERSION = os.path.join(CODE, "VERSION")      # the Release (agentbox version, the Control Room)
 PREFIX = "/usr"
@@ -54,7 +81,8 @@ PROXY = LIBEXEC + "/agentbox-proxy"
 TOKEND = LIBEXEC + "/agentbox-gh-tokend"
 CLAUDE_ROUTE = LIBEXEC + "/agentbox-claude-route"
 FEEDS_PROGRAM = LIBEXEC + "/agentbox-feeds"
-# the Host's virtiofsd (not on PATH), which systemd-run starts for a build VM (build_vm_run.py)
+# the Host's virtiofsd (not on PATH), which systemd-run starts for a build VM (build_vm_run.py):
+# /usr/libexec/virtiofsd is where both Fedora and Ubuntu's virtiofsd package put it
 VIRTIOFSD = LIBEXEC + "/virtiofsd"
 # run or read by agentbox and the Control Room
 SUSPICIOUS = host(LIBEXEC + "/agentbox-suspicious")
@@ -90,12 +118,19 @@ COMMAND_TMP = host("/var/lib/agentbox/command-tmp")
 COMMAND_OUTPUT = host("/var/lib/agentbox/command-output")
 TRANSFERS = host("/var/lib/agentbox/transfers")  # tar files of `agentbox import` while attached to a VM
 BUILD_VM = host("/var/lib/agentbox/build-vm")    # the build VMs' image and disks (build_vm*.py)
-RPM_GPG = host("/etc/pki/rpm-gpg")               # the Host's Fedora keys (fedora-gpg-keys)
+# the Host's Fedora keys: fedora-gpg-keys on Fedora, distribution-gpg-keys on Ubuntu (same file names)
+RPM_GPG = host("/usr/share/distribution-gpg-keys/fedora" if DISTRIBUTION == "ubuntu" else "/etc/pki/rpm-gpg")
 ORCA = host("/opt/Orca/resources/bin/orca-ide")  # installed by the owner, not part of a Release
 # UID_MIN: the lowest uid of a person (agentbox setup, the owner user)
 LOGIN_DEFS = host("/etc/login.defs")
-# libvirt-guests.service: the VMs when the Host shuts down (agentbox setup writes it)
+# libvirt-guests.service: the VMs when the Host shuts down (agentbox setup writes it on Fedora)
 LIBVIRT_GUESTS = host("/etc/sysconfig/libvirt-guests")
+# on Ubuntu that settings file is this one, a dpkg conffile of the libvirt package, which Agent Box never edits
+LIBVIRT_GUESTS_UBUNTU = host("/etc/default/libvirt-guests")
+# whether the kernel's AppArmor module is enabled ("Y" or "N"): on Ubuntu libvirt confines each VM's QEMU with it
+APPARMOR_ENABLED = host("/sys/module/apparmor/parameters/enabled")
+# Ubuntu's reboot check: this file exists while a reboot is needed, and its .pkgs names the packages
+REBOOT_REQUIRED = host("/var/run/reboot-required")
 
 
 def tunable(name, default):

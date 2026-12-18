@@ -226,6 +226,14 @@ export default {
           title: 'Die Host-Firewall ist nicht lesbar',
           description: 'Agent Box konnte den Zustand der Host-Firewall nicht lesen und hat deshalb nichts geändert. Die Firewall prüfen und auf dem Host sudo agentbox regenerate ausführen.',
         },
+        qemu_files_group_shared: {
+          title: 'Die Gruppe, die QEMUs Dateien liest, ist geteilt',
+          description: 'Nur QEMUs Benutzer darf in der Gruppe sein, die seine fw_cfg-Dateien, den SSH-Hostschlüssel und den Socket einer Build-VM liest. Entferne die anderen Mitglieder, und gib keinem anderen Benutzer diese Gruppe als primäre Gruppe.',
+        },
+        apparmor_not_confining: {
+          title: 'AppArmor beschränkt QEMU nicht',
+          description: 'Auf Ubuntu trennt eine gemeinsame Gruppe QEMU der einen VM nicht von dem einer anderen: nur AppArmors Profil pro VM tut das. Aktiviere das AppArmor-Modul und setze security_driver = "apparmor" in /etc/libvirt/qemu.conf.',
+        },
       },
     },
   },

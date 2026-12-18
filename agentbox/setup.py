@@ -362,6 +362,7 @@ def setup(parsed, say):
 
     steps.run("Directories", hoststeps.directories)
     steps.run("Groups", hoststeps.groups, owner)
+    steps.run("Host facts", hoststeps.host_facts, steps.warn)
     steps.run("Lists", hoststeps.seed_lists, steps.warn)
     # the Host firewall told, and both own rule files loaded, before regenerate can open a port
     steps.run("Host firewall", _host_firewall)

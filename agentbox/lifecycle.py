@@ -303,6 +303,18 @@ def _may_start(ctx):
     return True
 
 
+def _own_system_disk(disk):
+    """The System disk QEMU's: its user, and that user's own group (libvirt's dynamic ownership
+    sets both while a VM runs). As root only; a missing user or group is no error here."""
+    if os.geteuid() != 0:
+        return
+    facts = hostfacts.of(paths.DISTRIBUTION)
+    try:
+        shutil.chown(disk, facts["qemu_user"], facts["qemu_group"])
+    except (OSError, LookupError):
+        pass
+
+
 def _reset(ctx, start, say, progress=None):
     """reset() for a caller that holds the VM's lifecycle lock; the disk file of the Build
     the System disk now comes from. `progress` gets "disk" once the System disk is being
@@ -324,11 +336,7 @@ def _reset(ctx, start, say, progress=None):
         programs.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, disk], None,
                      what="qemu-img create", vm=ctx)
     progress["fresh"] = True
-    if os.geteuid() == 0:
-        try:
-            shutil.chown(disk, hostfacts.QEMU_USER, hostfacts.QEMU_GROUP)
-        except (OSError, LookupError):
-            pass
+    _own_system_disk(disk)
     say(f"{ctx}: fresh System disk ({os.path.basename(base)})")
     if start:
         try:

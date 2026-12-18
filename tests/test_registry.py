@@ -219,6 +219,14 @@ class RegenerateTest(RegistryTest):
             self.assertIn(line, service)
         self.assertNotIn("MemoryDenyWriteExecute", service)
 
+    def test_ubuntu_facts_regenerate_the_same_vm(self):
+        """paths.DISTRIBUTION from os-release: the group that reads QEMU's files is only looked up
+        as root, so the same units come out."""
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        code, _, err = self.run_agentbox("regenerate")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.units(), sorted(u.format(vm) for vm in ("work", "priv") for u in UNITS))
+
     def test_no_explicit_proxy_port_and_dns_switched_on(self):
         self.assertEqual(self.run_agentbox("regenerate")[0], 0)
         self.assertNotIn("3128", self.read("etc/agentbox/vm-input.nft"))

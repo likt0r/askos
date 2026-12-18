@@ -390,15 +390,21 @@ def _host_firewall_warnings(setup):
     return said
 
 
-def warnings():
+WARNINGS_CACHE = 60        # seconds a watch process keeps what warnings() found about QEMU's files
+
+
+def warnings(cache=None):
     """What the Host lacks for its maintenance and safety, as [{"code", "message"}] (stable codes,
     ADR 0012): `maintenance_timer_missing` while timer_missing(); `builds_on_host` while the
     Setting build_vm is off (ADR 0025), so Builds run as root on the Host;
     `port_rules_not_loaded` while Network mode's Own table in the kernel is not what
     /etc/agentbox/ports.nft says (nothing where nft cannot be asked);
     `host_firewall_not_told` while an active Host firewall lacks an Agent Box opening; and
-    `host_firewall_unknown` when the Adapter cannot read the firewall's state. Settings or the
-    Host setup that cannot be read add nothing here (every command that reads them says so)."""
+    `host_firewall_unknown` when the Adapter cannot read the firewall's state; what
+    hoststeps.qemu_files_warnings() finds about QEMU's files group and, on Ubuntu, AppArmor.
+    Settings or the Host setup that cannot be read add nothing here (every command that reads
+    them says so). The QEMU part runs programs (getent, virsh): a long-lived caller passes the
+    same `cache` dict every time and gets a result at most a minute old."""
     found = []
     if timer_missing():
         found.append({"code": "maintenance_timer_missing", "message": f"The timer of the Maintenance window "
@@ -411,6 +417,13 @@ def warnings():
         found.append({"code": "builds_on_host", "message": "Builds run as root on the Host (the Setting build_vm "
                       "is off): their code reaches root on the Host. sudo agentbox set-settings build_vm=true runs "
                       "them in throwaway build VMs"})
+    from . import hoststeps           # hoststeps imports the commands' modules
+    if cache is None:
+        found.extend(hoststeps.qemu_files_warnings())
+    else:
+        if time.monotonic() - cache.get("time", -WARNINGS_CACHE) >= WARNINGS_CACHE:
+            cache["found"], cache["time"] = hoststeps.qemu_files_warnings(), time.monotonic()
+        found.extend(cache["found"])
     try:
         setup = hostsetup.load()
     except Fail:

@@ -575,6 +575,12 @@ class BuildInVmTest(BuildVmTest):
         stops = [c["argv"] for c in self.calls("systemctl") if c["argv"][0] == "stop"]
         self.assertIn(["stop", f"agentbox-buildvm-{ident}.socket", f"agentbox-buildvm-{ident}.service"], stops)
 
+    def test_ubuntu_gives_virtiofsds_socket_the_group_that_reads_qemus_files(self):
+        self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.in_vm()
+        argv = self.calls("systemd-run")[0]["argv"]
+        self.assertIn("--socket-property=SocketGroup=agentbox-qemu", argv)
+
     def test_the_log_reaches_the_builds_journal_cleaned_with_vm_in_front(self):
         self.scenario(build_vm={"lines": ["boot \x1b[31mred\x07 done\r\n", "x" * 5000 + "\n"]})
         new, out = self.in_vm()

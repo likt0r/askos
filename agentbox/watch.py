@@ -19,7 +19,7 @@ Each line is {"event": <name>, "time": <ISO time>, "data": {...}}:
   github-token the token service issued, refused or failed a GitHub token
   build        a Build's record changed (started, next step, done, failed, rejected)
   build-log    new lines in a running Build's journal, gathered for a moment
-  host-reboot  whether updates need a Host reboot (dnf needs-restarting), checked rarely
+  host-reboot  whether updates need a Host reboot (dnf needs-restarting on Fedora, /var/run/reboot-required on Ubuntu), checked rarely
 
 VM state comes from polling (every few seconds, agents less often), not from libvirt's
 events: the object also holds what libvirt does not know (agents, devices on the Orca
@@ -145,6 +145,7 @@ class Poller:
         self.vms = None              # name -> object, as last sent
         self.problems = None
         self.services = None
+        self.warnings_cache = {}       # maintenance.warnings(): what it found about QEMU's files, kept
         self.builds = None           # (image, build) -> view
         self.running = {}            # unit -> (image, build) of running Builds
         self.states = {}             # name -> state, for the agents thread
@@ -183,7 +184,7 @@ class Poller:
                     emit("vm", v)
         self.vms, self.problems = vms, snap["problems"]
         if units is not None:
-            found = {"units": describe.services(units, self.triggers), "warnings": maintenance.warnings(),
+            found = {"units": describe.services(units, self.triggers), "warnings": maintenance.warnings(self.warnings_cache),
                      "updating": describe.updating(units)}
             if found != self.services:
                 emit("services", found)
@@ -394,13 +395,34 @@ class BuildLines:
 
 # --- Host reboot -------------------------------------------------------------------
 
-def reboot_needed():
-    """{"needed": True/False/None (unknown), "packages": [...]} from dnf needs-restarting.
-    Without any repository: it only compares installed packages with the boot, and never
-    touches the network. (-C failed on titan: root has no metadata cache, and dnf's error
-    exit 1 looked like "reboot needed".) Exit 1 counts only with dnf's reboot sentence."""
+def _reboot_required():
+    """Ubuntu's check: /var/run/reboot-required exists while a reboot is needed, and its .pkgs
+    names the packages; None when the marker cannot be read."""
     try:
-        r = subprocess.run(list(hostfacts.REBOOT_CHECK), stdin=subprocess.DEVNULL,
+        os.stat(paths.REBOOT_REQUIRED)
+    except FileNotFoundError:
+        return {"needed": False, "packages": []}
+    except OSError:
+        return {"needed": None, "packages": []}
+    try:
+        with open(paths.REBOOT_REQUIRED + ".pkgs", encoding="utf-8", errors="replace") as f:
+            packages = [line.strip() for line in f if line.strip()]
+    except OSError:
+        packages = []
+    return {"needed": True, "packages": [p for p in packages if p.isprintable()][:50]}
+
+
+def reboot_needed():
+    """{"needed": True/False/None (unknown), "packages": [...]}: from dnf needs-restarting on
+    Fedora, from the marker file on Ubuntu (_reboot_required)."""
+    check = hostfacts.of(paths.DISTRIBUTION)["reboot_check"]
+    if check is None:
+        return _reboot_required()
+    # Without any repository: dnf only compares installed packages with the boot, and never
+    # touches the network. (-C failed on titan: root has no metadata cache, and dnf's error
+    # exit 1 looked like "reboot needed".) Exit 1 counts only with dnf's reboot sentence.
+    try:
+        r = subprocess.run(list(check), stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, errors="replace", timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return {"needed": None, "packages": []}

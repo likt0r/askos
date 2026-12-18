@@ -226,6 +226,14 @@ export default {
           title: 'The Host firewall cannot be read',
           description: 'Agent Box could not read the Host firewall state, so it changed nothing. Check the firewall and run sudo agentbox regenerate on the Host.',
         },
+        qemu_files_group_shared: {
+          title: 'The group that reads QEMU\'s files is shared',
+          description: 'Only QEMU\'s user may be in the group that reads its fw_cfg files, the SSH host key and a build VM\'s socket. Remove the other members, and give no other user that group as primary group.',
+        },
+        apparmor_not_confining: {
+          title: 'AppArmor does not confine QEMU',
+          description: 'On Ubuntu, one shared group separates no VM\'s QEMU from another\'s: only AppArmor\'s per-VM profile does. Enable the AppArmor module and set security_driver = "apparmor" in /etc/libvirt/qemu.conf.',
+        },
       },
     },
   },

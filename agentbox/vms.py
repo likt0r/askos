@@ -41,7 +41,7 @@ of its last boot and gets the new ones at its next Restart or Reset.
 
 `agentbox set-secret` and `unset-secret` do the same for a VM's secrets: values the VM gets
 like VM variables, which the Host never shows or logs. The record holds only their names,
-the values live only in footprint.vm_secrets_file (root:qemu, 0640), which QEMU passes in as
+the values live only in footprint.vm_secrets_file (root and the group that reads QEMU's files, 0640), which QEMU passes in as
 fw_cfg opt/agentbox/secrets. set-secret reads the value from stdin, never from an argument,
 so it stays out of shell history, `ps` and Activity; no message, answer or Activity entry
 repeats it, and `env` and `describe` show the names only. No name is both a VM variable and a
