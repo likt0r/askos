@@ -11,6 +11,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 """
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -931,6 +932,61 @@ class BuildVmStepTest(SetupTest):
                 self.assertEqual(self.step(out), [])
                 self.assertEqual(json.loads(out)["warnings"], warned)
                 self.assertEqual(self.stored(), {"build_vm": stored})
+
+
+class BuildNetworkFirewallTest(SetupTest):
+    """The build network's ufw openings (#316): opened and noted while build_vm is on,
+    taken back when it goes off, and nothing without an active ufw."""
+
+    def ufw_rules(self):
+        return [shlex.split(rule) for rule in (self.fake_state("ufw.json") or {}).get("rules", [])]
+
+    def build_rules(self):
+        return [rule for rule in self.ufw_rules() if "aboxbuild" in rule]
+
+    def noted_build(self):
+        try:
+            openings = json.loads(self.read("var/lib/agentbox/pending/home-network-rules.json"))["openings"]
+        except FileNotFoundError:
+            return []
+        return [opening for opening in openings if "aboxbuild" in opening["rule"]]
+
+    def expected(self):
+        return ([["allow", "in", "on", "aboxbuild", "to", "any", "port", port, "proto", proto,
+                  "comment", "Agent Box build network"] for port, proto in (("67", "udp"), ("53", "udp"), ("53", "tcp"))]
+                + [["route", "allow", "in", "on", "aboxbuild", "comment", "Agent Box build network"]])
+
+    def test_setup_opens_and_notes_them_with_ufw_active(self):
+        self.scenario(ufw_active=True)
+        self.ok("--password-file", self.password_file)
+        self.assertEqual(self.build_rules(), self.expected())
+        self.assertEqual([shlex.split(o["rule"]) for o in self.noted_build()], self.expected())
+
+    def test_regenerate_opens_them_again(self):
+        self.scenario(ufw_active=True)
+        self.ok("--password-file", self.password_file)
+        state = self.fake_state("ufw.json")
+        state["rules"] = [rule for rule in state["rules"] if "aboxbuild" not in rule]
+        with open(os.path.join(self.dir, "ufw.json"), "w") as f:
+            json.dump(state, f)
+        self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+        self.assertEqual(self.build_rules(), self.expected())
+
+    def test_turning_build_vm_off_takes_them_back_and_keeps_the_vm_bridges(self):
+        self.scenario(ufw_active=True)
+        self.ok("--password-file", self.password_file)
+        self.assertTrue(self.build_rules())
+        code, _, err = self.run_agentbox("set-settings", "build_vm=false")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.build_rules(), [])
+        self.assertEqual(self.noted_build(), [])
+        # the VM bridges' openings are not the build network's and stay
+        self.assertEqual(len([rule for rule in self.ufw_rules() if "abox-+" in rule]), 6)
+
+    def test_without_an_active_ufw_nothing_is_opened_or_noted(self):
+        self.ok("--password-file", self.password_file)
+        self.assertEqual(self.build_rules(), [])
+        self.assertEqual(self.noted_build(), [])
 
 
 class HostStepsTest(SetupTest):

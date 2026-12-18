@@ -539,6 +539,19 @@ class WarningTest(MaintenanceTest):
         self.assertEqual(self.codes(out), ["host_firewall_not_told"])
         self.assertIn("sudo agentbox regenerate", json.loads(out)["host_warnings"][0]["message"])
 
+    def test_the_build_networks_openings_are_expected_while_build_vm_is_on(self):
+        """With ufw active, the build network's DHCP, DNS and forwarding openings count as
+        not told too (#316); with build_vm off they are not expected."""
+        self.unit("agentbox-feeds.timer", "agentbox-maintenance.timer")
+        out = self.status("--json", ufw_active=True)
+        self.assertEqual(self.codes(out), ["host_firewall_not_told"])
+        self.assertIn("misses 10 Agent Box openings", json.loads(out)["host_warnings"][0]["message"])
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": False}))
+        out = self.status("--json", ufw_active=True)
+        self.assertEqual(self.codes(out), ["builds_on_host", "host_firewall_not_told"])
+        told = next(w for w in json.loads(out)["host_warnings"] if w["code"] == "host_firewall_not_told")
+        self.assertIn("misses 6 Agent Box openings", told["message"])
+
 
 class RebuildDueTest(unittest.TestCase):
     """maintenance.rebuild_due, in local time and by dates alone: a window catches up a missed

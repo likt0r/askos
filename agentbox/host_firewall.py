@@ -32,6 +32,9 @@ NOTED = os.path.join(paths.STATE, "pending", "home-network-rules.json")
 _VM_COMMENT = "Agent Box VM ports"
 _HOME_COMMENT = "Agent Box home network"
 _SSH_COMMENT = "Agent Box SSH ports"
+_BUILD_COMMENT = "Agent Box build network"
+# the build network's bridge does not match abox-+ of the VM networks' rules
+_BUILD_PORTS = (("67", "udp"), ("53", "udp"), ("53", "tcp"))
 # firewalld_policy_drop: firewalld's own table while it starts, reloads or panics
 _KNOWN_TABLES = {"agentbox_vm", "agentbox_ports", "firewalld", "firewalld_policy_drop",
                  "libvirt_network", "netavark", "docker-bridges"}
@@ -221,7 +224,9 @@ def _clean_opening(raw):
             words = shlex.split(rule)
         except ValueError:
             return None
-        if not words or words[0] != "allow":
+        if not words or words[0] not in ("allow", "route"):
+            return None
+        if words[0] == "route" and words[1:2] != ["allow"]:
             return None
         return {"firewall": UFW, "rule": shlex.join(words)}
     kind = raw.get("kind", "rich-rule")
@@ -415,6 +420,61 @@ def plan_vm_ports(*, found=None):
     return items
 
 
+def plan_build_ports(bridge, *, found=None):
+    """The ufw openings of the build network, to note before applying them: DHCP and DNS from
+    its bridge to the Host, and its NAT egress (`route allow`). [] for none or unknown.
+
+    The route rule lets ufw forward everything from the bridge; what a build VM may reach is
+    still the build network's own chains' to decide (build_vm_run.rule_lines), since a drop in
+    any nft base chain is final.
+    """
+    found = detect() if found is None else found
+    if not _usable(found) or UFW not in found["firewalls"]:
+        return []
+    items = [_ufw_rule(["allow", "in", "on", bridge, "to", "any", "port", port, "proto", proto,
+                        "comment", _BUILD_COMMENT]) for port, proto in _BUILD_PORTS]
+    items.append(_ufw_rule(["route", "allow", "in", "on", bridge, "comment", _BUILD_COMMENT]))
+    return items
+
+
+def is_build_opening(item):
+    """Whether a noted opening is one of the build network's (by its Agent Box comment)."""
+    if not isinstance(item, dict) or item.get("firewall") != UFW or not isinstance(item.get("rule"), str):
+        return False
+    try:
+        words = _ufw_words(item["rule"])
+    except ValueError:
+        return False
+    return ("comment" in words
+            and " ".join(words[words.index("comment") + 1:]) == _BUILD_COMMENT)
+
+
+def build_ports(bridge, *, found=None):
+    """Open and note the build network's ufw openings; return human-readable changes."""
+    found = detect() if found is None else found
+    planned = plan_build_ports(bridge, found=found)
+    if not planned:
+        return []
+    note(openings=planned)      # before applying, as setup notes the home network's
+    return [_opening_text(i, "add") for i in apply(planned, found=found)]
+
+
+def take_back_build():
+    """Remove the build network's noted openings and forget them; return human-readable changes.
+
+    Runs when the build network goes (build_vm off), under the run lock, so no build VM uses it.
+    Without ufw there is nothing left to remove, and the notes go.
+    """
+    noted = read_noted()
+    mine = [item for item in noted["openings"] if is_build_opening(item)]
+    if not mine:
+        return []
+    rest = [item for item in noted["openings"] if item not in mine]
+    changed = take_back(mine) if shutil.which("ufw") else []
+    write_noted({"setups": noted["setups"], "openings": rest})
+    return changed
+
+
 def _plan_network(setup, found, ssh_only):
     if not _usable(found):
         return []
@@ -478,15 +538,24 @@ def _ufw_words(rule):
     return shlex.split(rule)
 
 
+def _interface_after(words, direction):
+    """The interface of `in on X` or `out on X` in a rule's words, None without that direction."""
+    if direction not in words:
+        return None
+    rest = words[words.index(direction) + 1:]
+    return rest[rest.index("on") + 1] if "on" in rest else None
+
+
 def _ufw_present(rule, status):
     """Whether ufw status contains this rule (including its Agent Box comment)."""
     words = _ufw_words(rule)
+    routed = words[:1] == ["route"]
     try:
-        port = words[words.index("port") + 1]
-        proto = words[words.index("proto") + 1]
+        port = None if routed else words[words.index("port") + 1]
+        proto = None if routed else words[words.index("proto") + 1]
     except (ValueError, IndexError):
         return False
-    interface = words[words.index("on") + 1] if "on" in words else None
+    interface = _interface_after(words, "in") or _interface_after(words, "out")
     source = words[words.index("from") + 1] if "from" in words else "Anywhere"
     comment = " ".join(words[words.index("comment") + 1:]) if "comment" in words else ""
     for line in status.splitlines():
@@ -497,6 +566,13 @@ def _ufw_present(rule, status):
         if len(columns) != 3:
             continue
         to, action, actual_source = columns
+        if routed:
+            # ufw shows a route rule as "To  ALLOW FWD  From", the interfaces on their sides
+            wanted_to = "Anywhere" + (f" on {_interface_after(words, 'out')}" if "out" in words else "")
+            wanted_from = "Anywhere" + (f" on {_interface_after(words, 'in')}" if "in" in words else "")
+            if action == "ALLOW FWD" and to == wanted_to and actual_source.strip() == wanted_from:
+                return True
+            continue
         to_words = to.split()
         if not to_words or to_words[0] not in (f"{port}/{proto}", port):
             continue
@@ -629,10 +705,11 @@ def ssh_ports(setup, *, found=None):
     return [_opening_text(i, "add") for i in added]
 
 
-def missing(setup, *, found=None):
+def missing(setup, *, found=None, bridge=None):
     """Openings an active running firewall lacks, as opening dicts (never permanent-only state).
 
-    Covers VM ports and all Network-mode home/SSH openings. Stopped firewalld is not active
+    Covers VM ports and all Network-mode home/SSH openings, and with ``bridge`` (the build
+    network's, while build_vm is on) its ufw openings too. Stopped firewalld is not active
     and is therefore not queried. Unknown and none return [].
     """
     found = detect() if found is None else found
@@ -645,6 +722,8 @@ def missing(setup, *, found=None):
         return []
     active["state"] = "+".join(active["firewalls"])
     items = plan_vm_ports(found=active)
+    if bridge:
+        items += plan_build_ports(bridge, found=active)
     if setup["mode"] == hostsetup.NETWORK:
         items += _plan_network(setup, active, False)
     items = _unique(items)

@@ -35,16 +35,31 @@ def save(state):
     os.replace(tmp, os.path.join(DIR, "ufw.json"))
 
 
+def interface_after(words, direction):
+    """The interface of `in on X` or `out on X`, None without that direction."""
+    if direction not in words:
+        return None
+    rest = words[words.index(direction) + 1:]
+    return rest[rest.index("on") + 1] if "on" in rest else None
+
+
 def parts(rule):
     words = shlex.split(rule)
+    comment = " ".join(words[words.index("comment") + 1:]) if "comment" in words else ""
+    tail = f" # {comment}" if comment else ""
+    if words[:1] == ["route"]:
+        # as ufw lists a route rule: To  ALLOW FWD  From, the interfaces on their sides
+        inside, outside = interface_after(words, "in"), interface_after(words, "out")
+        to = "Anywhere" + (f" on {outside}" if outside else "")
+        source = "Anywhere" + (f" on {inside}" if inside else "")
+        return to, "ALLOW FWD", source + tail
     port = words[words.index("port") + 1]
     proto = words[words.index("proto") + 1]
     interface = words[words.index("on") + 1] if "on" in words else None
     source = words[words.index("from") + 1] if "from" in words else "Anywhere"
-    comment = " ".join(words[words.index("comment") + 1:]) if "comment" in words else ""
     to = f"{port}/{proto}" + (f" on {interface}" if interface else "")
     action = "ALLOW IN" if "in" in words[:words.index("to")] else "ALLOW"
-    return to, action, source + (f" # {comment}" if comment else "")
+    return to, action, source + tail
 
 
 def status(state):
@@ -77,7 +92,9 @@ with open(os.path.join(DIR, "ufw.lock"), "a") as lock:
         sys.exit(0)
     deleting = argv[:1] == ["delete"]
     words = argv[1:] if deleting else argv
-    if not words or words[0] != "allow":
+    routed = words[:1] == ["route"]
+    action = words[1:2] if routed else words[:1]
+    if not action or action[0] != "allow":
         print(f"ufw (fake): unsupported: {argv}", file=sys.stderr)
         sys.exit(1)
     rule = shlex.join(words)

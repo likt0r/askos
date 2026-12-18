@@ -1234,7 +1234,10 @@ def apply():
             done.append(defined)
         changes[rec["name"]] = done
     # the build VMs' network exists only while build_vm is on; a build VM's start makes it
-    # (best effort: libvirt failing here says so and fails nothing; the next apply tries again)
+    # (best effort: libvirt failing here says so and fails nothing; the next apply tries again).
+    # Its ufw openings go with it: opened while it may exist, taken back by remove_network().
+    if values["build_vm"]:
+        adapter_changes += host_firewall.build_ports(build_vm_run.BRIDGE, found=found)
     try:
         build_network = False if values["build_vm"] else build_vm_run.remove_network()
     except Fail as f:

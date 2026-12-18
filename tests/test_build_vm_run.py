@@ -804,6 +804,40 @@ class NetworkTest(BuildVmTest):
             "10.0.0.0/8, ", "")}))
 
 
+    @unittest.skipUnless(shutil.which("nft") and shutil.which("unshare") and subprocess.run(
+        ["unshare", "-rn", "true"], capture_output=True).returncode == 0, "needs nft and user namespaces")
+    def test_a_ufw_route_opening_does_not_widen_the_build_networks_chains(self):
+        """A ufw-like forward base chain that accepts everything from aboxbuild (what
+        `ufw route allow in on aboxbuild` makes) cannot widen what a build VM reaches: the
+        build network's chains hook in earlier (priority -5, before ufw's 0), so their drops
+        end the packet first. A drop in any nft base chain is final. Checked from a real nft's
+        listing; not in the claims, it skips itself where namespaces are not allowed."""
+        ufw_like = ("table inet ufw_like {\n  chain forward {\n"
+                    "    type filter hook forward priority filter; policy drop;\n"
+                    '    iifname "aboxbuild" accept\n  }\n}\n')
+        rules = os.path.join(self.dir, "ufw-and-build.nft")
+        with open(rules, "w") as f:
+            f.write(ufw_like + generate.nft_rules([]))
+        out = os.path.join(self.dir, "forward.txt")
+        script = (f"nft -f {rules} && nft list chain inet agentbox_vm forward > {out} && "
+                  f"nft list chain inet ufw_like forward >> {out}")
+        self.assertEqual(subprocess.run(["unshare", "-rn", "sh", "-c", script]).returncode, 0)
+        with open(out) as f:
+            listing = f.read()
+        build, ufw = listing.split("table inet ufw_like", 1)
+        # the build network's chain hooks in first and drops what ufw would accept
+        self.assertIn("type filter hook forward priority filter - 5; policy accept;", build)
+        self.assertIn('iifname "aboxbuild" meta nfproto ipv6 drop', build)
+        blocked = next(line for line in build.splitlines() if 'iifname "aboxbuild" ip daddr {' in line)
+        self.assertTrue(blocked.rstrip().endswith(" drop"))
+        for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+                        "169.254.0.0/16", "127.0.0.0/8", "224.0.0.0/3"):
+            self.assertIn(network, blocked)
+        # ufw's chain accepts anything from the bridge, but only at the later priority
+        self.assertIn("type filter hook forward priority filter; policy drop;", ufw)
+        self.assertIn('iifname "aboxbuild" accept', ufw)
+
+
 class HostTest(BuildVmTest):
     def test_without_kvm_a_checked_image_or_enough_memory_no_build_vm_starts(self):
         """With build_vm on, a Build never falls back to the Host: it fails with what the Host

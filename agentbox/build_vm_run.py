@@ -92,7 +92,7 @@ import tarfile
 import tempfile
 import time
 
-from . import build_vm, domain_args, host_units, hostfacts, paths, programs, settings, state_files, states, virsh
+from . import build_vm, domain_args, host_firewall, host_units, hostfacts, paths, programs, settings, state_files, states, virsh
 from .errors import Fail
 from .registry import dom
 from .sanitize import clean
@@ -362,21 +362,26 @@ def _is_build_network(definition):
 
 
 def remove_network():
-    """With build_vm off (generate.apply): NETWORK stopped and undefined when libvirt has it;
-    whether it had. A network of that name with another bridge is not the build network and
-    stays. Removed under the run lock, and not while another holds it: a Build or a count read
-    build_vm on and its build VM may be on the network; the next apply removes it."""
+    """With build_vm off (generate.apply): NETWORK stopped and undefined when libvirt has it,
+    and the build network's noted Host firewall openings taken back; whether libvirt had it and
+    it was removed. A network of that name with another bridge is not the build network and
+    stays (no build VM uses it), its openings still go. Removed under the run lock, and not
+    while another holds it: a Build or a count read build_vm on and its build VM may be on the
+    network; the next apply removes it."""
     with state_files.locked_unless_held(RUN_LOCK) as free:
-        if not free or states.network(NETWORK_NAME) is None:
+        if not free:
             return False
-        definition = virsh.network_definition(NETWORK_NAME)
-        if definition is None or definition["bridge"] != BRIDGE:
-            return False
-        virsh.stop_network(NETWORK_NAME)        # an inactive one says so, which changes nothing
-        r = virsh.undefine_network(NETWORK_NAME)
-        if r.returncode != 0:
-            raise Fail(f"cannot remove the network {NETWORK}: {programs.summary(r)}", error="action_failed")
-        return True
+        removed = False
+        if states.network(NETWORK_NAME) is not None:
+            definition = virsh.network_definition(NETWORK_NAME)
+            if definition is not None and definition["bridge"] == BRIDGE:
+                virsh.stop_network(NETWORK_NAME)        # an inactive one says so, which changes nothing
+                r = virsh.undefine_network(NETWORK_NAME)
+                if r.returncode != 0:
+                    raise Fail(f"cannot remove the network {NETWORK}: {programs.summary(r)}", error="action_failed")
+                removed = True
+        host_firewall.take_back_build()
+        return removed
 
 
 # --- before it starts ----------------------------------------------------------------------------

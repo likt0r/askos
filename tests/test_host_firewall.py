@@ -594,6 +594,78 @@ class TakeBackTest(AdapterTest):
 
 
 
+class BuildPortsTest(AdapterTest):
+    """The build network's openings (#316): ufw lets the bridge's DHCP and DNS in and forwards
+    from it; the build network's own chains still decide what a build VM reaches."""
+
+    def planned(self, found):
+        return host_firewall.plan_build_ports("aboxbuild", found=found)
+
+    def test_ufw_gets_the_build_networks_dhcp_dns_and_route_openings(self):
+        found = self.detected(ufw_active=True)
+        planned = self.planned(found)
+        self.assertEqual([shlex.split(i["rule"]) for i in planned], [
+            ["allow", "in", "on", "aboxbuild", "to", "any", "port", "67", "proto", "udp",
+             "comment", "Agent Box build network"],
+            ["allow", "in", "on", "aboxbuild", "to", "any", "port", "53", "proto", "udp",
+             "comment", "Agent Box build network"],
+            ["allow", "in", "on", "aboxbuild", "to", "any", "port", "53", "proto", "tcp",
+             "comment", "Agent Box build network"],
+            ["route", "allow", "in", "on", "aboxbuild", "comment", "Agent Box build network"],
+        ])
+        changed = host_firewall.build_ports("aboxbuild", found=found)
+        self.assertEqual(len(changed), 4)
+        self.assertEqual(self.state("ufw")["rules"], [i["rule"] for i in planned])
+        # noted before applying, so a later run can take them back
+        self.assertEqual(host_firewall.read_noted()["openings"], planned)
+        # the status lists them, the route rule too: telling ufw again changes nothing
+        self.clear_calls()
+        self.assertEqual(host_firewall.build_ports("aboxbuild", found=found), [])
+        self.assertEqual([c["argv"] for c in self.calls("ufw") if c["argv"][:1] in (["allow"], ["route"])], [])
+
+    def test_inactive_or_absent_ufw_gets_no_build_opening(self):
+        found = self.detected(ufw_active=False)
+        self.assertEqual(self.planned(found), [])
+        self.assertEqual(host_firewall.build_ports("aboxbuild", found=found), [])
+        self.assertEqual(self.calls("ufw"), [])
+        self.assertFalse(os.path.exists(self.noted))
+        absent = {"state": "none", "firewalls": [], "firewalld_offline": False, "problems": []}
+        self.assertEqual(self.planned(absent), [])
+        self.assertEqual(host_firewall.build_ports("aboxbuild", found=absent), [])
+        self.assertEqual(self.calls("ufw"), [])
+
+    def test_firewalld_alone_is_not_told_about_the_build_network(self):
+        found = self.detected(systemctl_active=["firewalld.service"])
+        self.assertEqual(self.planned(found), [])
+        self.assertEqual(host_firewall.build_ports("aboxbuild", found=found), [])
+        self.assertEqual([c["argv"] for c in self.calls("firewall-cmd")
+                          if c["argv"][0].startswith(("--add", "--remove"))], [])
+
+    def test_take_back_removes_only_the_build_openings_and_keeps_the_host_setups(self):
+        found = self.detected(ufw_active=True)
+        home = host_firewall.plan_ssh_ports(NETWORK, found=found)
+        build = self.planned(found)
+        host_firewall.note(setups=[NETWORK], openings=home + build)
+        host_firewall.apply(home + build, found=found)
+        changed = host_firewall.take_back_build()
+        self.assertEqual(len(changed), len(build))
+        self.assertEqual(self.state("ufw")["rules"], [i["rule"] for i in home])
+        noted = host_firewall.read_noted()
+        self.assertEqual(noted["setups"], [NETWORK])
+        self.assertEqual(noted["openings"], home)
+        # nothing noted any more: nothing is removed
+        self.assertEqual(host_firewall.take_back_build(), [])
+
+    def test_missing_names_the_build_openings_only_with_its_bridge(self):
+        found = self.detected(ufw_active=True)
+        self.assertEqual(len(host_firewall.missing(NETWORK, found=found)), 6 + 3)
+        self.assertEqual(len(host_firewall.missing(NETWORK, found=found, bridge="aboxbuild")), 6 + 3 + 4)
+        host_firewall.vm_ports(found=found)
+        host_firewall.home_network(NETWORK, found=found)
+        host_firewall.build_ports("aboxbuild", found=found)
+        self.assertEqual(host_firewall.missing(NETWORK, found=found, bridge="aboxbuild"), [])
+
+
 class WarningCacheTest(AdapterTest):
     """agentbox watch asks for the warnings every few seconds: the Host firewall is asked again
     only after maintenance.FIREWALL_WARNINGS_FOR, or at once when the Host setup changed."""
