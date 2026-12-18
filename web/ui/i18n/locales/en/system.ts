@@ -214,6 +214,18 @@ export default {
           title: 'Builds run as root on the Host',
           description: 'The setting Build VMs is off: the code of every Build (packages, install scripts, Recipes) runs as root on the Host, and the daily package count does too. Turn Build VMs on in the Settings, or run sudo agentbox set-settings build_vm=true on the Host, to run them in throwaway build VMs. This notice stays until it is on.',
         },
+        port_rules_not_loaded: {
+          title: 'The port rules are not loaded',
+          description: 'The Own table in the kernel differs from /etc/agentbox/ports.nft. Run sudo systemctl reload-or-restart agentbox-ports.service, or sudo agentbox regenerate, on the Host.',
+        },
+        host_firewall_not_told: {
+          title: 'The Host firewall misses Agent Box openings',
+          description: 'An active Host firewall has not been told every port Agent Box accepts. Run sudo agentbox regenerate on the Host.',
+        },
+        host_firewall_unknown: {
+          title: 'The Host firewall cannot be read',
+          description: 'Agent Box could not read the Host firewall state, so it changed nothing. Check the firewall and run sudo agentbox regenerate on the Host.',
+        },
       },
     },
   },

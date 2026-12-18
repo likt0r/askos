@@ -214,6 +214,18 @@ export default {
           title: 'Builds laufen als root auf dem Host',
           description: 'Die Einstellung Build-VMs ist aus: Der Code jedes Builds (Pakete, Installationsskripte, Rezepte) läuft als root auf dem Host, ebenso die tägliche Zählung der Paket-Updates. Build-VMs in den Einstellungen einschalten oder auf dem Host sudo agentbox set-settings build_vm=true ausführen, damit sie in Wegwerf-Build-VMs laufen. Dieser Hinweis bleibt, bis sie an ist.',
         },
+        port_rules_not_loaded: {
+          title: 'Die Port-Regeln sind nicht geladen',
+          description: 'Die eigene Tabelle im Kernel weicht von /etc/agentbox/ports.nft ab. Auf dem Host sudo systemctl reload-or-restart agentbox-ports.service oder sudo agentbox regenerate ausführen.',
+        },
+        host_firewall_not_told: {
+          title: 'Der Host-Firewall fehlen Freigaben von Agent Box',
+          description: 'Eine aktive Host-Firewall kennt nicht jeden Port, den Agent Box annimmt. Auf dem Host sudo agentbox regenerate ausführen.',
+        },
+        host_firewall_unknown: {
+          title: 'Die Host-Firewall ist nicht lesbar',
+          description: 'Agent Box konnte den Zustand der Host-Firewall nicht lesen und hat deshalb nichts geändert. Die Firewall prüfen und auf dem Host sudo agentbox regenerate ausführen.',
+        },
       },
     },
   },

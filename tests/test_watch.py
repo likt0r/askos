@@ -76,7 +76,9 @@ class WatchTest(unittest.TestCase):
         os.symlink("base-20261101-120000.qcow2", self.path("var/lib/agentbox/images/base.qcow2"))
         for prog, script in (("virsh", "fake_virsh.py"), ("qemu-img", "fake_qemu_img.py"),
                              ("systemctl", "fake_systemctl.py"), ("journalctl", "fake_journalctl.py"),
-                             ("dnf", "fake_dnf.py"), ("ss", "fake_ss.py")):
+                             ("dnf", "fake_dnf.py"), ("ss", "fake_ss.py"), ("nft", "fake_nft.py"),
+                             ("ufw", "fake_ufw.py"), ("firewall-offline-cmd", "fake_firewall_offline_cmd.py"),
+                             ("ip", "fake_ip.py")):
             fake(os.path.join(self.dir, "bin", prog), script)
         vm_records.write(self.root)
         write_passwd(self.root)
@@ -396,6 +398,20 @@ class SnapshotTest(WatchTest):
         # regenerate wrote it: the warning goes, though no unit listed changed
         open(self.path("etc/systemd/system/agentbox-maintenance.timer"), "w").close()
         self.assertEqual(self.event("services", lambda d: not d["warnings"])["warnings"], [])
+
+    def test_services_say_when_network_modes_own_table_is_not_loaded(self):
+        vm_records.write_host_setup(self.root)
+        rules = ("table inet agentbox_ports {\n  chain input {\n"
+                 "    type filter hook input priority -5; policy accept\n"
+                 "    tcp dport 8800 jump ports\n  }\n}\n")
+        with open(self.path("etc/agentbox/ports.nft"), "w") as f:
+            f.write(rules)
+        self.scenario(vms={"priv": {"state": "shut off", "managed_save": True}}, systemctl_units=UNITS,
+                      nft_port_table=rules.replace("jump ports", "accept"))
+        self.start()
+        [warning] = self.event("services")["warnings"]
+        self.assertEqual(warning["code"], "port_rules_not_loaded")
+        self.assertIn("agentbox-ports.service", warning["message"])
 
     def test_services_say_for_as_long_as_builds_run_on_the_host(self):
         """ADR 0025: while build_vm is off, the System page's lasting notice."""
