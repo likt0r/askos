@@ -212,10 +212,16 @@ class GenerationTest(unittest.TestCase):
             ("203.0.113.0/24", 10443),
         ])
 
-    def test_only_an_ipv4_network_goes_into_the_rules(self):
+    def test_only_an_ipv4_network_goes_into_the_rules_and_a_damaged_setup_still_closes_its_ports(self):
         noted = (network_note(9443, '0.0.0.0/0 } accept\n  chain x {'), network_note(9444, "2001:db8::/64"),
-                 network_note(9445, None), network_note(9446, "10.0.0.1/24"))
-        self.assertEqual(tuple(stripped_lines(generate.port_rules(LOCAL, noted=noted))), EMPTY_TRANSACTION)
+                 network_note(9445, None), network_note(9446, "10.0.0.1/24"),
+                 {"mode": "network", "web_port": "9447"}, {"mode": "network"})
+        text = generate.port_rules(LOCAL, noted=noted)
+        self.assertNotIn("0.0.0.0/0", text)
+        self.assertEqual(port_set(chain(text, "input")[1]),
+                         {ORCA_REJECT, DESKTOP_ORCA, SSH_PORTS, "9443", "9444", "9445", "9446"})
+        self.assertEqual(chain(text, "ports"), [BRIDGE_RETURN, LOOPBACK_ACCEPT, ESTABLISHED_ACCEPT,
+                                                "meta nfproto ipv6 reject", "reject"])
 
     def test_web_port_443_returns_vm_and_build_traffic_before_every_reject(self):
         text = generate.port_rules(network_setup(443))

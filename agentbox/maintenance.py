@@ -341,7 +341,7 @@ def _port_rules_warning(setup):
     except OSError:
         expected = ""
     try:
-        answer = programs.run(["nft", "list", "table", "inet", "agentbox_ports"], 30, ok=None)
+        answer = programs.run(["nft", "list", "table", "inet", "agentbox_ports"], 30, ok=None, c_locale=True)
     except Fail:
         return None
     if answer.returncode:

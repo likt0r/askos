@@ -110,28 +110,29 @@ def port_rules(recorded, noted=()):
     The recorded Host setup and every Network-mode setup still noted by setup contribute
     their own home network and Control Room port. VM and build bridges return to
     ``agentbox_vm``; loopback and established replies pass; IPv6 and every other source
-    are rejected. With only Local-only setups there are no chains and so no port rules.
+    are rejected. With only Local-only setups there are no chains and so no port rules. A
+    Network-mode setup whose port or network a file damaged still closes what it can: the
+    Orca and SSH ports, and its port when that is a port, with no accept.
     """
-    setups, seen = [], set()
+    setups, web_ports, network_mode = [], set(), False
     for setup in (recorded, *tuple(noted)):
         if not isinstance(setup, dict) or setup.get("mode") != hostsetup.NETWORK:
             continue
+        network_mode = True
         network, port = setup.get("home_network"), setup.get("web_port")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             continue
+        web_ports.add(port)
         try:        # only an IPv4 network goes into the nft text, never what else a file says
             network = str(ipaddress.IPv4Network(network, strict=True))
         except (TypeError, ValueError):
             continue
-        marker = (network, port)
-        if marker not in seen:
-            seen.add(marker)
+        if (network, port) not in setups:
             setups.append((network, port))
     lines = ["table inet agentbox_ports", "delete table inet agentbox_ports",
              "table inet agentbox_ports {"]
-    if setups:
-        web_ports = sorted({port for _, port in setups})
-        jump_ports = [*(str(port) for port in web_ports), firewall.ORCA_REJECT[0],
+    if network_mode:
+        jump_ports = [*(str(port) for port in sorted(web_ports)), firewall.ORCA_REJECT[0],
                       firewall.ORCA_REJECT[1], firewall.SSH_PORTS]
         lines += [
             "  chain input {",

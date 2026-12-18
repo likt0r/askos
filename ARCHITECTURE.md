@@ -2158,7 +2158,8 @@ capabilities) and does the Host steps, in this order
     is written for the recorded Host setup alone and loaded, and last the noted file is
     cleared. So on a switch to Local-only no port listens on every address without its rules.
     A Host firewall the Adapter cannot read keeps its noted openings for a later run, but the
-    table still goes back to the recorded Host setup.
+    table still goes back to the recorded Host setup. A connection the replaced home network
+    opened before stays up as established until it closes.
     A run that stops before leaves them in place, and running setup again takes back what the
     Host setup it finds recorded does not need: the old rules after a switch, or the new home
     network's after a run that stopped before writing it. A rule `agentbox setup` did not add

@@ -82,7 +82,7 @@ sudo agentbox setup --mode network --bind 192.0.2.8 --home-network 192.0.2.0/24 
 It writes the **Host setup** (`/etc/agentbox/host.json`), asks for the Control Room password
 twice (at least 16 characters), creates the certificate and does the Host steps listed in
 [ARCHITECTURE.md](ARCHITECTURE.md#setting-a-host-up): groups, the lists a new Host starts
-with, the firewall zone of the VM networks, the units, and the Control Room. Then:
+with, the Host firewall and Agent Box's own port rules, the units, and the Control Room. Then:
 
 ```sh
 sudo agentbox set-github-app <APP_ID> < key.pem   # a GitHub App (see below), checked with GitHub first
@@ -175,8 +175,8 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
   the RPM, is decided and not built ([ADR
   0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
   [#311](https://github.com/likt0r/askos/issues/311)). Until then setup and the units assume
-  Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side is tested
-  with a fake only), an RPM installed with `dnf`, and `dnf needs-restarting` for the Control
+  Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side runs on no
+  Host yet, only in a CI job against Ubuntu's ufw), an RPM installed with `dnf`, and `dnf needs-restarting` for the Control
   Room's reboot notice.
 - **Debian and other distributions without `dnf`:** there is no package for them, for the same
   reasons; a further package would add to the testing ([ADR
