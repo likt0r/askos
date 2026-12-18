@@ -193,6 +193,120 @@ class WorkflowsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
 
 
+class RpmWorkflowTest(unittest.TestCase):
+    """rpm.yml: the RPM job that documentation-only pull requests skip, and its dnf cache."""
+
+    def setUp(self):
+        self.lines = workflows()["rpm.yml"]
+        self.job = jobs(self.lines)["rpm"]
+
+    def paths(self):
+        _, on = block(self.lines, "on")
+        _, pull_request = block(on, "pull_request", 2)
+        _, paths = block(pull_request, "paths", 4)
+        return [re.match(r"^\s+- '(.*)'$", line).group(1) for line in paths if line.strip()]
+
+    def test_a_pull_request_that_changes_only_documentation_skips_it(self):
+        """The patterns are read in order: a later one overrides an earlier one."""
+        def runs(path):
+            run = False
+            for pattern in self.paths():
+                negated = pattern.startswith("!")
+                glob = pattern.lstrip("!")
+                regex = re.escape(glob).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*") \
+                    .replace(r"\*", "[^/]*")
+                if re.fullmatch(regex, path):
+                    run = not negated
+            return run
+
+        for path in ("docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md", "docs/claims.md",
+                     "CONTRIBUTING.md", "GLOSSARY.md", "web/ui/README.md", "CHANGELOG.md"):
+            self.assertFalse(runs(path), path)
+        # README.md is packaged as %doc (rpm/agentbox.spec)
+        for path in ("README.md", "rpm/agentbox.spec", "rpm/dnf.sh", "agentbox/cli.py",
+                     "tests/test_claims.py", "web/ui/package-lock.json",
+                     ".github/workflows/rpm.yml", "VERSION"):
+            self.assertTrue(runs(path), path)
+        self.assertIn("%doc README.md", read("rpm", "agentbox.spec"))
+
+    def test_a_push_to_main_always_runs_it_and_ci_runs_on_every_pull_request(self):
+        _, on = block(self.lines, "on")
+        _, push = block(on, "push", 2)
+        self.assertEqual([line.strip() for line in push if line.strip()], ["branches: [main]"])
+        ci = workflows()["ci.yml"]
+        _, on = block(ci, "on")
+        self.assertEqual([line.strip() for line in on if line.strip()],
+                         ["pull_request:", "push:", "branches: [main]"])
+        for job in ("python-tests", "ui"):
+            self.assertIn(job, jobs(ci))
+        self.assertNotIn("rpm", jobs(ci))
+
+    def test_the_three_containers_share_one_dnf_cache_that_actions_cache_keeps(self):
+        mount = '-v "$RUNNER_TEMP/dnf-cache:/var/cache/libdnf5"'
+        runs = [line for script in scripts(self.job) for line in script.splitlines()
+                if line.strip().startswith("docker run")]
+        self.assertEqual([re.search(r"/src/rpm/([\w-]+\.sh)", line).group(1) for line in runs],
+                         ["build.sh", "install-test.sh", "upgrade-test.sh"])
+        for line in runs:
+            self.assertIn(mount, line)
+            self.assertNotIn(f"{mount}:ro", line)
+        cache = next(step for step in steps(self.job) if uses(step).startswith("actions/cache@"))
+        text = "\n".join(cache)
+        self.assertIn("path: ${{ runner.temp }}/dnf-cache", text)
+        self.assertIn("key: dnf-fedora-${{ matrix.fedora }}-${{ steps.week.outputs.week }}", text)
+        self.assertIn("restore-keys: dnf-fedora-${{ matrix.fedora }}-", text)
+        # the containers write it as root, the cache step saves it as the runner user
+        last = steps(self.job)[-1]
+        self.assertIn("chown -R", "".join(scripts(last)))
+
+    def test_a_release_builds_without_the_cache(self):
+        release = "\n".join(workflows()["release.yml"])
+        self.assertNotIn("actions/cache", release)
+        self.assertNotIn("dnf-cache", release)
+        self.assertNotIn("libdnf5", release)
+
+
+class DnfHelperTest(unittest.TestCase):
+    """rpm/dnf.sh: the one way the three RPM scripts run dnf."""
+
+    SCRIPTS = ("build.sh", "install-test.sh", "upgrade-test.sh")
+
+    def test_the_scripts_run_dnf_only_through_it(self):
+        for name in self.SCRIPTS:
+            text = read("rpm", name)
+            self.assertIn('. "$src/rpm/dnf.sh"', text, name)
+            self.assertNotRegex(text, r"(?m)^\s*dnf\b", name)
+
+    def test_it_is_quiet_logs_to_stderr_and_drops_slow_mirrors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_executable(os.path.join(tmp, "dnf"),
+                            "#!/bin/sh\necho \"dnf $*\" >> \"$CALLS\"\necho noisy\necho noisy >&2\n")
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", CALLS=os.path.join(tmp, "calls"))
+            r = subprocess.run(["bash", "-c", '. rpm/dnf.sh; dnf_run install --setopt=x=1 git-core vim'],
+                               cwd=REPO, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "")
+            stamp = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+            start, noise, done = r.stderr.splitlines()
+            self.assertRegex(start, rf"^{stamp} dnf install --setopt=x=1 git-core vim: start$")
+            self.assertRegex(done, rf"^{stamp} dnf install --setopt=x=1 git-core vim: done$")
+            self.assertEqual(noise, "noisy")
+            with open(env["CALLS"]) as f:
+                self.assertEqual(f.read().strip(),
+                                 "dnf -y -q --setopt=keepcache=True --setopt=minrate=1M "
+                                 "--setopt=timeout=30 install --setopt=x=1 git-core vim")
+
+    def test_a_failing_dnf_stops_the_script_without_a_done_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_executable(os.path.join(tmp, "dnf"), "#!/bin/sh\nexit 1\n")
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            r = subprocess.run(["bash", "-c", 'set -e; . rpm/dnf.sh; dnf_run install x; echo after'],
+                               cwd=REPO, env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("after", r.stdout)
+            self.assertNotIn("done", r.stderr)
+
+
 class ReleaseWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -265,7 +379,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('/src/rpm/build.sh /out', build)
         self.assertIn('/src/rpm/install-test.sh "/out/$rpm" "$TAG"', build)
         fedora = re.compile(r"^\s+fedora: (\[.*\])$")
-        ci = jobs(workflows()["ci.yml"])["rpm"]
+        ci = jobs(workflows()["rpm.yml"])["rpm"]
         self.assertEqual([m.group(1) for line in rpm if (m := fedora.match(line))],
                          [m.group(1) for line in ci if (m := fedora.match(line))])
 

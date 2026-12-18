@@ -29,7 +29,9 @@ root in a throwaway container and refuse to run anywhere else; their headers sho
 them with podman. Outside that container the two test modules only check the spec, the units
 and the sudoers rule it installs, and its removal against `agentbox regenerate`. Nothing is
 uploaded: an RPM exists only for a Release, whose workflow builds it the same way
-([docs/releasing.md](docs/releasing.md)).
+([docs/releasing.md](docs/releasing.md)). This runs in `.github/workflows/rpm.yml`, which a pull
+request that changes only `docs/` and Markdown files other than `README.md` skips; the three
+containers share a dnf cache (`rpm/dnf.sh`).
 
 Only the owner changes files under `.github/workflows/`: a VM's GitHub tokens have no
 `workflows` permission, so a push from a VM that touches them is refused, except during a
