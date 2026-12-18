@@ -14,6 +14,8 @@ The RPM keeps what ADR 0006 requires (root-owned files, `python3 -I` starter, th
 - An update never restarts, pauses or resets a VM. Services restart; a new Build takes effect at the next Reset.
 - The package writes a Host setup only if none exists and never touches `settings.json`, the VM registry or the certificate, so an existing Host adopts it in place. `titan` moves with `0.1.0`; the install scripts then go.
 - Releases start at `0.1.0`. `1.0.0` follows once Local-only and the update path have run on a second Host. MAJOR means an update needs manual work from the owner (an unmigrated format change, a broken `/api/v1`, a removed Safeguard).
+
+  _Amended (2026-12-18, decided by the owner):_ `1.0.0` follows only once every target platform demonstrably works: a passing check of the whole Host on each of Fedora, Ubuntu 26.04 LTS ([ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)) and macOS on Intel and on Apple silicon ([ADR 0028](0028-a-mac-becomes-a-host-natively.md)). Until then a breaking change (`feat!`, a `BREAKING CHANGE:` footer) raises the MINOR, through `preMajor` in `.release-it.json`, and still lands in the notes under BREAKING CHANGES; `1.0.0` is chosen with the Release button's `major` increment.
 - Automatic updates are the owner's choice and off by default, since the package runs as root on the Host.
 
 ## Considered Options

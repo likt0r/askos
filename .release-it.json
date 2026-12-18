@@ -17,7 +17,8 @@
     },
     "@release-it/conventional-changelog": {
       "preset": {
-        "name": "conventionalcommits"
+        "name": "conventionalcommits",
+        "preMajor": true
       },
       "infile": "CHANGELOG.md"
     }

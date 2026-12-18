@@ -1,5 +1,5 @@
 """The Release tooling (ADR 0009): release-it turns the commit types since the last tag into the
-next semantic version, as `fix`, `feat` and `feat!` promise, and takes the increment the Release
+next semantic version, as `fix`, `feat` and `feat!` promise below 1.0.0, and takes the increment the Release
 button hands it (.github/workflows/release.yml, tests/test_workflows.py).
 
 Each case runs release-it with --dry-run or --release-version in a scratch Git repository (a
@@ -73,22 +73,29 @@ class NextVersionTest(unittest.TestCase):
         self.commit("fix: a bug")
         self.assertEqual(self.next_version(), "0.1.1")
 
-    def test_a_feature_is_the_next_minor(self):
+    def test_below_1_0_a_feature_is_the_next_patch(self):
+        """The preset's `preMajor` moves every bump one level down below 1.0.0."""
         self.commit("feat: something new")
+        self.assertEqual(self.next_version(), "0.1.1")
+
+    def test_below_1_0_a_breaking_change_is_the_next_minor_not_1_0_0(self):
+        """1.0.0 is chosen with the `major` increment, never by a commit (ADR 0009)."""
+        self.commit("feat!: drop the old API")
+        self.assertEqual(self.next_version(), "0.2.0")
+        self.assertEqual(self.release_it("--release-version"), "0.2.0\n")
+
+    def test_a_breaking_change_footer_is_the_next_minor_below_1_0(self):
+        self.commit("fix: a bug\n\nBREAKING CHANGE: the old API is gone")
         self.assertEqual(self.next_version(), "0.2.0")
 
-    def test_a_breaking_change_is_the_next_major(self):
-        self.commit("feat!: drop the old API")
-        self.assertEqual(self.next_version(), "1.0.0")
-
     def test_the_biggest_change_wins(self):
-        for message in ("fix: a bug", "feat: something new", "docs: explain it", "fix(web): another bug"):
+        for message in ("fix: a bug", "feat!: drop the old API", "docs: explain it", "fix(web): another bug"):
             self.commit(message)
         self.assertEqual(self.next_version(), "0.2.0")
 
     def test_the_button_asks_for_the_next_version_alone(self):
         """With the increment `auto`, the Release button first asks release-it for the version."""
-        self.commit("feat: something new")
+        self.commit("feat!: drop the old API")
         self.assertEqual(self.release_it("--release-version"), "0.2.0\n")
 
     def test_commits_that_raise_no_version_find_none_and_a_patch_is_asked_for(self):
@@ -104,6 +111,7 @@ class NextVersionTest(unittest.TestCase):
         self.assertEqual(self.next_version("major"), "1.0.0")
         self.commit("feat!: drop the old API")
         self.assertEqual(self.next_version("patch"), "0.1.1")
+        self.assertEqual(self.next_version("major"), "1.0.0")
 
     def test_the_version_is_written_to_the_one_file_that_holds_it(self):
         self.commit("fix: a bug")
