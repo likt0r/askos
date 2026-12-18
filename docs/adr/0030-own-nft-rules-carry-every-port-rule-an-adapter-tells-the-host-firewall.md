@@ -1,6 +1,6 @@
 # Agent Box's own nft rules carry every port rule; an adapter tells the host firewall
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. Not implemented; the work is tracked in #309.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in #309. Four of them await the owner's confirmation: the names, the firewalld zone, the update path and `Requires: firewalld`. Not implemented; the work is tracked in #309.
 
 ## Context
 
@@ -32,81 +32,93 @@ The second place does not carry over to other Hosts:
 
 ## Follows from it, or proposed
 
-Proposed in the plan and its reviews. The owner was given these and did not object, but did not state them. #309 may refine them.
+Proposed in the plan and its reviews. The owner was given most of these and did not object, but did not state them. #309 may refine them. Four points were proposed in the review of this record and await the owner's confirmation; each is marked so below.
 
-- **Names.**
+- **Names**, awaiting the owner's confirmation.
   - The table is `inet agentbox_ports`, its file `/etc/agentbox/ports.nft`, and its unit `agentbox-ports.service`, shipped in the RPM.
-  - No unit of a VM can take that name: a VM's units are named `agentbox-<kind>-<vm>` (`footprint.UNIT_TEMPLATES`).
+  - The warning codes are `port_rules_not_loaded`, `host_firewall_not_told` and `host_firewall_unknown` (below).
+  - No unit of a VM can take the unit's name: a VM's units are named `agentbox-<kind>-<vm>` (`footprint.UNIT_TEMPLATES`).
   - The adapter is a module of its own, for example `agentbox/host_firewall.py`.
-- **The rules**, in one nft transaction (`table`, `delete table`, then the table), as `nft_rules` writes the VM networks'. A reload therefore has no gap.
-  - The input chain hooks in before firewalld's and ufw's chains, at priority -5 as `agentbox_vm` does. It sends the Control Room's port, 6768-7054, 16768 and 2201-2454 to a chain that does this, in order:
-    1. `iifname "lo" accept`;
-    2. accepts the home network over IPv4 on the Control Room's port, 6801-7054 and 2201-2454;
-    3. `meta nfproto ipv6 reject`;
-    4. rejects the rest.
+- **The rules** are one nft transaction (`table`, `delete table`, then the table), as `nft_rules` writes the VM networks'. nft applies a file whole or not at all: a reload that fails leaves the table that was loaded, and a reload that succeeds has no gap.
+  - The input chain hooks in before firewalld's and ufw's chains, at priority -5 as `agentbox_vm` does. It sends the port set to a chain that does this, in order:
+    1. `iifname { "abox-*", "aboxbuild" } return`: traffic from the VM networks and the build network stays `agentbox_vm`'s to decide (`registry.bridge`, `build_vm_run.BRIDGE`). Without it, a Control Room port of 53, 443, 9100 or 9101 would reject every VM's traffic to the Host. [PR #308](https://github.com/likt0r/askos/pull/308) (ADR 0029) proposes refusing a Control Room port below 1024, which would remove that case, but the chain does not depend on it.
+    2. `iifname "lo" accept`.
+    3. Accepts each home network over IPv4 on its Control Room port, 6801-7054 and 2201-2454.
+    4. `meta nfproto ipv6 reject`.
+    5. Rejects the rest.
   - So the home network still cannot reach 6768-6800 and 16768, as today.
-  - In Local-only the table is empty. Nothing listens beyond loopback, and Local-only keeps "no firewall rules for any other network".
+  - **The port set and the home networks** are the union of the recorded Host setup's and those of every Host setup that setup has noted and not yet taken back. Each brings its mode, Control Room port and home network. The table is empty only while the recorded Host setup is Local-only and nothing is noted. So Local-only keeps "no firewall rules for any other network", and a switch from Network mode keeps the old rules until setup takes them back. `regenerate`, a reload and a reboot never drop a rule that setup still holds.
+- **Noted items.** `pending/home-network-rules.json` today holds firewalld rich-rule strings. It becomes adapter-neutral, holding two kinds of item:
+  - Host setups, as their mode, Control Room port and home network, for the own table;
+  - the adapter's openings, each with the firewall it went to (`firewalld` with its zone, or `ufw`) and its rule.
 - **The unit.**
   - `Type=oneshot`, `RemainAfterExit=yes`, and `ExecStart=` and `ExecReload=` both run `nft -f` on the file.
-  - **No `ExecStop`.** A stop, an update or the package's removal leaves the table in the kernel. Changes go through `reload`, never `restart`. `agentbox-vmnet.service` deletes its table on stop, which here would open the ports, and the package relies on that unit never being stopped (`rpm/agentbox.spec`, `%preun`; [docs/releasing.md](../releasing.md), "What stays").
-  - `DefaultDependencies=no` and `After=local-fs.target`. With the default dependencies, `Before=sockets.target` would be an ordering cycle through `basic.target`. For the same reason it is not `After=firewalld.service`, since firewalld starts after `basic.target`.
+  - **No `ExecStop`.** A stop, an update or the package's removal leaves the table in the kernel. `agentbox-vmnet.service` deletes its table on stop, which here would open the ports, and the package relies on that unit never being stopped (`rpm/agentbox.spec`, `%preun`; [docs/releasing.md](../releasing.md), "What stays").
+  - `DefaultDependencies=no` and `After=local-fs.target`. With the default dependencies, `Before=sockets.target` would be an ordering cycle through `basic.target`. For the same reason the unit is ordered after neither `firewalld.service` nor `nftables.service`: both keep the default dependencies and start after `basic.target`.
   - It is in neither the stop list nor the restart list of the spec.
-  - The socket units of the Orca and SSH ports and `agentbox-web.service` have `Requires=` and `After=` on it in both modes. A failed load fails their start. Stopping the unit stops them first.
+  - The socket units of the Orca and SSH ports and `agentbox-web.service` have `Requires=` and `After=` on it in both modes. A failed load fails their start, and stopping the unit stops them first.
   - Whether firewalld's start or reload leaves the table is checked on Fedora as part of #309. It leaves `agentbox_vm` today.
-- **The home networks in the table** are those of the recorded Host setup plus those setup has noted and not yet taken back. So `regenerate`, a reload and a reboot never drop a rule that setup still holds.
+- **Loading.** Setup, `regenerate` and `set-ssh` load the table with `systemctl reload-or-restart`. That starts the unit when it is inactive and reloads it otherwise; since the unit has `ExecReload=`, it never restarts it. A load that fails stops the command before any socket is written, restarted or enabled.
 - **The order of setup's steps** keeps the three promises of [Host access](../../ARCHITECTURE.md#host-access) for both layers. Those promises are: the rules come before any port listens on every address; a run that stops keeps them; they are taken back only once no port listens on every address.
-  1. The step "Firewall for the home network" first notes what it will add and what the replaced Host setup had that the new one has not, as today.
-  2. It then writes and loads the own table for the new Host setup plus everything noted, then lets the adapter add its openings. All of this happens before `regenerate`.
-  3. `regenerate` writes the table from the recorded Host setup plus the noted networks, before any unit.
-  4. The last step, under today's guard for a VM being deleted, has the adapter remove what is no longer needed and writes the table for the recorded Host setup alone.
+  1. The step that enables `agentbox-vmnet.service` writes `ports.nft` from the recorded Host setup plus everything noted, loads it, and enables `agentbox-ports.service`. On a first setup the table is empty. So a setup that stops later still leaves a file for the next boot.
+  2. The step "Firewall for the home network" first notes the new Host setup, what the adapter is about to add, and what the replaced Host setup had that the new one does not, as today. It then writes and loads the table for the recorded Host setup plus everything noted, and only then lets the adapter add its openings. All of this happens before `regenerate`.
+  3. `regenerate` writes the table from the recorded Host setup plus everything noted, before any unit.
+  4. The last step keeps today's guard for a VM being deleted. It takes back each noted opening from the firewall the item names, not from the one detected now. A firewalld that is installed but not running is changed through `firewall-offline-cmd`, so its permanent rich rules do not outlive the switch. It then writes the table for the recorded Host setup alone, and clears what was noted.
 
   `set-ssh` loads the table and the adapter's SSH openings before it enables an SSH socket, as it adds the rich rules today.
 - **The adapter.**
-  - It detects one of four states: `firewalld` (running), `ufw` (active), `none`, or `unknown`. `unknown` is a firewall it cannot read, or an input base chain with a drop policy in a table that belongs to neither Agent Box, firewalld nor ufw.
-  - It tells each active firewall it knows. It changes nothing for `unknown` and calls nothing for `none`. The setup step that opens the zone `libvirt` today becomes "Host firewall" and says what it found.
-  - That step and `regenerate` **no longer need firewalld running**. A firewalld that is installed but stopped is `none`. If it starts later, the warning below names it until `regenerate` tells it.
-- **firewalld** keeps today's rich-rule strings, unchanged, rejects included. An updated Fedora Host keeps the rules it has, and nothing an earlier Release added is left behind for `_take_back` to miss. The rejects also cover a default zone whose target accepts.
+  - It detects one of four states: `firewalld` (running), `ufw` (active), `none`, or `unknown`. Detecting `unknown` is best-effort. The adapter looks for an input base chain with a drop policy in a table that belongs to neither Agent Box, firewalld nor ufw. It misses a chain with an accept policy whose last rule drops, and rules in legacy iptables, which nft does not list.
+  - It tells each active firewall it knows. It changes nothing for `unknown` and calls nothing for `none`.
+  - The setup step that opens the zone `libvirt` today becomes "Host firewall" and says what it found. That step and `regenerate` run whether or not firewalld runs: a firewalld that is installed but stopped is `none`. If it starts later, the warning below names it until `regenerate` tells it.
+- **firewalld** keeps today's rich-rule strings, rejects included. The rejects also cover a zone whose target accepts.
+  - The rules go into the zone of the interface that holds the bind address, or the default zone when no zone names that interface. This is awaiting the owner's confirmation.
+  - On a Host whose interface is in the default zone, which is the usual case, an updated Host keeps the rules it has. Elsewhere the earlier Release's rules stay in the default zone, where they accept only the home network.
 - **ufw:**
   - `ufw allow from <home network> to any port <p> proto tcp`, with ranges written `6801:7054`.
   - For the VMs, `ufw allow in on abox-+ to any port <p> proto <tcp|udp>` for 67/udp, 53/udp, 53/tcp, and 443, 9100 and 9101 over TCP.
   - Each rule carries a comment naming Agent Box, and is noted and taken back as the rich rules are.
   - In #309 the ufw side is complete in code and tested with a fake `ufw`. No Host runs it until the Ubuntu tickets.
-  - The build VMs' NAT network meets ufw's forward policy, which drops by default. That is for the Ubuntu tickets.
-- **Warning codes** in `host_warnings` and the `services` event, for example:
-  - `port_rules_not_loaded`: in Network mode, the table in the kernel (`nft list table`) is not what the file says;
-  - `host_firewall_not_told`: an active firewall lacks an opening, read from its running state;
-  - `host_firewall_unknown`.
+  - The build network's bridge `aboxbuild` does not match `abox-+`. With ufw active, a build VM loses DHCP and DNS to the Host, and ufw's forward policy (drop by default) cuts its NAT egress. The Ubuntu tickets cover both.
+- **Warnings** in `host_warnings` and the `services` event:
+  - `port_rules_not_loaded`: in Network mode, the table in the kernel is not what the file says. The check lists it with `nft list table` and compares normalised listings, as `build_vm_run.rules_problem` compares the build network's chains. nft sorts and merges port sets, prints the priority as `filter - 5`, and prints `meta nfproto ipv6 reject` as `reject with icmpv6 port-unreachable`. Where nft cannot be asked (no root), this code is not reported, and nothing else is reported in its place. `agentbox status` needs root, so this matters only for callers that run without it.
+  - `host_firewall_not_told`: an active firewall lacks an opening, read from its running state.
+  - `host_firewall_unknown`: detection found `unknown`.
 
   Each goes into the API docs and both UI locales ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)). Host warnings pass through the backend as they are and are not in its error table. `agentbox watch` asks for warnings on every poll, so the firewall part may be cached for about a minute.
-- **The update to this Release.**
-  - `agentbox-web.service` then requires a unit whose file only `setup` or `regenerate` writes, since the package's scriptlets never run agentbox. So the Control Room stays stopped until `sudo agentbox setup` runs. The earlier Release's firewalld rules hold meanwhile.
-  - There is no compatibility shim: this is alpha, and breaking it is accepted. [docs/releasing.md](../releasing.md) says so.
+- **The update to this Release** is awaiting the owner's confirmation.
+  - The unit is shipped. What an updated Host lacks is `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes. The update restarts `agentbox-web.service`, which then requires `agentbox-ports.service`, whose start fails without the file.
+  - So the Control Room is unreachable after the update, also on loopback, until `sudo agentbox setup` runs. An owner who reaches the Control Room over the network must log in at the Host to run it. The earlier Release's firewalld rules hold meanwhile. The Orca and SSH ports keep working, since their units change only at the next `regenerate`.
+  - There is no compatibility shim: this is alpha, and breaking it is accepted. [docs/releasing.md](../releasing.md) and the Release's notes say so plainly.
+  - `rpm/agentbox-package` cannot write the file in `%posttrans`. The update's restart is deferred to systemd's transaction file trigger. That trigger runs at priority 900900, and rpm runs triggers above 100000 before the standard scriptlets, so the restart comes before `%posttrans`. `%post` would come early enough, but writing the file needs the Host setup and the noted items read and the rules built, which is agentbox's own code. The package script rules out running agentbox inside a transaction.
 - **Tests**:
-  - The rules are loaded into a real nft in an unprivileged namespace and listed back, as `tests/test_build_vm_run.py` does for the build network, and checked by the same code as the warning.
+  - The rules are loaded into a real nft in an unprivileged namespace and listed back, as `tests/test_build_vm_run.py` does for the build network, and checked by the same code as the warning. One case uses a Control Room port of 443.
+  - That each reject ends the packet is asserted from the listing: the chain's last rule is a reject, with nothing after it. A veth pair between two user namespaces could also show it with real packets.
+  - The shipped units pass `systemd-analyze verify`, a test that skips itself where that program is absent.
   - Each rewritten claim's test checks both layers.
-  - `Requires: firewalld` stays in the spec until the Ubuntu packaging.
+- `Requires: firewalld` stays in the spec until the Ubuntu package. This is awaiting the owner's confirmation.
 
 ## Trade-offs
 
 These were put to the owner, or raised in review. They are considered here, not given as the owner's reasons.
 
 - **Two layers where a firewall is active.** On Fedora, Network mode's ports are kept twice: by the own table and by firewalld's rich rules. Either one missing still keeps the ports to the home network. Setup, `regenerate` and the take-back keep both in step.
-- **One layer where none is active.** Then the own table is all there is. Its ordering before the sockets, the `Requires=` and the missing `ExecStop` are what keep a port from listening on every address with no rule in front of it. The kernel check makes a table that is gone visible.
-- **The own table as a single point**, as the first plan had it, with the adapter opening the ports for everyone. The reviews showed that every stop, failed start, update or boot window of that unit would then leave the Control Room, every Orca port and every SSH port open to every network. Today the same event drops only the VM networks' rules. Defence in depth answers that.
+- **One layer where none is active.** Then the own table is all there is. Three things keep a port from listening on every address with no rule in front of it: the table's ordering before the sockets, the `Requires=`, and the missing `ExecStop`. The kernel check makes a table that is gone visible.
+- **An own table with an adapter that opens the ports to everyone.** It is simpler: the adapter adds one opening per port and needs no source address. But every stop, failed start, update or boot window of the table's unit would leave the Control Room, every Orca port and every SSH port open to every network. Today the same event drops only the VM networks' rules. Defence in depth avoids it.
 - **An update needs `setup`** before the Control Room starts again. The alternative, a unit that starts the Control Room without the rules when their file is missing, fails open.
-- **More firewalls than the adapter knows.** A Host whose firewall is neither firewalld nor ufw, or a ruleset that `iptables` or `nftables.service` loads, gets a warning, not an opening.
+- **More firewalls than the adapter knows.** A Host whose firewall is neither firewalld nor ufw, or a ruleset that `iptables` or `nftables.service` loads, gets a warning at best, not an opening.
 
 ## Considered Options
 
 - **firewalld alone, as today, and ufw rules for Ubuntu:** not taken. Each firewall would carry its own copy of every rule, and a Host with no firewall would have none.
 - **Own rules only, with the active firewall left out:** not possible. A drop in its base chain wins over an accept in Agent Box's table, so the VMs would lose their way out and the Control Room would be unreachable.
 - **Turning the host firewall off, or replacing it:** not taken. It changes the Host's protection for everything else on it, which is the owner's choice and not this project's.
-- **Own rules with an adapter that opens the ports for everyone:** the first plan. It was rejected after the reviews, as above.
-- **Keeping the rules in `agentbox_vm`:** not taken. That table is deleted whenever `agentbox-vmnet.service` stops or restarts, and that unit is ordered after firewalld, after sockets listen.
+- **Own rules with an adapter that opens the ports to everyone:** not taken, for the trade-off above.
+- **Keeping the rules in `agentbox_vm`:** not taken. That table is deleted whenever `agentbox-vmnet.service` stops or restarts, and that unit is ordered after firewalld, after the sockets listen.
 
 ## Known limits
 
-- **firewalld's rich rules go into the default zone**, as today. On a LAN interface in another zone they open nothing, and the Control Room and the Orca and SSH ports are unreachable from the home network, which fails closed. `host_firewall_not_told` cannot see this, since the rules are present.
+- **firewalld's zones.** The own table keeps every network but the home network out, whatever zone the LAN interface is in. The home network reaches the ports only if that interface's zone lets it. The adapter adds its rules to that zone. Fedora Workstation's zone `FedoraWorkstation` already accepts TCP and UDP 1025-65535, so there the home network reaches these ports even without the adapter's rules. A zone that rejects them needs those rules.
+- **`nftables.service` flushes the whole ruleset** when it stops or reloads (`nft flush ruleset`), and at start too when its configuration begins with `flush ruleset`. Each of these removes this table, as it removes `agentbox_vm` and firewalld's. `port_rules_not_loaded` reports it, and `systemctl reload agentbox-ports.service` loads the table again.
 - **The home network is IPv4**, as the Host setup has always required (`hostsetup.parse`). Over IPv6 these ports are reachable only on loopback.
 
 ## Consequences
@@ -118,4 +130,5 @@ These were put to the owner, or raised in review. They are considered here, not 
   - README.md;
   - [docs/releasing.md](../releasing.md);
   - the rows of [docs/claims.md](../claims.md) that quote the rich rules and setup's handling of them.
+- GLOSSARY.md gains "host firewall", "adapter" and "own table" in that PR.
 - [ADR 0014](0014-the-proxy-is-transparent.md) and [ADR 0020](0020-ssh-into-a-vm-through-its-own-host-port.md) carry an amendment.

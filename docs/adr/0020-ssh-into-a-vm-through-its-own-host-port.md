@@ -26,7 +26,7 @@ The only way into a VM was Orca: its Orca port and a Paired device. An owner who
 - An open SSH session postpones the automatic Reset like an Orca connection, with its own reason `ssh-connected`. Activity records turning SSH access on or off and adding or removing keys, not each connection.
 - Deleting a VM deletes its keys and host key, even when its Data disk is archived; `create` refuses a name whose earlier VM left them behind.
 
-_Amended by [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) (2026-12-18, #309):_ the rule that accepts the home network on 2201–2454 and rejects the rest lives in Agent Box's own nftables table. That table is loaded before any socket listens, and the SSH port's socket units depend on it. An active host firewall is also told, through an adapter, to accept only the home network there: firewalld by today's rich rules, ufw by `ufw allow from <net>`. As proposed there, `regenerate` and `set-ssh` keep bringing both layers before an SSH port listens.
+_Amended by [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) (2026-12-18, #309):_ it is decided that the rule that accepts the home network on 2201–2454 and rejects the rest will live in Agent Box's own nftables table; #309 implements it. That table will be loaded before any socket listens, and the SSH port's socket units will depend on it. An active host firewall will also be told, through an adapter, to accept only the home network there: firewalld by today's rich rules, ufw by `ufw allow from <net>`. `regenerate` and `set-ssh` will bring both layers before an SSH port listens.
 
 ## Considered Options
 
