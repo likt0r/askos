@@ -13,8 +13,7 @@ the notes under BREAKING CHANGES. Only commits of the other types make a PATCH, 
 [CONTRIBUTING.md](../CONTRIBUTING.md). `1.0.0` is chosen with the `major` increment, only once
 every target platform demonstrably works, ADR 0009), writes `VERSION` and
 `CHANGELOG.md`, commits, tags and creates a **draft** GitHub release. The tooling needs Node and
-runs only in CI or on a maintainer's machine, never on a Host (ADR 0003). The first Release is
-`0.1.0`: `VERSION` starts at `0.0.0`, and the first `feat` commit makes it `0.1.0`.
+runs only in CI or on a maintainer's machine, never on a Host (ADR 0003). The first Release was `0.1.0`.
 
 ## The Release button
 
