@@ -460,8 +460,19 @@ class Run:
                     pass
 
     def terminate(self):
-        self.terminating = True
-        self.kill(signal.SIGTERM)
+        """End the command: TERM now, KILL after KILL_SECONDS. The request is recorded and the TERM
+        sent under reap_lock, the lock wait() holds from its decision to the reap, so a request is
+        either before that decision (wait() then sends the group its final KILL before it reaps the
+        leader) or after the reap (then there is no group ID left to signal safely, and it records
+        nothing). Never one recorded and then not acted on."""
+        with self.reap_lock:
+            if self.reaped:
+                return
+            self.terminating = True
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         timer = threading.Timer(KILL_SECONDS, self.kill, (signal.SIGKILL,))
         timer.daemon = True
         timer.start()

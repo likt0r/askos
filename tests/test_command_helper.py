@@ -466,6 +466,45 @@ class StreamTest(HelperTest):
         self.assertEqual((text(lines, "err"), lines[-1]), ("caf\ufffd", {"exit": 0}))
 
 
+class ReapRaceTest(unittest.TestCase):
+    """In process, no root: a real process group whose leader has ended and whose descendant ignores
+    TERM, and a terminate() that arrives while wait() is in the middle of reaping the leader."""
+
+    def test_a_terminate_during_the_reap_is_never_recorded_and_then_not_acted_on(self):
+        sys.path.insert(0, REPO)
+        self.addCleanup(sys.path.remove, REPO)
+        from agentbox import command_helper
+        process = subprocess.Popen(["sh", "-c", "(trap '' TERM; exec sleep 60) >/dev/null 2>&1 & echo $!"],
+                                   stdout=subprocess.PIPE, start_new_session=True)
+        descendant = int(process.stdout.readline())
+        process.stdout.close()
+        self.addCleanup(lambda: gone(descendant) or os.kill(descendant, signal.SIGKILL))
+        run = command_helper.Run(None, None, "test", ["settings"], None)
+        run.process = process
+        inside, release, reap = threading.Event(), threading.Event(), process.wait
+
+        def gated_wait():
+            inside.set()                        # wait() decided, the leader is not reaped yet
+            release.wait(15)
+            return reap()
+
+        process.wait = gated_wait
+        waiter = threading.Thread(target=run.wait)
+        waiter.start()
+        self.assertTrue(inside.wait(15))
+        terminator = threading.Thread(target=run.terminate)
+        terminator.start()
+        time.sleep(0.3)                         # it has the request, or waits for the lock to
+        release.set()
+        waiter.join(15)
+        terminator.join(15)
+        self.assertTrue(run.exited.is_set())
+        # a request the helper took must have reached the group before the leader went; one that came
+        # after the reap has no safe group ID and is not recorded either
+        self.assertTrue(gone(descendant) or not run.terminating,
+                        "terminate() was recorded, and the group not killed before its leader was reaped")
+
+
 class FailureTest(unittest.TestCase):
     """In process: the helper's own failure once a command started, here reading its pipes."""
 
