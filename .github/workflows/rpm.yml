@@ -1,0 +1,94 @@
+name: RPM
+
+# Its own workflow so that a pull request that changes only documentation skips it: a `paths`
+# filter applies to a whole workflow, and python-tests and ui in ci.yml must run on every pull
+# request (tests/test_claims.py checks the docs). The patterns are read in order, a later one
+# overrides an earlier one: everything, except docs/ and Markdown files anywhere, except
+# README.md, which the RPM carries as %doc (rpm/agentbox.spec). A skipped workflow does not
+# block a merge: there are no required checks. The filter applies only to pull requests; a push
+# to main always runs it.
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!**/*.md'
+      - 'README.md'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rpm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The RPM of this commit (rpm/agentbox.spec, ADR 0009): the source RPM, and from it the RPM
+  # as COPR builds it; then installed in a fresh Fedora container and checked
+  # (rpm/install-test.sh, tests/test_rpm.py), and in another one updated to from an older
+  # Release and removed (rpm/upgrade-test.sh, tests/test_rpm_upgrade.py). Nothing is uploaded:
+  # the RPM is an artifact only of a Release, like the UI; release.yml builds it the same way,
+  # with the same Fedora releases.
+  #
+  # The three containers share one dnf cache directory (rpm/dnf.sh): the repository metadata
+  # and packages are downloaded once per job, and actions/cache keeps them for the next runs.
+  # Only the cache is shared; the system of each container is fresh. release.yml has no cache:
+  # a Release builds from nothing.
+  rpm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # the current and the previous Fedora release (ADR 0009)
+        fedora: ['44', '45']
+    env:
+      IMAGE: quay.io/fedora/fedora:${{ matrix.fedora }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/ui/package-lock.json
+      # The UI goes into the RPM as CI builds it from the lockfile (ADR 0011); the ui job
+      # tests the same build.
+      - run: npm ci && npm run generate
+        working-directory: web/ui
+      # One cache per Fedora release and ISO week; the first run of a week starts from the
+      # previous week's metadata and saves its own. The packages of the previous week are
+      # dropped then, so that the cache does not grow from week to week.
+      - name: Name the week of the dnf cache
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - id: dnf-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/dnf-cache
+          key: dnf-fedora-${{ matrix.fedora }}-${{ steps.week.outputs.week }}
+          restore-keys: dnf-fedora-${{ matrix.fedora }}-
+      - name: Drop the packages of an earlier week from the dnf cache
+        if: steps.dnf-cache.outputs.cache-hit != 'true'
+        run: rm -rf "$RUNNER_TEMP"/dnf-cache/*/packages
+      - name: Build the source RPM and the RPM
+        run: |
+          mkdir -p "$RUNNER_TEMP/dnf-cache"
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/rpm:/out" -v "$RUNNER_TEMP/dnf-cache:/var/cache/libdnf5" "$IMAGE" /src/rpm/build.sh /out
+      - name: Install it in a fresh Fedora container and check it
+        run: |
+          rpm=$(cd "$RUNNER_TEMP/rpm" && ls agentbox-*.noarch.rpm)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/rpm:/out:ro" -v "$RUNNER_TEMP/dnf-cache:/var/cache/libdnf5" "$IMAGE" /src/rpm/install-test.sh "/out/$rpm"
+      # An older Release (this commit with a lower version) on a Host in use, updated to this
+      # RPM, reinstalled and removed (#82)
+      - name: Update to it in a fresh Fedora container, then remove it, and check both
+        run: |
+          rpm=$(cd "$RUNNER_TEMP/rpm" && ls agentbox-*.noarch.rpm)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/rpm:/out:ro" -v "$RUNNER_TEMP/dnf-cache:/var/cache/libdnf5" "$IMAGE" /src/rpm/upgrade-test.sh "/out/$rpm"
+      # The containers wrote the cache as root; the cache step saves it as the runner user.
+      - name: Hand the dnf cache to the runner user
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/dnf-cache"

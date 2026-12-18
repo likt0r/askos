@@ -103,7 +103,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   # The RPM of the tag for the current and the previous Fedora release (ADR 0009), built and
-  # checked as in ci.yml's rpm job; here the installed CLI also has to report the tag. Only
+  # checked as in rpm.yml; here the installed CLI also has to report the tag. Only
   # reads: it installs the UI's npm dependencies.
   rpm:
     needs: release
@@ -112,7 +112,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        # the current and the previous Fedora release (ADR 0009), as in ci.yml
+        # the current and the previous Fedora release (ADR 0009), as in rpm.yml
         fedora: ['44', '45']
     env:
       IMAGE: quay.io/fedora/fedora:${{ matrix.fedora }}

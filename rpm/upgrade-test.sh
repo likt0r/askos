@@ -5,7 +5,8 @@
 # the Host's records and state stay byte for byte, nothing is enabled or started that was not
 # before, no VM is touched, the proxies restart only when their code changed, and removal
 # takes the package and the units agentbox regenerate wrote but nothing of the Host's. CI runs
-# it on every pull request (.github/workflows/ci.yml).
+# it on every push to main and every pull request that changes more than documentation
+# (.github/workflows/rpm.yml).
 #
 #   rpm/upgrade-test.sh <agentbox-*.noarch.rpm> [<ui-build>]
 #
@@ -33,12 +34,13 @@ set -euo pipefail
 [ $# -ge 1 ] || { echo "Usage: rpm/upgrade-test.sh <agentbox-*.noarch.rpm> [<ui-build>]" >&2; exit 2; }
 
 src=$(cd "$(dirname "$0")/.." && pwd)
+. "$src/rpm/dnf.sh"
 current=$1
 ui=${2:-$src/web/ui/dist}
 state=$(mktemp -d)
 
 # the older Release, from this commit's files
-dnf -y -q install --setopt=install_weak_deps=False git-core >/dev/null
+dnf_run install --setopt=install_weak_deps=False git-core
 older=$state/older
 mkdir -p "$older/tree"
 git -c safe.directory='*' -C "$src" archive HEAD | tar -x -C "$older/tree"
@@ -56,8 +58,8 @@ older_rpm=$(echo "$older"/rpm/agentbox-*.noarch.rpm)
 # what the package requires, then the older Release
 mapfile -t needs < <(rpm -qp --requires "$current" | grep -Ev '^(rpmlib|config|user|group)\(' \
                      | awk '{print $1}' | sort -u)
-dnf -y -q install --setopt=install_weak_deps=False "${needs[@]}" findutils >/dev/null
-dnf -y -q install --setopt=install_weak_deps=False "$older_rpm" >/dev/null
+dnf_run install --setopt=install_weak_deps=False "${needs[@]}" findutils
+dnf_run install --setopt=install_weak_deps=False "$older_rpm"
 rpm -ql agentbox > "$state/files-older"
 python3 -I -B "$src/tests/rpm_host.py" prepare "$state"
 
@@ -83,7 +85,7 @@ step() {    # step <name> <dnf arguments>: one dnf call, its calls and the file 
   local name=$1
   shift
   : > "$state/calls"
-  dnf -y -q "$@" >/dev/null
+  dnf_run "$@"
   mv "$state/calls" "$state/calls-$name"
   python3 -I -B "$src/tests/rpm_host.py" snapshot "$state/$name"
   AGENTBOX_RPM_UPGRADE_STATE=$state AGENTBOX_RPM_STEP=$name \

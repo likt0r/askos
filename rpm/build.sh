@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the source RPM of the checked-out commit and from it the RPM, the way COPR builds
 # it: as a normal user, from nothing but the source RPM (ADR 0009). Runs as root in a
-# throwaway Fedora container, since it installs the build tools; CI runs it on every pull
-# request (.github/workflows/ci.yml).
+# throwaway Fedora container, since it installs the build tools; CI runs it on every push to main
+# and every pull request that changes more than documentation (.github/workflows/rpm.yml).
 #
 #   rpm/build.sh <out-dir> [<ui-build>]
 #
@@ -23,6 +23,7 @@ set -euo pipefail
 [ $# -ge 1 ] || { echo "Usage: rpm/build.sh <out-dir> [<ui-build>]" >&2; exit 2; }
 
 src=$(cd "$(dirname "$0")/.." && pwd)
+. "$src/rpm/dnf.sh"
 out=$1
 ui=${2:-$src/web/ui/dist}
 [ -f "$ui/index.html" ] || {
@@ -35,7 +36,7 @@ release=$(tr -d '[:space:]' < "$src/VERSION")
 # before 1.2.0 as it should
 version=${release//-/\~}
 
-dnf -y -q install --setopt=install_weak_deps=False git-core rpm-build >/dev/null
+dnf_run install --setopt=install_weak_deps=False git-core rpm-build
 
 top=$(mktemp -d)
 mkdir -p "$top"/{SOURCES,SPECS,SRPMS}
@@ -56,7 +57,7 @@ srpm=$(echo "$top"/SRPMS/agentbox-*.src.rpm)
 
 # BuildRequires from the source RPM, then the build as a normal user, as in COPR's mock
 mapfile -t needs < <(rpm -qp --requires "$srpm" | grep -v '^rpmlib(' | awk '{print $1}' | sort -u)
-dnf -y -q install --setopt=install_weak_deps=False "${needs[@]}" >/dev/null
+dnf_run install --setopt=install_weak_deps=False "${needs[@]}"
 id builder >/dev/null 2>&1 || useradd --create-home builder
 build=$(runuser -u builder -- mktemp -d)
 cp "$srpm" "$build/"
