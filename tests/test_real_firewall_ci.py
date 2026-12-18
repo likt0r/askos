@@ -63,7 +63,9 @@ class RealFirewallWorkflowTest(unittest.TestCase):
         for call in ("host_firewall.detect()", "generate.load_port_rules(setup, noted=())",
                      "generate.port_rules_problem(", "host_firewall.vm_ports(found=found)",
                      "host_firewall.home_network(setup, found=found)",
-                     "host_firewall.ssh_ports(setup, found=found)", "host_firewall.missing(setup, found=found)"):
+                     "host_firewall.ssh_ports(setup, found=found)",
+                     "host_firewall.build_ports(self.bridge, found=found)",
+                     "host_firewall.missing(setup, found=found, bridge=self.bridge)"):
             self.assertIn(call, load)
         self.assertIn('found["state"] == self.leg', load)
         self.assertIn('os.path.join(REPO, "rpm", "units", UNIT)', function(self.harness, "install_unit"))

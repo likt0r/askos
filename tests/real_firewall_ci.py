@@ -200,8 +200,9 @@ class Harness:
         # Imported only after the safety guard.
         if REPO not in sys.path:
             sys.path.insert(0, REPO)
-        from agentbox import generate, host_firewall
+        from agentbox import build_vm_run, generate, host_firewall
         self.generate, self.host_firewall = generate, host_firewall
+        self.bridge = build_vm_run.BRIDGE
         setup = self.host_setup()
 
         found = host_firewall.detect()
@@ -218,29 +219,32 @@ class Harness:
         expect(generate.load_port_rules(setup, noted=()) is False,
                "load_port_rules loads the unchanged file again through ExecReload")
         expect(run(["systemctl", "is-active", UNIT], check=False).returncode == 0, f"{UNIT} is active")
-        listing = run(["nft", "list", "table", "inet", "agentbox_ports"], capture=True).stdout
+        listing = run(["nft", "list", "table", "inet", "agentbox_ports"], capture_output=True).stdout
         with open(generate.PORT_RULES) as file:
             written = file.read()
         problem = generate.port_rules_problem(written, listing)
         expect(problem is None, f"the kernel's table is what ports.nft says to the warning's check ({problem})")
 
         said = (host_firewall.vm_ports(found=found) + host_firewall.home_network(setup, found=found)
-                + host_firewall.ssh_ports(setup, found=found))
+                + host_firewall.ssh_ports(setup, found=found)
+                + host_firewall.build_ports(self.bridge, found=found))
         print("\n".join(said), flush=True)
         expect(bool(said) == (self.leg != "none"), "the Adapter tells an active firewall, and nothing else")
         again = (host_firewall.vm_ports(found=found) + host_firewall.home_network(setup, found=found)
-                 + host_firewall.ssh_ports(setup, found=found))
+                 + host_firewall.ssh_ports(setup, found=found)
+                 + host_firewall.build_ports(self.bridge, found=found))
         expect(again == [], f"telling the firewall again changes nothing ({again})")
-        lacking = host_firewall.missing(setup, found=found)
+        lacking = host_firewall.missing(setup, found=found, bridge=self.bridge)
         expect(lacking == [], f"missing() finds every opening in the running firewall ({lacking})")
         self.planned = (host_firewall.plan_vm_ports(found=found)
-                        + host_firewall.plan_home_network(setup, found=found))
+                        + host_firewall.plan_home_network(setup, found=found)
+                        + host_firewall.plan_build_ports(self.bridge, found=found))
 
     def take_back(self):
         """What setup's last step does with noted openings, against the real firewall."""
         removed = self.host_firewall.take_back(self.planned)
         print("\n".join(removed), flush=True)
-        lacking = self.host_firewall.missing(self.host_setup(), found=self.found)
+        lacking = self.host_firewall.missing(self.host_setup(), found=self.found, bridge=self.bridge)
         key = lambda items: sorted(json.dumps(i, sort_keys=True) for i in items)     # noqa: E731
         expect(key(lacking) == key(self.planned),
                f"take_back removes every noted opening from the running firewall ({len(self.planned)})")
