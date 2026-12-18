@@ -1,12 +1,12 @@
 # Ubuntu 26.04 LTS becomes a Host, before the Mac
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in the tickets of #311. Nothing is implemented; the steps are tracked in #311.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in the tickets of #311. Three of them await the owner's confirmation: the group of QEMU's files on Ubuntu, Fedora's keys in the `.deb`, and the manual test of the whole Host. Nothing is implemented; the steps are tracked in #311.
 
 ## Context
 
 Agent Box runs on a Fedora x86_64 Host only, and ships as a Fedora RPM ([ADR 0009](0009-agent-box-ships-as-a-fedora-rpm.md)). #192 collected the Fedora, x86_64 and libvirt assumptions in single places: `agentbox/hostfacts.py`, `agentbox/paths.py`, `agentbox/domain_args.py`, `agentbox/virsh.py` and `rpm/agentbox-package`. [ADR 0028](0028-a-mac-becomes-a-host-natively.md) decided that a Mac becomes a Host natively. It left Debian and Ubuntu Hosts out: they keep systemd, journald, nftables and libvirt. The Mac Host waits for hardware for its test (#303).
 
-On 2026-12-17 Agent Box (Release 0.14.0) was installed on Ubuntu 26.04.1 LTS in a nested-KVM VM. With local patches, Local-only mode worked end to end:
+On 2026-12-17 Agent Box (Release 0.14.0) was installed on Ubuntu 26.04.1 LTS in a nested-KVM VM. With local patches, Local-only worked end to end:
 - setup;
 - a Base Build in build VMs;
 - creating and starting a VM, whose DNS answered every name with the Host;
@@ -21,11 +21,11 @@ The patches showed what differs:
 - **sudo.** Ubuntu's default sudo is sudo-rs, which rejects the Control Room's sudoers rule. [ADR 0029](0029-the-control-room-runs-agentbox-through-a-command-helper.md) (#307) replaces the rule with a command helper.
 - **The firewall.** Ubuntu has no firewalld. ufw, when active, drops the VMs' traffic to the Host. [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md) (#309) moves every port rule into Agent Box's own nft rules, with an Adapter that tells ufw. It leaves the build network under ufw, and a drop-in for `nftables.service`, to the Ubuntu tickets.
 - **AppArmor.**
-  - libvirt confines each VM's QEMU with a profile that `virt-aa-helper` writes from the domain. That helper refuses any file under `/etc` in its code (`valid_path`, its `restricted[]` list). So a VM whose Claude placeholder and Secrets fw_cfg files lie under `/etc/agentbox/secrets` does not start. With the files under `/var/lib/agentbox` it did.
-  - A build VM's QEMU could not reach virtiofsd's socket under `/run/agentbox/build-vm/` until one rule allowed it.
-  - Builds on the Host (`build_vm=false`) fail under Ubuntu's `bwrap-userns-restrict` profile, which denies bootc-image-builder's osbuild its mount.
+  - libvirt confines each VM's QEMU with a profile that `virt-aa-helper` writes from the domain. That helper refuses any file under `/etc` in its code (`valid_path`, its `restricted[]` list). So a VM whose Claude placeholder and VM secrets fw_cfg files lie under `/etc/agentbox/secrets` does not start. With the files under `/var/lib/agentbox` it did.
+  - A build VM's QEMU could not reach virtiofsd's socket under `/run/agentbox/build-vm/` until one rule in the abstraction every libvirt profile includes allowed it.
+  - Builds on the Host (`build_vm=false`) fail under Ubuntu's `bwrap-userns-restrict` profile, which denies the mount bootc-image-builder's osbuild needs on the Host.
 - **The Host's facts.**
-  - QEMU runs as `libvirt-qemu`, group `kvm`, not `qemu`.
+  - QEMU runs as `libvirt-qemu`, whose group is `kvm`, not `qemu`.
   - Fedora's keys lie under `/usr/share/distribution-gpg-keys/fedora`.
   - The reboot check is `/var/run/reboot-required`, not `dnf needs-restarting`.
   - libvirt-guests reads `/etc/default/libvirt-guests`, a file of the libvirt package, not `/etc/sysconfig/libvirt-guests`.
@@ -37,17 +37,19 @@ The patches showed what differs:
 - **Ubuntu 26.04 LTS only.** This is a support choice: one version keeps the test matrix small. Ubuntu 24.04 would still have classic sudo, so sudo is not the reason.
 - **The privilege path is ADR 0029's command helper**, the same as on Fedora. No sudoers rule, no sudo dialect per distribution.
 - **The firewall is ADR 0030's model**: Agent Box's own nft rules, and the Adapter for ufw when it is active.
-- **The Secrets and the Claude placeholder fw_cfg files move from `/etc/agentbox` to `/var/lib/agentbox`, on every Host.**
+- **The VM secrets and the Claude placeholder fw_cfg files move from `/etc/agentbox` to `/var/lib/agentbox`, on every Host.**
   - The VM variables and SSH access already lie there.
   - No local AppArmor rule can lift `virt-aa-helper`'s refusal of `/etc`.
   - One place on every Host keeps the code and the docs single.
-  - The alpha rule holds: no migration. An update drops every VM's Secret values, and the release notes tell the owner to set them again. The Claude placeholder needs nothing, since `regenerate` writes its fw_cfg copy from the placeholder in `/etc/agentbox/claude`.
+  - The alpha rule holds: no migration, and no code that knows the old paths. After the update, the VMs get no secret values until the owner sets them again.
+  - The old files stay where they are, with the values in plain text: `/etc/agentbox/secrets/env-<vm>` and `claude-placeholder-<vm>`. `delete` no longer removes them. The release notes and docs/releasing.md say that the owner must delete them after setting the secrets again.
+  - The Claude placeholder needs nothing more: `regenerate` writes its fw_cfg copy from the placeholder in `/etc/agentbox/claude`.
 - **On Ubuntu, Builds run only in build VMs.** This amends [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md):
-  - On Ubuntu setup never writes `build_vm=false`.
-  - On an unfit Host, Builds fail with `build_vm_no_kvm` or `build_vm_memory`. Nothing falls back to the Host, as ADR 0025 already requires.
+  - On Ubuntu setup never writes `build_vm=false`. On a Host without `/dev/kvm`, or with too little memory (less than 15 GiB of `MemTotal`, about a 16 GiB machine), it warns instead.
+  - A Build fails with `build_vm_no_kvm` without `/dev/kvm`, and with `build_vm_memory` when less than the build VM's 8 GiB is available (`MemAvailable`) as it starts. Nothing falls back to the Host, as ADR 0025 already requires.
   - `agentbox set-settings build_vm=false` refuses there, also as root on the CLI, with a new stable code ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)).
 
-The reasons, as the plan put to the owner gave them:
+Reasons given for the decision:
 
 - The Mac Host needs hardware that is not there yet. Ubuntu needs none of it, and its gaps are known from a working install.
 - An Ubuntu Host keeps every Linux mechanism Agent Box rests on. What it needs (the command helper, the firewall Adapter, the Host's facts) also serves the Mac Host's seams (ADR 0028).
@@ -55,33 +57,43 @@ The reasons, as the plan put to the owner gave them:
 
 ## Follows from it, or proposed
 
-Proposed in the plan and the tickets of #311. The owner agreed to the plan but did not state each of these; the tickets may refine them.
+Proposed; the tickets of #311 may refine these. Points marked "awaiting the owner's confirmation" are not decided.
 
 - **A `.deb` next to the RPM** (#317), built from the same tag. This amends ADR 0009's "ships as a Fedora RPM". It ships in the same release with the RPMs and is covered by `SHA256SUMS`.
-  - Both packages run the same package logic, `rpm/agentbox-package` (#200), from their maintainer scripts. The files they share (units, sysusers, tmpfiles) come from one place.
-  - The dependencies are mapped one to one; firewalld and sudo have no counterpart.
-  - `systemd-sysusers` and `systemd-tmpfiles --create` run from `postinst`, and `python3 -m compileall` stands in for `%py_byte_compile`.
-- **The Host's facts per distribution** (#313), chosen at runtime from `/etc/os-release`: `ID=ubuntu` gives Ubuntu's, anything else Fedora's, so a Fedora Host is unchanged.
+  - `Architecture: amd64`, not `all`: the code is Python, but the Host's facts name x86_64 only and the package depends on `qemu-system-x86`.
+  - Both packages run the same package logic, `rpm/agentbox-package` (#200), from their maintainer scripts. That script never runs agentbox and never enables, starts or opens anything. A step outside that rule, such as an AppArmor reload if one is needed, is a step of the `.deb`'s own `postinst`. The files both packages ship (units, sysusers, tmpfiles) come from one place.
+  - The dependencies are mapped one to one, plus `apparmor`; firewalld and sudo have no counterpart. `systemd-sysusers` and `systemd-tmpfiles --create` run from `postinst`, and `python3 -m compileall` stands in for `%py_byte_compile`.
+- **The Host's facts per distribution** (#313). `paths.py` reads `/etc/os-release` through `paths.host` and passes its `ID` to `hostfacts.py`, which stays a leaf. `ID=ubuntu` gives Ubuntu's facts, anything else Fedora's, so a Fedora Host is unchanged.
   - QEMU's user is `libvirt-qemu` on Ubuntu.
-  - The group that may read the fw_cfg files and the SSH host key, and connect to a build VM's virtiofsd socket, must have no member but QEMU's user. On Fedora that is `qemu`. On Ubuntu QEMU's group `kvm` does not qualify, since people join it to use `/dev/kvm`. Proposed: a group of Agent Box's own with `libvirt-qemu` as its only member. This awaits the owner's answer on #311.
+  - QEMU's group splits in two:
+    - **QEMU's own group** owns a VM's System disk (`lifecycle.py`). It is `qemu` on Fedora and `kvm` on Ubuntu, as libvirt's dynamic ownership sets it.
+    - **The group that reads QEMU's files** owns the fw_cfg files (`generate.fw_cfg_file`) and a build VM's run directory and virtiofsd socket (`build_vm_run.py`). It must have no member but QEMU's user. It is `qemu` on Fedora. On Ubuntu `kvm` does not qualify, since people join it to use `/dev/kvm`. Proposed, awaiting the owner's confirmation: a group of Agent Box's own with `libvirt-qemu` as its only member. Setup warns when it has another member.
   - Fedora's keys come from `distribution-gpg-keys`. The reboot check reads `/var/run/reboot-required` and its `.pkgs`, and the install hint says `apt install`.
+- **The SSH host key** (`/etc/agentbox/secrets/ssh-host-key-<vm>`) stays under `/etc/agentbox/secrets`, as root's alone (mode 0600, no group). QEMU never reads it: its copy reaches the VM inside `vm-ssh/<vm>.ssh`. This changes it on Fedora too (#312).
 - **libvirt-guests through a systemd drop-in** on every Host, if `libvirt-guests.sh` takes its settings from the environment on both distributions. Otherwise each distribution keeps the file its unit reads (#313). A drop-in leaves Ubuntu's `/etc/default/libvirt-guests`, a file of the libvirt package, alone.
-- **AppArmor rules as files of Agent Box's own** (#314), shipped in the `.deb`: one rule for the build VMs' virtiofsd sockets, in `abstractions/libvirt-qemu.d/` if 26.04's libvirt includes that directory. The `local/` files belong to the owner and the libvirt package.
+- **AppArmor for the build VMs' virtiofsd sockets** (#314), in this order of preference:
+  1. none, if Ubuntu 26.04's `virt-aa-helper` already adds a domain's virtiofs `<source socket>` to that domain's own profile;
+  2. otherwise a rule that reaches only the build VMs' profiles;
+  3. otherwise the narrowest path rule in a file of Agent Box's own that libvirt's abstraction includes (`abstractions/libvirt-qemu.d/`, if 26.04's libvirt includes that directory).
+
+  The `local/` files belong to the owner and the libvirt package.
+- **Fedora's keys in the `.deb`**, awaiting the owner's confirmation: the `.deb` carries Fedora's release keys itself, so a Release that moves `fedora-bootc` to a newer Fedora release does not wait for Ubuntu's `distribution-gpg-keys`.
 - **The Control Room UI tarball as a release asset.** CI builds the UI once from the lockfile ([ADR 0011](0011-the-control-room-ui-is-built-in-ci.md)) and both packages take the same tarball, which the release carries too.
 - **CI builds and tests the `.deb`** on every pull request, in `ubuntu:26.04` containers, with an install test and an update and removal test like the RPM's (#317).
-- **A test of the whole Host on Ubuntu 26.04** (#318): a script that repeats the install of 2026-12-17 with the package alone. Proposed as a documented manual check before a Release, since a full Build needs more disk than a GitHub-hosted runner has. Whether that is enough is the owner's question on #311.
+- **A test of the whole Host on Ubuntu 26.04** (#318): a script that repeats the install of 2026-12-17 with the package alone. Proposed, awaiting the owner's confirmation: a documented manual check before each Release. A full Build needs more disk than a GitHub-hosted runner has (#320).
 - **ufw and the build network** (#316): openings for DHCP and DNS on the bridge `aboxbuild`, and `ufw route allow in on aboxbuild` for its NAT egress. The build network's own chains still decide what a build VM reaches. Also the drop-in for `nftables.service` that ADR 0030 proposes.
 
 ## Trade-offs
 
 These are considered here, not given as the owner's reasons.
 
-- **Two packages to test and release.** ADR 0009 deferred a deb for this reason. #192 and #200 have since put the distribution's assumptions in single places, and the command helper and the Adapter remove the two largest differences. What stays is a second CI job and a second release asset.
+- **Two packages to test and release.** ADR 0009 deferred a deb for this reason. #192 and #200 put the distribution's assumptions in single places, and the command helper and the Adapter remove the two largest differences. What stays is a second CI job and a second release asset.
 - **One Ubuntu release.** An owner on Ubuntu 24.04 or 26.10 has no supported way. The next LTS needs a decision of its own.
-- **Secrets lost on update.** Every owner who set Secrets must set them again after the Release that moves the file. The alternative, a one-time move in the code, is the kind of upgrade shim the alpha rule rules out.
-- **Unfit Ubuntu Hosts cannot build.** A Host without KVM or 16 GiB of memory runs no Builds at all on Ubuntu, where Fedora would run them on the Host. Without a Build it has no Image, so it cannot run a VM.
-- **Ubuntu's `distribution-gpg-keys` is frozen** at the version 26.04 shipped. When `fedora-bootc` moves to a Fedora release whose key that package lacks, the build VMs' image check fails on Ubuntu. Whether the `.deb` carries the keys itself is open (#311).
-- **The `kvm` group.** Proposing a group of Agent Box's own means adding `libvirt-qemu`, a user of the libvirt package, to it.
+- **The update that moves the VM secrets.** Every owner who set VM secrets must set them again. Until the owner deletes the old files, their values stay in plain text under `/etc/agentbox/secrets`, readable by root and QEMU's group as before, and `delete` of a VM leaves them. So on an updated Host, "delete removes the VM's secrets" (ARCHITECTURE.md, VMs; docs/claims.md) holds only once the owner has deleted the old files. A one-time move in the code would avoid both, but it is the kind of upgrade shim the alpha rule rules out.
+- **Unfit Ubuntu Hosts.** A Host without KVM runs no Builds at all on Ubuntu, where Fedora would run them on the Host. Without a Build it has no Image, so it cannot run a VM. A Host with less than 16 GiB builds only while 8 GiB are available.
+- **Ubuntu's `distribution-gpg-keys` is frozen** at the version 26.04 shipped. Without Fedora's keys in the `.deb` (above), the build VMs' image check fails on Ubuntu when `fedora-bootc` moves to a Fedora release whose key that package lacks. Carrying the keys makes the package a source of Fedora's keys, updated with each Release.
+- **The group of QEMU's files.** A group of Agent Box's own means adding `libvirt-qemu`, a user of the libvirt package, to it.
+- **Per-VM separation for the virtiofsd sockets.** On Fedora, sVirt gives each QEMU a label of its own, so no other VM's QEMU can open a build VM's socket. On Ubuntu every QEMU runs as `libvirt-qemu`, so file permissions do not separate them. If the AppArmor rule has to go into the shared abstraction (the third choice above), every libvirt-confined QEMU on the Host may connect to a build VM's virtiofsd socket while it exists: agent VMs and the owner's own VMs. A QEMU that a VM has escaped into could then try to reach a build VM's output directory. #314 records what remains in ARCHITECTURE.md, "The boundary of a VM".
 
 ## Considered Options
 
@@ -102,7 +114,7 @@ These are considered here, not given as the owner's reasons.
 ## Consequences
 
 - Agent Box will ship for two Linux distributions. Each Release is tested on both, in containers on every pull request, and the whole Host on Ubuntu as #318 decides.
-- On every Host, the Secrets file and the Claude placeholder's fw_cfg copy lie under `/var/lib/agentbox`. The update that moves them drops the Secret values.
+- On every Host, the VM secrets file and the Claude placeholder's fw_cfg copy lie under `/var/lib/agentbox`. On a Host updated across that change, the old files keep their values under `/etc/agentbox/secrets`, and no code deletes them, until the owner does.
 - On Ubuntu, `build_vm` cannot be off, as ADR 0028 already found for a Mac Host.
 - README.md says an Ubuntu Host is decided and not built. Until #317 and #318 land, Ubuntu is not supported.
-- [ADR 0009](0009-agent-box-ships-as-a-fedora-rpm.md), [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md) and [ADR 0028](0028-a-mac-becomes-a-host-natively.md) carry an amendment. ARCHITECTURE.md and [docs/claims.md](../claims.md) change with the tickets that change the code.
+- [ADR 0009](0009-agent-box-ships-as-a-fedora-rpm.md), [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md) and [ADR 0028](0028-a-mac-becomes-a-host-natively.md) carry an amendment. ARCHITECTURE.md, GLOSSARY.md ("VM secrets": the values no longer lie beside the Claude token) and [docs/claims.md](../claims.md) change with the tickets that change the code.
