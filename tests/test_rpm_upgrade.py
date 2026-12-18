@@ -41,6 +41,8 @@ RESTARTED = {"agentbox-web.service", "agentbox-command.service", "agentbox-alert
              "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer"}
 # on removal (%preun): those, and the command helper's socket with its service
 REMOVED = RESTARTED | {"agentbox-command.socket"}
+# the command helper's own directories: the package's, empty while no command runs, so they go with it
+HELPER_DIRS = ["/var/lib/agentbox/command-output", "/var/lib/agentbox/command-tmp"]
 # on an update that changes the proxy code (%posttrans): the proxies that run, at once
 PROXY_RESTART = ["systemctl", "try-restart", "agentbox-proxy-*.service"]
 PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that failed, for the next update
@@ -153,14 +155,14 @@ class StepTest(unittest.TestCase):
                              {"mark-restart-system-units"} | SYSTEMD_TRIGGERS, self.calls)
         return marked, [call for call in self.calls if call[0] == "systemctl"]
 
-    def assertRecordsUntouched(self):
+    def assertRecordsUntouched(self, beside=()):
         """The Host setup, Settings, the VM registry, the lists, password, certificate, GitHub
         App, Builds, disks, domain definitions and every other file of the Host's in
         /etc/agentbox and /var/lib/agentbox: byte for byte, with their modes, owners and times."""
         records = self.under(RECORDS)
         self.assertIn("/etc/agentbox/vms/work.json", records)
         self.assertIn("/var/lib/agentbox/vms/work-data.qcow2", records)
-        self.assertEqual(self.changed(records), [])
+        self.assertEqual([p for p in self.changed(records) if p not in beside], [])
 
     def assertNothingElseChanged(self, beside=()):
         """Outside the package's own files (and the paths named), nothing on the file system
@@ -260,7 +262,8 @@ class RemovedTest(StepTest):
         self.assertEqual(left, [])
 
     def test_the_records_and_state_of_the_host_stay(self):
-        self.assertRecordsUntouched()
+        self.assertRecordsUntouched(beside=HELPER_DIRS)
+        self.assertEqual([p for p in HELPER_DIRS if os.path.lexists(p)], [])
 
     def test_the_units_regenerate_wrote_are_disabled_and_deleted(self):
         """With the links that enabled them, and the links of the Control Room and the expiry
