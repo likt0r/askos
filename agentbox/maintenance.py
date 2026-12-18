@@ -367,13 +367,19 @@ def _host_firewall_warnings(setup):
     firewall that fails a question is unknown. Kept for FIREWALL_WARNINGS_FOR in this process."""
     global _firewall_warnings
     now = time.monotonic()
-    if _firewall_warnings and _firewall_warnings[1] == setup and now - _firewall_warnings[0] < FIREWALL_WARNINGS_FOR:
+    try:
+        from .build_vm_run import BRIDGE
+        bridge = BRIDGE if settings.load()["build_vm"] else None
+    except Fail:
+        bridge = None
+    key = (setup, bridge)
+    if _firewall_warnings and _firewall_warnings[1] == key and now - _firewall_warnings[0] < FIREWALL_WARNINGS_FOR:
         return _firewall_warnings[2]
     from . import host_firewall
     try:
         found = host_firewall.detect()
         problems = found["problems"]
-        lacking = [] if problems else host_firewall.missing(setup, found=found)
+        lacking = [] if problems else host_firewall.missing(setup, found=found, bridge=bridge)
     except Fail as e:
         problems, lacking = [e.message], []
     if problems:
@@ -386,7 +392,7 @@ def _host_firewall_warnings(setup):
                             "sudo agentbox regenerate tells it"}]
     else:
         said = []
-    _firewall_warnings = (now, setup, said)
+    _firewall_warnings = (now, key, said)
     return said
 
 

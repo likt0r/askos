@@ -233,7 +233,10 @@ def _take_back():
     found = host_firewall.detect()
     readable = not found["problems"]
     needed = host_firewall.plan_home_network(recorded, found=found) if readable else []
-    stale = [item for item in noted["openings"] if item not in needed]
+    # the build network's openings are not part of the Host setup's transaction: they stay
+    # noted while build_vm is on, and remove_network() takes them back when it goes off
+    build = [item for item in noted["openings"] if host_firewall.is_build_opening(item)]
+    stale = [item for item in noted["openings"] if item not in needed and item not in build]
     old_network = any(s.get("mode") == hostsetup.NETWORK for s in noted["setups"])
     if recorded["mode"] == hostsetup.LOCAL and (stale or old_network):
         with state_files.locked(paths.REGISTRY):
@@ -245,7 +248,7 @@ def _take_back():
                 f"{'its' if one else 'their'} Orca and SSH ports may still listen on every address. Finish the "
                 f"delete with {finish}", error="action_failed", vms=names)
     if readable:
-        changed, kept = host_firewall.take_back(stale), []
+        changed, kept = host_firewall.take_back(stale), build
     else:
         changed, kept = [host_firewall.describe_detection(found) + "; its noted openings stay"], noted["openings"]
     own = generate.load_port_rules(recorded, noted=())

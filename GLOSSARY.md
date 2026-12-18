@@ -123,7 +123,7 @@ The firewall the Host's owner runs on the Host: firewalld, ufw or none. It is th
 _Avoid_: system firewall, OS firewall
 
 **Adapter** (of the Host firewall):
-The part of Agent Box that tells the active Host firewall to let the ports through that Agent Box's own rules accept: the VMs' ports on the VM bridges, and in Network mode the Control Room's, Orca and SSH ports from the home network only. It never carries a security rule of its own ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
+The part of Agent Box that tells the active Host firewall to let the ports through that Agent Box's own rules accept: the VMs' ports on the VM bridges, the build network's DHCP, DNS and forwarding on its bridge, and in Network mode the Control Room's, Orca and SSH ports from the home network only. It never carries a security rule of its own ([ADR 0030](docs/adr/0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md)).
 _Avoid_: firewall backend, firewall driver
 
 **Own table**:

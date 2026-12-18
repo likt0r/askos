@@ -63,7 +63,9 @@ class RealFirewallWorkflowTest(unittest.TestCase):
         for call in ("host_firewall.detect()", "generate.load_port_rules(setup, noted=())",
                      "generate.port_rules_problem(", "host_firewall.vm_ports(found=found)",
                      "host_firewall.home_network(setup, found=found)",
-                     "host_firewall.ssh_ports(setup, found=found)", "host_firewall.missing(setup, found=found)"):
+                     "host_firewall.ssh_ports(setup, found=found)",
+                     "host_firewall.build_ports(self.bridge, found=found)",
+                     "host_firewall.missing(setup, found=found, bridge=self.bridge)"):
             self.assertIn(call, load)
         self.assertIn('found["state"] == self.leg', load)
         self.assertIn('os.path.join(REPO, "rpm", "units", UNIT)', function(self.harness, "install_unit"))
@@ -87,6 +89,26 @@ class RealFirewallWorkflowTest(unittest.TestCase):
                  "self.take_back()"]
         places = [exercise.index(step) for step in steps]
         self.assertEqual(places, sorted(places))
+
+    def test_every_call_of_the_harness_own_functions_passes_arguments_they_take(self):
+        # the harness runs only in GitHub CI as root: a wrong keyword would crash every leg there
+        tree = ast.parse(self.harness)
+        taken = {}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                args = node.args
+                taken[node.name] = (None if args.kwarg else
+                                    {a.arg for a in args.args + args.kwonlyargs + args.posonlyargs})
+        calls = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in taken]
+        self.assertTrue(any(call.func.id == "run" for call in calls))
+        for call in calls:
+            accepted = taken[call.func.id]
+            if accepted is None:
+                continue
+            for keyword in call.keywords:
+                self.assertIn(keyword.arg, accepted,
+                              f"line {call.lineno}: {call.func.id}() takes no {keyword.arg}=")
 
     def test_signals_and_failures_reach_namespace_and_table_cleanup(self):
         main = function(self.harness, "main")

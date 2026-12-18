@@ -5,11 +5,13 @@ Environment: FAKE_DIR (calls in calls.jsonl, state in ufw.json, scenario.json).
 
 scenario.json:
   ufw_active       whether `ufw status` starts active (default false)
-  ufw_rules        initial rules, as shlex-joined strings beginning with "allow"
+  ufw_rules        initial rules, as shlex-joined strings beginning with "allow" or "route allow"
   ufw_status_error make `ufw status` fail
+  ufw_delete_error make every delete fail
   ufw_status_raw   print this status verbatim instead of rendering the rules
 
-Only the status, allow and delete forms used by agentbox.host_firewall are implemented.
+Only the status, allow, route allow and their delete forms that agentbox.host_firewall uses are
+implemented, in ufw's grammar.
 """
 import fcntl
 import json
@@ -35,16 +37,31 @@ def save(state):
     os.replace(tmp, os.path.join(DIR, "ufw.json"))
 
 
+def interface_after(words, direction):
+    """The interface of `in on X` or `out on X`, None without that direction."""
+    if direction not in words:
+        return None
+    rest = words[words.index(direction) + 1:]
+    return rest[rest.index("on") + 1] if "on" in rest else None
+
+
 def parts(rule):
     words = shlex.split(rule)
+    comment = " ".join(words[words.index("comment") + 1:]) if "comment" in words else ""
+    tail = f" # {comment}" if comment else ""
+    if words[:1] == ["route"]:
+        # as ufw lists a route rule: To  ALLOW FWD  From, the interfaces on their sides
+        inside, outside = interface_after(words, "in"), interface_after(words, "out")
+        to = "Anywhere" + (f" on {outside}" if outside else "")
+        source = "Anywhere" + (f" on {inside}" if inside else "")
+        return to, "ALLOW FWD", source + tail
     port = words[words.index("port") + 1]
     proto = words[words.index("proto") + 1]
     interface = words[words.index("on") + 1] if "on" in words else None
     source = words[words.index("from") + 1] if "from" in words else "Anywhere"
-    comment = " ".join(words[words.index("comment") + 1:]) if "comment" in words else ""
     to = f"{port}/{proto}" + (f" on {interface}" if interface else "")
     action = "ALLOW IN" if "in" in words[:words.index("to")] else "ALLOW"
-    return to, action, source + (f" # {comment}" if comment else "")
+    return to, action, source + tail
 
 
 def status(state):
@@ -75,13 +92,20 @@ with open(os.path.join(DIR, "ufw.lock"), "a") as lock:
             sys.exit(1)
         status(state)
         sys.exit(0)
-    deleting = argv[:1] == ["delete"]
-    words = argv[1:] if deleting else argv
-    if not words or words[0] != "allow":
-        print(f"ufw (fake): unsupported: {argv}", file=sys.stderr)
+    # ufw 0.36's grammar (ufw(8)): `ufw [delete] allow ...` and `ufw route [delete] allow ...`;
+    # `ufw delete route ...` is not a command, ufw refuses it
+    routed = argv[:1] == ["route"]
+    words = argv[1:] if routed else argv
+    deleting = words[:1] == ["delete"]
+    words = words[1:] if deleting else words
+    if words[:1] != ["allow"]:
+        print(f"ERROR: Invalid syntax (fake ufw: unsupported {argv})", file=sys.stderr)
         sys.exit(1)
-    rule = shlex.join(words)
+    rule = shlex.join(["route", *words] if routed else words)
     if deleting:
+        if scenario.get("ufw_delete_error"):
+            print("ERROR: Could not delete rule", file=sys.stderr)
+            sys.exit(1)
         if rule not in state["rules"]:
             print("Could not delete non-existent rule")       # as ufw says it: exit 0
             sys.exit(0)

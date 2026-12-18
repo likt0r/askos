@@ -66,7 +66,7 @@ SAID = {"network": "network created or started", "units": "units written",
 
 # --- regenerate --------------------------------------------------------------
 
-def nft_rules(records):
+def nft_rules(records, home_network=None):
     """A VM network reaches only the Host's resolver, proxy and token service (GitHub on 9100, the
     Anthropic route on 9101) on it. Only DHCP
     is accepted before the address check (the VM asks before it has an address); everything
@@ -78,7 +78,8 @@ def nft_rules(records):
     a drop, so firewalld's zone libvirt (a later hook) never sees it.
 
     The build VMs' network (build_vm_run.rule_lines) has chains of its own: to the Host only
-    DHCP and DNS, nothing forwarded to the home network, the VMs or over IPv6."""
+    DHCP and DNS, nothing forwarded to the home network (the Host setup's `home_network`), the
+    VMs, other special-purpose ranges or over IPv6."""
     return "".join(line + "\n" for line in [
         "table inet agentbox_vm",
         "delete table inet agentbox_vm",
@@ -99,7 +100,7 @@ def nft_rules(records):
         "    meta l4proto udp reject with icmp type port-unreachable",
         "    drop",
         "  }",
-        *build_vm_run.rule_lines(),
+        *build_vm_run.rule_lines(home_network),
         "}",
     ])
 
@@ -1215,7 +1216,8 @@ def apply():
     # a VM being deleted stays isolated until its network is gone
     isolated = records + [m["record"] for m in footprint.being_deleted() if not m.get("network_removed")]
     _write_if_changed(VM_RULES,
-                      nft_rules(sorted(isolated, key=lambda r: r["network"])).encode(), 0o644, "firewall")
+                      nft_rules(sorted(isolated, key=lambda r: r["network"]), setup["home_network"]).encode(),
+                      0o644, "firewall")
     nft = apply_pending("firewall", "restart", host_units.VMNET)     # before any new bridge comes up
     retention = _activity_journal(days)     # before units that log into it start
     storage = _storage_pool() if records else False
@@ -1234,7 +1236,10 @@ def apply():
             done.append(defined)
         changes[rec["name"]] = done
     # the build VMs' network exists only while build_vm is on; a build VM's start makes it
-    # (best effort: libvirt failing here says so and fails nothing; the next apply tries again)
+    # (best effort: libvirt failing here says so and fails nothing; the next apply tries again).
+    # Its ufw openings go with it: opened while it may exist, taken back by remove_network().
+    if values["build_vm"]:
+        adapter_changes += host_firewall.build_ports(build_vm_run.BRIDGE, found=found)
     try:
         build_network = False if values["build_vm"] else build_vm_run.remove_network()
     except Fail as f:

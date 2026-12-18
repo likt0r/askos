@@ -115,6 +115,7 @@ The second place does not carry over to other Hosts:
   - For the VMs, `ufw allow in on abox-+ to any port <p> proto <tcp|udp>` for 67/udp, 53/udp, 53/tcp, and 443, 9100 and 9101 over TCP. That form was tested on Ubuntu 26.04 on 2026-12-17.
   - Each rule carries a comment naming Agent Box, and is noted and taken back as the rich rules are.
   - The build network's bridge `aboxbuild` does not match `abox-+`. With ufw active, a build VM loses DHCP and DNS to the Host, and ufw's forward policy (drop by default) cuts its NAT egress. The Ubuntu tickets cover both.
+    - _Amended by #316 (2026-12-18):_ with ufw active, the Adapter opens 67/udp, 53/udp and 53/tcp on `aboxbuild` and adds `ufw route allow in on aboxbuild` while `build_vm` is on, and takes them back when the build network goes. The build network's forward chain still decides what a build VM reaches. Its drops include the Host setup's home network ([ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md)'s amendment).
 - **Warnings** in `host_warnings` and the `services` event:
   - `port_rules_not_loaded`: in Network mode, the table in the kernel is not what the file says.
     - It is checked in the kernel, as `build_vm_run.rules_problem` checks the build network's chains: the check lists the table with `nft list table` and compares normalised listings.
@@ -132,6 +133,7 @@ The second place does not carry over to other Hosts:
   - `rpm/agentbox-package` cannot write the file in `%posttrans`. The update's restart is deferred to systemd's transaction file trigger. That trigger runs at priority 900900, and rpm runs triggers above 100000 before the standard scriptlets, so the restart comes before `%posttrans`.
   - `%post` would come early enough, but writing the file needs the Host setup and the noted items read and the rules built, which is agentbox's own code. The package script rules out running agentbox inside a transaction.
 - **For the Ubuntu tickets:** a drop-in for `nftables.service` that reloads the ports unit after nftables.service changes the ruleset (below). For example, `ExecStartPost=`, an added `ExecReload=` line and `ExecStopPost=`, each `systemctl --no-block reload agentbox-ports.service`.
+  - _Amended by #316 (2026-12-18):_ the drop-in loads the files itself instead: each of these hooks runs `nft -f /etc/agentbox/ports.nft` when the file exists, and `nft -f /etc/agentbox/vm-input.nft` while `agentbox-vmnet.service` runs or starts, so the inet `agentbox_vm` table with the build network's chains comes back too. `--no-block` would only queue a job: the nftables service's start, reload or stop would end before the tables were back, and a failed load would go unseen. A blocking `systemctl` there could wait on a job ordered against nftables.service. The hook only asks systemctl for a state, and a failed load fails it.
 - **Tests**:
   - The rules are loaded into a real nft in an unprivileged namespace and listed back, as `tests/test_build_vm_run.py` does for the build network, and checked by the same code as the warning. One case uses a Control Room port of 443.
   - That each reject ends the packet is asserted from the listing: the chain's last rule is a reject, with nothing after it. A veth pair between two user namespaces could also show it with real packets.
@@ -174,6 +176,7 @@ These are considered here, not given as the owner's reasons.
   - Each of these removes this table, as it removes `agentbox_vm` and firewalld's. The next command that loads the table repairs it, as does `systemctl reload agentbox-ports.service`.
   - **At boot** it opens a window. nftables.service starts after `basic.target`, so after the sockets listen. On a Host where it is enabled, with such a configuration and no Host firewall, the flush removes the table, and the ports listen on every address with no rule in front of them until the table is loaded again.
   - On Ubuntu 26.04 nftables.service is disabled by default, so the window exists only where the owner enabled it. `port_rules_not_loaded` is the only detection. The drop-in proposed for the Ubuntu tickets closes the window.
+    - _Amended by #316 (2026-12-18):_ the drop-in narrows the window rather than closing it. Its load is the next command after the stock one, so the tables are gone only between the two. A connection opened in that moment stays accepted as established until it closes.
 - **The home network is IPv4**, as the Host setup requires (`hostsetup.parse`). Over IPv6 these ports are reachable only on loopback.
 
 ## Consequences
