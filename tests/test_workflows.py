@@ -106,6 +106,18 @@ def uses(step):
     return next((f.group(1) for f in found if f), "")
 
 
+def tree_of(top):
+    """relative path -> content of every file under top, and the directories."""
+    out = {}
+    for folder, dirs, names in os.walk(top):
+        for name in dirs:
+            out[os.path.relpath(os.path.join(folder, name), top)] = None
+        for name in names:
+            with open(os.path.join(folder, name), "rb") as f:
+                out[os.path.relpath(os.path.join(folder, name), top)] = f.read()
+    return out
+
+
 def make_executable(path, text):
     with open(path, "w") as f:
         f.write(text)
@@ -366,14 +378,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(block(increment, "default", 8)[0], "auto")
 
     def test_a_dry_run_builds_and_attaches_nothing(self):
-        for job in ("rpm", "deb", "attach"):
+        for job in ("ui", "rpm", "deb", "attach"):
             self.assertEqual(block(self.jobs[job], "if", 4)[0], "${{ !inputs.dry_run }}", job)
         self.assertIn("if: ${{ !inputs.dry_run }}", [line.strip() for line in self.step("release", "Hand the tag on")])
 
     def test_the_rpm_is_built_from_the_tag_for_the_fedora_releases_of_ci(self):
         """The installed CLI has to report the tag: rpm/install-test.sh hands it to tests/test_rpm.py."""
         rpm = self.jobs["rpm"]
-        self.assertEqual(block(rpm, "needs", 4)[0], "release")
+        self.assertEqual(block(rpm, "needs", 4)[0], "[release, ui]")
         checkout = next(step for step in steps(rpm) if uses(step).startswith("actions/checkout@"))
         self.assertIn("ref: ${{ needs.release.outputs.tag }}", [line.strip() for line in checkout])
         self.assertIn("TAG: ${{ needs.release.outputs.tag }}", [line.strip() for line in rpm])
@@ -511,6 +523,73 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertEqual(output, "")
                 self.assertIn("::error::release-it made no tag v0.2.0 on the release commit.", r.stdout)
 
+    # -- the Control Room UI: one build, which both packages and the release take (ADR 0011, 0031)
+
+    def artifact_steps(self, job, action):
+        """The steps of a job that use this artifact action, each as its stripped lines."""
+        return [[line.strip() for line in step] for step in steps(self.jobs[job])
+                if uses(step).startswith(f"actions/{action}@")]
+
+    def test_one_job_builds_the_ui_and_every_package_takes_its_tarball(self):
+        builders = [job for job, lines in self.jobs.items() if "npm run generate" in "".join(scripts(lines))]
+        self.assertEqual(builders, ["ui"])
+        ui = self.jobs["ui"]
+        self.assertEqual(block(ui, "needs", 4)[0], "release")
+        checkout = next(step for step in steps(ui) if uses(step).startswith("actions/checkout@"))
+        self.assertIn("ref: ${{ needs.release.outputs.tag }}", [line.strip() for line in checkout])
+        self.assertIn("npm ci && npm run generate", "".join(scripts(ui)))
+        [upload] = self.artifact_steps("ui", "upload-artifact")
+        self.assertIn("name: ui", upload)
+        self.assertIn("path: ${{ runner.temp }}/ui/agentbox-ui-*.tar.gz", upload)
+        for job in ("rpm", "deb"):
+            lines = self.jobs[job]
+            self.assertEqual(block(lines, "needs", 4)[0], "[release, ui]", job)
+            self.assertFalse([s for s in steps(lines) if uses(s).startswith("actions/setup-node@")], job)
+            [download] = self.artifact_steps(job, "download-artifact")
+            self.assertIn("name: ui", download, job)
+            self.assertIn("path: ${{ runner.temp }}/ui", download, job)
+            # unpacked where build.sh takes the UI from by default, right before the build
+            order = [step[0].strip() for step in steps(lines)]
+            build = next(i for i, step in enumerate(steps(lines)) if f"/src/{job}/build.sh /out" in "".join(step))
+            self.assertEqual(order[build - 1], "- name: Unpack the UI build", job)
+            self.assertIn(f"/src/{job}/build.sh /out\n", "".join(scripts(steps(lines)[build])), job)
+        # the release carries the same tarball
+        self.assertIn("needs: [release, ui, rpm, deb]", [line.strip() for line in self.jobs["attach"]])
+        self.assertIn(["with:", "name: ui", "path: packages"],
+                      [step[1:] for step in self.artifact_steps("attach", "download-artifact")])
+
+    def test_the_packages_unpack_exactly_the_tarball_the_ui_job_packs(self):
+        built = os.path.join(self.tmp, "built")
+        dist = os.path.join(built, "web", "ui", "dist")
+        os.makedirs(os.path.join(dist, "_nuxt", "builds"))
+        for rel, text in (("index.html", "<html>ui</html>"), ("_nuxt/app.js", "app"), ("_nuxt/builds/latest.json", "{}")):
+            with open(os.path.join(dist, rel), "w") as f:
+                f.write(text)
+        with open(os.path.join(built, "VERSION"), "w") as f:
+            f.write("0.2.0\n")
+        self.git(built, "init", "-q")
+        self.git(built, "add", "VERSION")
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m",
+                        "release 0.2.0"], cwd=built, check=True, capture_output=True,
+                       env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_COMMITTER_DATE": "@1700000000 +0000"})
+        runner = os.path.join(self.tmp, "runner")
+        r = self.run_step("ui", "Pack the UI build", built, RUNNER_TEMP=runner)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(os.listdir(os.path.join(runner, "ui")), ["agentbox-ui-0.2.0.tar.gz"])
+        listing = subprocess.run(["tar", "-tvzf", os.path.join(runner, "ui", "agentbox-ui-0.2.0.tar.gz"),
+                                  "--numeric-owner", "--full-time"], capture_output=True, text=True, check=True,
+                                 env={**os.environ, "TZ": "UTC"}).stdout.splitlines()
+        self.assertTrue(listing and all(" 0/0 " in line and " 2023-11-14 22:13:20 " in line for line in listing),
+                        listing)
+        for job in ("rpm", "deb"):
+            checkout = os.path.join(self.tmp, f"checkout-{job}")
+            os.makedirs(os.path.join(checkout, "web", "ui"))
+            shutil.copy(os.path.join(built, "VERSION"), checkout)
+            r = self.run_step(job, "Unpack the UI build", checkout, RUNNER_TEMP=runner)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            unpacked = os.path.join(checkout, "web", "ui", "dist")
+            self.assertEqual(tree_of(unpacked), tree_of(dist), job)
+
     def attach(self, draft):
         packages = os.path.join(self.tmp, "packages")
         os.mkdir(packages)
@@ -519,29 +598,33 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 f.write(f"rpm for Fedora {fedora}".encode())
         with open(os.path.join(packages, "agentbox_0.2.0_amd64.deb"), "wb") as f:
             f.write(b"deb for Ubuntu 26.04")
+        with open(os.path.join(packages, "agentbox-ui-0.2.0.tar.gz"), "wb") as f:
+            f.write(b"the Control Room UI")
         calls = os.path.join(self.tmp, "gh-calls")
         make_executable(os.path.join(self.bin, "gh"), textwrap.dedent("""\
             #!/bin/bash
             echo "$*" >> "$CALLS"
             if [ "$1 $2" = "release view" ]; then echo "$DRAFT"; fi
             """))
-        r = self.run_step("attach", "Attach the RPMs, the .deb and SHA256SUMS to the draft release", packages,
+        r = self.run_step("attach", "Attach the packages, the UI and SHA256SUMS to the draft release", packages,
                           TAG="v0.2.0", GH_TOKEN="token", GH_REPO="likt0r/askos", CALLS=calls, DRAFT=draft)
         with open(calls) as f:
             return r, f.read().splitlines(), packages
 
-    def test_the_rpms_the_deb_and_their_sha256_go_to_the_draft(self):
+    def test_the_packages_the_ui_and_their_sha256_go_to_the_draft(self):
         r, calls, packages = self.attach("true")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(calls, ["release view v0.2.0 --json isDraft --jq .isDraft",
                                  "release upload v0.2.0 agentbox-0.2.0-1.fc44.noarch.rpm "
-                                 "agentbox-0.2.0-1.fc45.noarch.rpm agentbox_0.2.0_amd64.deb SHA256SUMS"])
+                                 "agentbox-0.2.0-1.fc45.noarch.rpm agentbox_0.2.0_amd64.deb agentbox-ui-0.2.0.tar.gz "
+                                 "SHA256SUMS"])
         with open(os.path.join(packages, "SHA256SUMS")) as f:
             sums = f.read()
         self.assertEqual(sums, "".join(
             f"{hashlib.sha256(f'rpm for Fedora {fedora}'.encode()).hexdigest()}  agentbox-0.2.0-1.fc{fedora}.noarch.rpm\n"
             for fedora in ("44", "45")) +
-            f"{hashlib.sha256(b'deb for Ubuntu 26.04').hexdigest()}  agentbox_0.2.0_amd64.deb\n")
+            f"{hashlib.sha256(b'deb for Ubuntu 26.04').hexdigest()}  agentbox_0.2.0_amd64.deb\n"
+            f"{hashlib.sha256(b'the Control Room UI').hexdigest()}  agentbox-ui-0.2.0.tar.gz\n")
         # what a Host runs after `gh release download` (docs/releasing.md)
         check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=packages, capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)

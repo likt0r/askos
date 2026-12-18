@@ -30,22 +30,26 @@ workflow's token starts no other workflow:
 1. `release` runs release-it: it writes `VERSION` and `CHANGELOG.md`, commits them to `main` as
    `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes both and creates the draft release with the
    changelog as its notes.
-2. `rpm` checks out the tag, builds the Control Room UI from its lockfile (ADR 0011) and the RPM
-   with `rpm/build.sh`, for the current and the previous Fedora release, as CI does on every
-   push to `main` and every pull request that changes more than documentation. Then it installs the RPM in a fresh Fedora container and checks it with
-   `rpm/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
-3. `deb` checks out the tag, builds the same UI and the `.deb` with `deb/build.sh` in an Ubuntu
-   26.04 container, as `deb.yml` does on every pull request, and checks it with
+2. `ui` checks out the tag and builds the Control Room UI from its lockfile (ADR 0011), once, into
+   `agentbox-ui-X.Y.Z.tar.gz`. Both packages take this tarball, and the release carries it
+   (ADR 0031).
+3. `rpm` checks out the tag, unpacks that UI and builds the RPM with `rpm/build.sh`, for the
+   current and the previous Fedora release, as CI does on every push to `main` and every pull
+   request that changes more than documentation. Then it installs the RPM in a fresh Fedora
+   container and checks it with `rpm/install-test.sh`, which also requires the installed
+   `agentbox version` to report the tag.
+4. `deb` checks out the tag, unpacks the same UI and builds the `.deb` with `deb/build.sh` in an
+   Ubuntu 26.04 container, as `deb.yml` does on every pull request, and checks it with
    `deb/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
-4. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`), the `.deb`
-   (`agentbox_X.Y.Z_amd64.deb`) and a `SHA256SUMS` file to the draft release. It refuses a
-   release that is no longer a draft.
+5. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`), the `.deb`
+   (`agentbox_X.Y.Z_amd64.deb`), the UI tarball and a `SHA256SUMS` file over all of them to the
+   draft release. It refuses a release that is no longer a draft.
 
-Only `release` and `attach` may write to the repository; `rpm` and `deb`, which install the UI's
-npm packages, only read. Nothing in the workflow uses an npm cache, and every action is pinned to a
+Only `release` and `attach` may write to the repository; `ui`, which installs the UI's npm
+packages, and `rpm` and `deb` only read. Nothing in the workflow uses an npm cache, and every action is pinned to a
 commit (Dependabot proposes updates as `ci:` pull requests).
 
-When `rpm`, `deb` or `attach` fails for a transient reason (a download, a runner), *Re-run failed
+When `ui`, `rpm`, `deb` or `attach` fails for a transient reason (a download, a runner), *Re-run failed
 jobs* builds the same tag again. *Re-run all jobs* never helps: it starts with `release` on the commit
 before `chore: release X.Y.Z`, and release-it stops because the tag exists. A Release whose RPM
 cannot be built is never published, and neither is one whose run GitHub cannot re-run (a run that
@@ -60,7 +64,7 @@ publishing.
 ## Publishing the draft
 
 CI never publishes a Release. A maintainer reads the draft under *Releases*: its notes, the two
-RPMs, the `.deb` and `SHA256SUMS`. Then *Publish release* on GitHub, or:
+RPMs, the `.deb`, the UI tarball and `SHA256SUMS`. Then *Publish release* on GitHub, or:
 
 ```
 gh release edit vX.Y.Z --draft=false

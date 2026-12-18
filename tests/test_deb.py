@@ -243,7 +243,8 @@ class PackageTest(unittest.TestCase):
         release = read(".github", "workflows", "release.yml")
         self.assertIn("deb/build.sh", release)
         self.assertIn("agentbox_*_amd64.deb", release)
-        self.assertIn("sha256sum agentbox-*.noarch.rpm agentbox_*_amd64.deb > SHA256SUMS", release)
+        self.assertIn("sha256sum agentbox-*.noarch.rpm agentbox_*_amd64.deb agentbox-ui-*.tar.gz > SHA256SUMS",
+                      release)
 
 
 class MaintainerScriptTest(unittest.TestCase):
