@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: amd64
 Maintainer: likt0r <likt0r@users.noreply.github.com>
 Installed-Size: @INSTALLED_SIZE@
-Depends: python3, systemd, libvirt-daemon-system, qemu-system-x86, libvirt-clients, qemu-utils, virtinst, util-linux, iproute2, passwd, distribution-gpg-keys, apparmor, podman, skopeo, gpgv, virtiofsd, xorriso, nftables, socat, openssl, curl, e2fsprogs, dnsmasq-base
+Depends: python3, systemd, libvirt-daemon-system, qemu-system-x86, libvirt-clients, qemu-utils, virtinst, util-linux, iproute2, passwd, apparmor, podman, skopeo, gpgv, virtiofsd, xorriso, nftables, socat, openssl, curl, e2fsprogs, dnsmasq-base
 Section: admin
 Priority: optional
 Homepage: https://github.com/likt0r/askos

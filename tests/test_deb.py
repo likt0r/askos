@@ -83,10 +83,11 @@ FEDORA_KEYS = "/usr/share/agentbox/fedora-keys"
 FEDORA_KEY_FINGERPRINTS = {"44": "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6",
                            "45": "4F50A6114CD5C6976A7F1179655A4B02F577861E"}
 # Depends, mapped from the spec (the issue's table): firewalld and sudo have no Ubuntu
-# counterpart (an Ubuntu Host needs neither, ADR 0030 and 0029), and dnsmasq-base is named
-# because libvirt's networks run dnsmasq
+# counterpart (an Ubuntu Host needs neither, ADR 0030 and 0029), fedora-gpg-keys neither (the
+# .deb carries Fedora's keys itself), and dnsmasq-base is named because libvirt's networks run
+# dnsmasq
 DEPENDS = {"python3", "systemd", "libvirt-daemon-system", "qemu-system-x86", "libvirt-clients", "qemu-utils",
-           "virtinst", "util-linux", "iproute2", "passwd", "distribution-gpg-keys", "apparmor", "podman",
+           "virtinst", "util-linux", "iproute2", "passwd", "apparmor", "podman",
            "skopeo", "gpgv", "virtiofsd", "xorriso", "nftables", "socat", "openssl", "curl", "e2fsprogs",
            "dnsmasq-base"}
 
@@ -216,6 +217,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(depends(), DEPENDS)
         self.assertNotIn("firewalld", depends())
         self.assertNotIn("sudo", depends())
+        self.assertNotIn("distribution-gpg-keys", depends())
         # the same as the RPM's requirements, mapped
         requires = set(re.findall(r"^Requires:\s+(\S+)", read("rpm", "agentbox.spec"), re.MULTILINE))
         self.assertLessEqual({"libvirt-daemon-kvm", "libvirt-client", "qemu-img", "virt-install", "podman",
