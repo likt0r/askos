@@ -39,6 +39,8 @@ PACKAGE_UNITS = sorted(n for n in os.listdir(os.path.join(REPO, "rpm", "units"))
 # (of the command helper only its service: its socket stays bound, and its running commands finish)
 RESTARTED = {"agentbox-web.service", "agentbox-command.service", "agentbox-alert-watch.service",
              "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer"}
+# on removal (%preun): those, and the command helper's socket with its service
+REMOVED = RESTARTED | {"agentbox-command.socket"}
 # on an update that changes the proxy code (%posttrans): the proxies that run, at once
 PROXY_RESTART = ["systemctl", "try-restart", "agentbox-proxy-*.service"]
 PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that failed, for the next update
@@ -268,7 +270,7 @@ class RemovedTest(StepTest):
         generated = self.generated()
         self.assertIn(SYSTEMD + "/system/agentbox-proxy-work.socket", generated)
         self.assertIn(SYSTEMD + "/system/agentbox-gui-priv@.service", generated)
-        names = {os.path.basename(p) for p in generated} | RESTARTED
+        names = {os.path.basename(p) for p in generated} | REMOVED
         links = {p for p, e in self.before.items() if p.startswith(SYSTEMD + "/") and e[0] == "l"
                  and os.path.basename(p) in names}
         self.assertIn(SYSTEMD + "/system/timers.target.wants/agentbox-maintenance.timer", links)
@@ -283,7 +285,7 @@ class RemovedTest(StepTest):
         forgets the units deleted."""
         self.assertNoVmOperation({"systemd-update-helper", "systemctl"})
         removed = [unit for units in self.helper("remove-system-units") for unit in units]
-        expected = {os.path.basename(p) for p in self.generated() if not p.endswith("@.service")} | RESTARTED
+        expected = {os.path.basename(p) for p in self.generated() if not p.endswith("@.service")} | REMOVED
         self.assertEqual(sorted(removed), sorted(expected))
         self.assertEqual(self.helper("mark-restart-system-units"), [])
         systemctl = [call for call in self.calls if call[0] == "systemctl"]

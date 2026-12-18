@@ -670,7 +670,8 @@ class InstalledSetupTest(unittest.TestCase):
 
     OWNER = "owner"
     # the units setup enables itself (agentbox/hoststeps.py, agentbox/setup.py)
-    ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-container-image-cleanup.timer",
+    ENABLED = ["agentbox-alert-watch.service", "agentbox-allowlist-expire.timer", "agentbox-command.socket",
+               "agentbox-container-image-cleanup.timer",
                "agentbox-vmnet.service", "agentbox-web.service",
                "libvirt-guests.service"]
     WATCHED = ("/etc", "/var/lib/agentbox", "/var/lib/systemd")
