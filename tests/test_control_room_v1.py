@@ -2,12 +2,12 @@
 from `agentbox watch`, notifications, the version event and serving the UI (#12, #13, #21).
 
 Every route that calls agentbox runs it through the real CLI (test_control_room.RealCliTest:
-bin/agentbox under AGENTBOX_ROOT, called as the Control Room's sudo rule calls it, with the fakes
-of the CLI's tests on PATH). Those tests check the answer, the state after it (the VM's record and
+bin/agentbox under AGENTBOX_ROOT, run by the command helper as it runs it for the Control Room,
+with the fakes of the CLI's tests on PATH). Those tests check the answer, the state after it (the VM's record and
 libvirt's state in fake_virsh.py, the lists and files under the root, a Build's request file) and
 the CLI's Activity with its actor. The arguments of the calls are checked only where they are the
-contract (after every test, RealCliTest.assertCallsKeptTheContract: what the sudoers rule lets
-through, the command first and the actor after it, --json, never --force; a key only on stdin;
+contract (after every test, RealCliTest.assertCallsKeptTheContract: a command of the helper's
+list first and the actor after it, --json, never --force; a key only on stdin;
 nothing run for a request the backend refuses itself).
 
 How the backend maps agentbox's failures onto HTTP statuses (ADR 0012) is checked with the real
@@ -48,6 +48,7 @@ from urllib.parse import urlencode
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_journald import Journald  # noqa: E402
 import served_port  # noqa: E402
+from command_helper_run import Helper, fake_agentbox  # noqa: E402
 import test_control_room  # noqa: E402
 import test_control_room_images as images_tests  # noqa: E402
 import test_control_room_settings as settings_tests  # noqa: E402
@@ -62,7 +63,6 @@ from test_host_readings import DEVICE_LINKS, TITAN, Stream  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "web", "agentbox-web")
 UI_BUILD = os.path.join(ROOT, "tests", "ui_build")
-FAKE = os.path.join(ROOT, "tests", "fake_agentbox.py")
 PASSWORD = test_control_room.PASSWORD
 FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 CODE = "orca://pair?code=Qq7_secret"
@@ -110,10 +110,12 @@ class V1Test(unittest.TestCase):
         self.journald = Journald(os.path.join(self.dir, "journal.socket"))
         self.addCleanup(self.journald.close)
         self.stderr_path = os.path.join(self.dir, "server.err")
+        self.helper = Helper(self.dir, os.path.join(self.dir, "root"), fake_agentbox(self.dir),
+                             path=os.path.join(self.dir, "bin"))
+        self.addCleanup(self.helper.stop)
         env = dict(os.environ, PATH=os.path.join(self.dir, "bin"), AGENTBOX_ROOT=os.path.join(self.dir, "root"),
                    AGENTBOX_WEB_CONF=test_control_room.conf.name, AGENTBOX_WEB_UI=self.ui,
-                   AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0",
-                   AGENTBOX_WEB_COMMAND=f"{sys.executable} -I {FAKE}", FAKE_AGENTBOX_DIR=self.dir,
+                   AGENTBOX_WEB_BIND="127.0.0.1", AGENTBOX_WEB_PORT="0", **self.helper.backend_env(),
                    AGENTBOX_WEB_JOURNAL=self.journald.path,
                    AGENTBOX_WEB_PROC=os.path.join(self.dir, "proc"), AGENTBOX_WEB_SYS=os.path.join(self.dir, "sys"),
                    AGENTBOX_WEB_SAMPLE_SECONDS="3600", AGENTBOX_WEB_HEARTBEAT_SECONDS="0.5",
@@ -302,7 +304,7 @@ class AccessTest(V1Test):
 
 class SessionLanguageTest(V1Test):
     """GET and POST /session carry the effective `default_language` of the Settings (#22),
-    read from the file like session_hours, so the UI needs no GET /settings (a sudo call)."""
+    read from the file like session_hours, so the UI needs no GET /settings (a call of agentbox)."""
 
     def setUp(self):
         super().setUp()
@@ -1407,7 +1409,6 @@ class ErrorTest(RealCliTest):
             ("agentbox: No such VM: lab", 1, 500, "action_failed"),
             ("error: Failed to start domain 'agentbox-work'", 1, 500, "action_failed"),
             ("Traceback (most recent call last):", 1, 500, "action_failed"),
-            ("sudo: a password is required", 1, 500, "sudo_failed"),
             # half a line, or an object that is not a failure
             ('{"error": "vm_not_found", "mess', 3, 409, "vm_not_running"),
             (json.dumps({"error": "vm_not_found"}), 1, 500, "action_failed"),

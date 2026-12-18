@@ -88,8 +88,8 @@ Codes for agentbox's refusals. agentbox names the code itself in its `--json` fa
 ([ADR 0012](adr/0012-the-server-speaks-english-with-stable-codes.md)); a code it does not
 know is `500 action_failed`. Without a code it goes by the exit code (2
 `invalid_argument`, 3 `vm_not_running`, 4 `guest_agent_unavailable`, 5
-`vm_query_timeout`, 6 `vm_journal_failed`); sudo's own refusal is `sudo_failed`, anything
-else `500 action_failed`, with the message in `detail`:
+`vm_query_timeout`, 6 `vm_journal_failed`), anything else `500 action_failed`, with the
+message in `detail`:
 
 | Status | Code | Meaning |
 |---|---|---|
@@ -145,7 +145,7 @@ else `500 action_failed`, with the message in `detail`:
 | 409 | `forbid_permanent` | extending a permanent Forbid |
 | 409 | `force_required` | the change would lift strong Signals: only the CLI can make it (`--force`) |
 | 409 | `watchlist_recreate_force_required` | adding an entry would create a missing Watchlist again, which lets the proxy pass connections again: only the CLI can do it (`--force`) |
-| 409 | `setting_cli_only` | `PATCH /settings` with `build_vm` `false`: only root on the CLI at the Host turns the build VMs off ([ADR 0025](adr/0025-builds-run-in-a-throwaway-build-vm.md)); the backend refuses it before calling agentbox, and agentbox refuses it from the Control Room's sudo rule too; `field` is `build_vm` |
+| 409 | `setting_cli_only` | `PATCH /settings` with `build_vm` `false`: only root on the CLI at the Host turns the build VMs off ([ADR 0025](adr/0025-builds-run-in-a-throwaway-build-vm.md)); the backend refuses it before calling agentbox, and agentbox refuses it for the Control Room too; `field` is `build_vm` |
 | 409 | `build_vm_no_kvm`, `build_vm_no_image` | in a Build's Activity entry (`build.failed`), with `build_vm` on: the Host has no KVM (`/dev/kvm`), or there is no checked build VM image even after the version check ran for it (the Build fails at the step `pins`); the Build never falls back to the Host |
 | 503 | `build_vm_memory` | likewise: less memory available (`MemAvailable`) than a build VM's; `needed_mib`, `available_mib` (left out when `/proc/meminfo` cannot be read: the Control Room then words it without the number) |
 | 409 | `builtin_entry` | a built-in Legitimate domain cannot be changed |
@@ -190,9 +190,26 @@ else `500 action_failed`, with the message in `detail`:
 | 409 | `container_image_cleanup_missing` | the Container image cleanup (hourly, `agentbox cleanup-container-images`, in Activity only): the VM's Build lacks its wrapper; a new Build and a Reset bring it |
 | 502 | `container_image_cleanup_failed` | the Container image cleanup in the VM failed or answered something other than its two numbers (in Activity only) |
 | 400 | `invalid_argument` | any other value or option agentbox refused |
-| 500 | `sudo_failed` | sudo refused to run agentbox for the backend (its sudo rule is missing or does not allow the call), or agentbox did not run as root |
-| 500 | `control_room_refused` | agentbox refused a command, `--force`, or an option or argument that only the CLI on the Host may pass, not the Control Room (the command declarations in `agentbox/`; `add-ssh-key` takes only the VM, `--name` and `--from` from it: no file, `--mine` or `--yes`) |
+| 500 | `sudo_failed` | agentbox did not run as root for a command that needs root (a refusal of the CLI itself, at the Host) |
+| 500 | `control_room_refused` | agentbox, or the command helper before it, refused a command, `--force`, or an option or argument that only the CLI on the Host may pass, not the Control Room (the command declarations in `agentbox/`; `add-ssh-key` takes only the VM, `--name` and `--from` from it: no file, `--mine` or `--yes`) |
 | 500 | `action_failed` | anything else agentbox reported (e.g. libvirt failing, a broken file on the Host); also the code of every failure only the Host can cause (setup, regenerate, timers) |
+
+Codes of the command helper, the root service through which the backend runs agentbox
+([ADR 0029](adr/0029-the-control-room-runs-agentbox-through-a-command-helper.md),
+`agentbox/command_helper.py`), and of the backend when it cannot reach it. Each refusal comes
+before anything runs, apart from `command_timeout` and `output_too_large`:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 500 | `bad_request` | the helper refused the request: not one line of JSON, an argv that is not a list of texts without NUL, or an unknown protocol version |
+| 500 | `request_too_large` | the request was over 64 KiB |
+| 500 | `request_timeout` | the request did not arrive within its deadline |
+| 500 | `peer_refused` | the helper takes requests only from the user `agentbox-web`; it sends and logs this to any other, so the Control Room never sees it |
+| 503 | `helper_busy` | the helper runs as many commands as it may (16 at once, 4 of them changing the Host, 2 `watch` streams), or as many connections wait for their request |
+| 504 | `command_timeout` | a read-only command ran longer than 130 s and was stopped; apart from `504 timeout`, which is the backend's own wait (120 s at most for a read) |
+| 502 | `output_too_large` | the command finished with exit `exit` (parameter), but its output was over 16 MiB and was not passed on; it is not known whether it succeeded |
+| 503 | `helper_unavailable` | the backend cannot reach the helper: no socket `/run/agentbox-command/socket`, its directory or node not root's or writable by others, a server that is not root, or a refused connection (`systemctl status agentbox-command.socket`) |
+| 502 | `helper_no_answer` | the connection ended without the command's end, for example when the helper restarted: the action may have happened, or may still be running; check its result before repeating it |
 
 ### agentbox's failures
 
