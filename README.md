@@ -151,7 +151,8 @@ Setup enables `libvirt-guests.service`, so a shutdown or reboot of the
 Host shuts the VMs down instead of killing them: running VMs get a clean shutdown, all at
 once, and are forced off after 60 seconds; Paused VMs keep their Pause; no VM starts at
 boot, each starts on its first Orca connection as before. Do not stop or restart
-`libvirt-guests.service` by hand: that shuts all running VMs down.
+`libvirt-guests.service` by hand: that shuts all running VMs down. On Fedora setup writes its
+settings; on Ubuntu they are the libvirt package's defaults, which setup leaves alone.
 
 ### Updating
 
@@ -174,10 +175,12 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
 - **Ubuntu as the Host:** not supported yet. An Ubuntu 26.04 LTS Host, with a `.deb` next to
   the RPM, is decided and not built ([ADR
   0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
-  [#311](https://github.com/likt0r/askos/issues/311)). Until then setup and the units assume
-  Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side runs on no
-  Host yet, only in a CI job against Ubuntu's ufw), an RPM installed with `dnf`, and `dnf needs-restarting` for the Control
-  Room's reboot notice.
+  [#311](https://github.com/likt0r/askos/issues/311)). The Host's facts are already chosen per
+  distribution from `/etc/os-release`: QEMU's user and groups, Fedora's keys, the install hint,
+  and the Control Room's reboot notice (`dnf needs-restarting` on Fedora,
+  `/var/run/reboot-required` on Ubuntu). Until the Ubuntu work is done, setup and the units
+  still assume Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side
+  runs on no Host yet, only in a CI job against Ubuntu's ufw) and an RPM installed with `dnf`.
 - **Debian and other distributions without `dnf`:** there is no package for them, for the same
   reasons; a further package would add to the testing ([ADR
   0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).

@@ -232,7 +232,8 @@ What stays:
   dangling link of the second in `sockets.target.wants`;
 - what the other Host steps of `agentbox setup` changed outside these directories: the Host
   firewall openings of the Adapter and the VM networks' zone, `libvirt-guests` and its
-  configuration, the owner's groups; and the service users and groups, and Activity
+  configuration on Fedora (on Ubuntu `/etc/default/libvirt-guests` stays the libvirt
+  package's, which Agent Box never edits), the owner's groups; and the service users and groups, and Activity
   (`journalctl --namespace=agentbox`).
 
 After installing a Release again, `sudo agentbox setup` keeps the Host setup and the password

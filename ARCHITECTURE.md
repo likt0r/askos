@@ -232,7 +232,7 @@ flowchart LR
   libvirt's dnsmasq reads its options only when the network starts; a VM running on it has no network until its next
   Restart (libvirt does not reconnect a running VM to a restarted network), which
   `regenerate` says. It also opens the VMs' ports on their bridges in the Host firewall (as
-  setup does, step 5) and loads the Own table on every run, adding the Adapter's SSH openings
+  setup does, step 6) and loads the Own table on every run, adding the Adapter's SSH openings
   in Network mode ([Host access](#host-access)), before any unit is written and before any VM
   network comes up. It works with no Host firewall, an active ufw, or firewalld running or
   enabled but stopped. A socket whose unit text changed is restarted after systemd read it, so
@@ -361,8 +361,9 @@ flowchart LR
 - A VM learns its name, Orca port, Pairing address, Claude placeholder, VM variables, secrets and
   SSH access from the Host at boot (QEMU fw_cfg); its Claude token never enters it (see
   Credentials). The placeholder (`/var/lib/agentbox/vm-claude/<vm>.placeholder`, entry
-  `opt/agentbox/claude_placeholder`), the VM variables and the secrets are files QEMU reads (`root:qemu`, mode 0640, in
-  directories of mode 0750), never values in virt-install's `--sysinfo`, which it splits at commas. They lie under
+  `opt/agentbox/claude_placeholder`), the VM variables and the secrets are files QEMU reads (`root`, the group
+  that reads QEMU's files: `qemu` on Fedora, `agentbox-qemu` on Ubuntu; mode 0640, in directories of that group
+  with mode 0750), never values in virt-install's `--sysinfo`, which it splits at commas. They lie under
   `/var/lib/agentbox`, like the file of the VM's SSH access, in one place on every Host: libvirt's AppArmor
   confinement of a VM's QEMU on Ubuntu lets it read no file under `/etc`
   ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)). The VM variables
@@ -380,13 +381,13 @@ flowchart LR
   the same format, and `guest-setup` hands them on the same way right after the VM variables, into the
   same two files only: `/run/agentbox/env` (mode 0600) and `/run/agentbox/agent-env` (0640,
   group `agent`), never into a file anyone else may read or into the Image.
-  SSH access is `/var/lib/agentbox/vm-ssh/<vm>.ssh` (also `root:qemu`, 0640), entry
+  SSH access is `/var/lib/agentbox/vm-ssh/<vm>.ssh` (also that group, 0640), entry
   `opt/agentbox/ssh`: `none` without SSH access, else a line `host_key <base64 of the host
   key>` and a line `key <type> <base64>` per SSH key. The host key is an Ed25519 key the Host
   makes once, when SSH access is first turned on or a first key is added (its secret from
   `openssl`, written in OpenSSH's own format), and keeps in
-  `/etc/agentbox/secrets/ssh-host-key-<vm>` (`root:qemu`, 0640), the one file QEMU reads for a
-  VM under `/etc`, with its public half in
+  `/etc/agentbox/secrets/ssh-host-key-<vm>` (`root`, the group that reads QEMU's files, 0640), the one
+  file QEMU reads for a VM under `/etc`, with its public half in
   `/etc/agentbox/ssh-host-keys/<vm>.pub` (0644, for `ssh-config`), which `regenerate` writes
   again when it is missing; a Reset leaves both, so `ssh` sees the same host key after every
   Reset. `set-ssh`, `add-ssh-key` and `remove-ssh-key` define a domain from
@@ -568,7 +569,9 @@ flowchart LR
   and after the start it compares the backing file of the running System disk (`virsh
   dumpxml`) with the Build it just used, and forces the VM off and fails when they differ.
 - When the Host shuts down or reboots, the VMs are shut down, not killed. `agentbox setup`
-  enables libvirt's own `libvirt-guests.service` (settings in `/etc/sysconfig/libvirt-guests`).
+  enables libvirt's own `libvirt-guests.service` (settings: on Fedora `/etc/sysconfig/libvirt-guests`,
+  which setup writes; on Ubuntu `/etc/default/libvirt-guests`, the libvirt package's, which Agent Box
+  does not edit, so the service keeps its defaults there).
   It shuts all running VMs down at once with the same `virsh shutdown` a Reset uses and
   waits up to 60 seconds; systemd then forces off any VM still running. libvirt orders
   every VM's `machine-qemu-*.scope` before `virt-guest-shutdown.target`, which
@@ -1069,9 +1072,8 @@ sees](#what-detection-sees) below).
   route refuses with 503 so that Activity shows it.
 - **VM secrets** (see VMs): credentials a project needs in one VM, set with `agentbox
   set-secret` or in the Control Room. Their values are kept only in
-  `/var/lib/agentbox/vm-secrets/<vm>.secrets` (`root`, the group that reads QEMU's files
-  (`qemu` on Fedora; #313 on Ubuntu), mode 0640, in a directory of the same owner and group with
-  mode 0750), and reach the VM at boot like its VM variables. A secret
+  `/var/lib/agentbox/vm-secrets/<vm>.secrets` (`root`, the group that reads QEMU's files, mode 0640,
+  in a directory of the same owner and group with mode 0750), and reach the VM at boot like its VM variables. A secret
   protects the value from being shown and logged on the Host; it does not protect it from the
   agent in the VM, which reads it and can send it out only through the Allowlist
   ([Credentials in a VM](#credentials-in-a-vm)).
@@ -1245,7 +1247,9 @@ Host after every Build
   when its name differs from the image in use. Root has `gpgv` check the CHECKSUM's signature,
   run as `agentbox-gpgv`, a service user of its own that nothing else runs as (so no other
   process can trace it), not root, on copies root wrote, with the Host's own key of the release
-  (`/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-primary`, package `fedora-gpg-keys`) as the only key;
+  (`/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-primary`, package `fedora-gpg-keys`; on Ubuntu
+  `/usr/share/distribution-gpg-keys/fedora/RPM-GPG-KEY-fedora-44-primary`, package
+  `distribution-gpg-keys`) as the only key;
   compares the SHA-256 the signed text names for exactly that file with the image as root copies
   it; and reads the copy's header with `qemu-img info -f qcow2` (the format named, never
   guessed; 1 GiB of address space and 30 s of CPU): a qcow2 that names a backing file or an
@@ -1355,7 +1359,7 @@ Host after every Build
     before anything is written and again after each thing handed in.
     It is served over virtiofs by a virtiofsd Agent Box starts, not libvirt's, which runs as
     root: a transient unit of the service user `agentbox-buildvm`, whose socket systemd makes
-    (`root:qemu`, `0660`) and hands over, in virtiofsd's own sandbox as the root of a user
+    (`root`, the group that reads QEMU's files, `0660`) and hands over, in virtiofsd's own sandbox as the root of a user
     namespace that maps only `agentbox-buildvm`, every guest uid and gid squashed onto it, so
     every file a build VM writes is that user's on the Host. After the teardown the domain must
     be gone and virtiofsd's units inactive, else the Build fails and nothing of the output is
@@ -1829,7 +1833,8 @@ when one changes, polled every 3 s (agents and whether Orca
 answers every 15 s) rather than taken from libvirt's events, because most of the object is
 not libvirt's; Activity, Alerts, held destinations and GitHub tokens from following the journald namespace
 `agentbox`; Build records and the build unit's journal; the Host's agentbox units; and
-whether updates need a reboot (`dnf -C needs-restarting -r`, every six hours). It cleans
+whether updates need a reboot (every six hours: `dnf -q --disablerepo=* needs-restarting` on Fedora,
+`/var/run/reboot-required` and its `.pkgs` on Ubuntu). It cleans
 entries like `agentbox activity` does and passes every string through the token, key and
 Pairing-code patterns once more. It ends when the backend closes its stdin. The backend
 turns Alerts, held destinations (once a minute per VM and destination, however often
@@ -2104,55 +2109,62 @@ capabilities) and does the Host steps, in this order
    and is kept in the Host setup. It has to be a person's account (a uid from `UID_MIN` of
    `/etc/login.defs`, a login shell, none of the package's service users): `libvirt` controls
    every VM.
-4. **Lists**: on a first setup (no Host setup yet, also after a first run that stopped before
+4. **Host facts**: on Ubuntu, a warning when the release is not 26.04 LTS; on every Host,
+   one when the group that reads QEMU's files has a member besides QEMU's user or is another
+   user's primary group, and on Ubuntu also when AppArmor does not confine QEMU (the module
+   not enabled, or no `apparmor` security model in `virsh capabilities`). `agentbox status`
+   and the Control Room's System page carry them as `host_warnings`
+   (`qemu_files_group_shared`, `apparmor_not_confining`).
+5. **Lists**: on a first setup (no Host setup yet, also after a first run that stopped before
    writing it) the Allowlist, Watchlist and Legitimate domains of the Release, each only where
    the Host has no record of it; on a Host set up already a missing record stays missing, with a
    warning (see Detection); an empty list of Harmless marks.
-5. **Host firewall**: the Adapter detects a running firewalld, an enabled but stopped one,
+6. **Host firewall**: the Adapter detects a running firewalld, an enabled but stopped one,
    an active ufw or none, says what it found, and opens the VM services on the VM bridges
    (ports 53, 443, 9100 and 9101; for firewalld in the zone of the VM bridges, `libvirt`, with
    the service `ssh` removed). It changes nothing for a firewall it cannot read.
-6. **Network and port rules**: `/etc/agentbox/ports.nft` written from the recorded Host setup
+7. **Network and port rules**: `/etc/agentbox/ports.nft` written from the recorded Host setup
    and everything noted, loaded with `systemctl reload-or-restart agentbox-ports.service`,
    and that unit enabled; `agentbox-vmnet.service` enabled, so the rules that let a VM reach
    only the resolver, the proxy and the token service on its network load at every boot, and
    started when its rules exist (on a new Host `regenerate` writes and loads them). On a first
    setup the table is empty, and a run that stops at any later step leaves the file for boot.
-7. **`libvirt-guests`**: `/etc/sysconfig/libvirt-guests` written, the service enabled and
-   started, never restarted (see VMs).
-8. **Expiry of Temporary allowlist entries**: `agentbox-allowlist-expire.timer` enabled and
+8. **`libvirt-guests`**: on Fedora `/etc/sysconfig/libvirt-guests` written, the service enabled
+   and started, never restarted; on Ubuntu nothing written (`/etc/default/libvirt-guests` is
+   the libvirt package's) and setup says that the service keeps its defaults (see VMs).
+9. **Expiry of Temporary allowlist entries**: `agentbox-allowlist-expire.timer` enabled and
    started.
-9. **Container image cleanup**: `agentbox-container-image-cleanup.timer` enabled and started.
-10. **Pause on Alerts**: `agentbox-alert-watch.service` enabled and started (see Detection).
-11. **Build VMs**: while the Settings hold no `build_vm`, a Host without KVM (`/dev/kvm`) or
+10. **Container image cleanup**: `agentbox-container-image-cleanup.timer` enabled and started.
+11. **Pause on Alerts**: `agentbox-alert-watch.service` enabled and started (see Detection).
+12. **Build VMs**: while the Settings hold no `build_vm`, a Host without KVM (`/dev/kvm`) or
     with less than 16 GiB of memory (`MemTotal` below 15 GiB: a machine of 16 GiB shows less,
     what firmware and the kernel keep; also when it cannot be read) gets `build_vm: false`
     written, and setup says why and that Builds run as root on the Host; any other Host keeps
     the built-in default, on, and setup changes nothing. A stored value is never changed; a
     stored off is a warning on every run (see [Settings](#settings)). Before `regenerate`, which removes the
     build VMs' network while it is off.
-12. **Certificate and password** of the Control Room: the certificate unless there is one; the
+13. **Certificate and password** of the Control Room: the certificate unless there is one; the
     password, a new one only with `--new-password` (see below).
-13. **Firewall for the home network**: in Network mode, before any port listens on every
+14. **Firewall for the home network**: in Network mode, before any port listens on every
     address, the Adapter's openings for the home network on the Control Room's, the Orca and
     the SSH ports; none in Local-only. The new Host setup, the openings about to be added and
     those of a Host setup `--force` replaces that the new one does not have are noted under
     `/var/lib/agentbox/pending` first. Then `ports.nft` is written for the recorded Host setup
     plus everything noted and loaded; only then does the Adapter add its openings.
-14. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
+15. **`regenerate`**: the Host setup written, then the VMs' networks, units, disks and
     definitions from the VM registry. It writes and loads `ports.nft` from the recorded Host
     setup plus everything noted, and adds the Adapter's SSH openings, before it writes any
-    socket unit. It loads the VM network rules before it brings up a VM network, so steps 5
-    and 6 and the rules are in place before any VM can start.
-15. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
+    socket unit. It loads the VM network rules before it brings up a VM network, so steps 6
+    and 7 and the rules are in place before any VM can start.
+16. **Activity journal**: the namespace's runtime directory owned as journald owns it, its
     running sockets with group and mode of the drop-in, in place; the proxies and the Control
     Room restart when a socket's group changed, and in the next run when that restart failed
     (see Activity).
-16. **Feeds**: the first fetch started at once, while none has run yet.
-17. **Control Room**: the command helper's `agentbox-command.socket`, then `agentbox-web.service`,
+17. **Feeds**: the first fetch started at once, while none has run yet.
+18. **Control Room**: the command helper's `agentbox-command.socket`, then `agentbox-web.service`,
     enabled and started; the latter restarted after a new Host
     setup, also by the run that goes on after one that stopped before this step.
-18. **Firewall rules taken back**: only now that `regenerate` has moved the Orca and SSH port
+19. **Firewall rules taken back**: only now that `regenerate` has moved the Orca and SSH port
     sockets and the Control Room has restarted, every noted Adapter opening the recorded Host
     setup does not need is removed from the firewall and zone its item names, then `ports.nft`
     is written for the recorded Host setup alone and loaded, and last the noted file is
@@ -2223,7 +2235,8 @@ nothing listable), their sockets in `/run/agentbox/build-vm`, the locks of
 agentbox calls in `/var/lib/agentbox/locks` (among them `build-run`, `build-wanted` and
 `build-count`, see Images and Builds), and the version check reads the
 Host's Fedora keys from
-`/etc/pki/rpm-gpg` (`RPM_GPG`); `agentbox import` keeps its tar file in
+`/etc/pki/rpm-gpg` on Fedora and `/usr/share/distribution-gpg-keys/fedora` on Ubuntu (`RPM_GPG`);
+`agentbox import` keeps its tar file in
 `/var/lib/agentbox/transfers` (`TRANSFERS`) while it is attached to the VM; the Control Room's
 sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), and the command helper's
 socket in `/run/agentbox-command` (`COMMAND_SOCKET`), which the package's tmpfiles entries make at
