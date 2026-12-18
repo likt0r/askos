@@ -366,7 +366,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(block(increment, "default", 8)[0], "auto")
 
     def test_a_dry_run_builds_and_attaches_nothing(self):
-        for job in ("rpm", "attach"):
+        for job in ("rpm", "deb", "attach"):
             self.assertEqual(block(self.jobs[job], "if", 4)[0], "${{ !inputs.dry_run }}", job)
         self.assertIn("if: ${{ !inputs.dry_run }}", [line.strip() for line in self.step("release", "Hand the tag on")])
 
@@ -512,43 +512,46 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn("::error::release-it made no tag v0.2.0 on the release commit.", r.stdout)
 
     def attach(self, draft):
-        rpms = os.path.join(self.tmp, "rpm")
-        os.mkdir(rpms)
+        packages = os.path.join(self.tmp, "packages")
+        os.mkdir(packages)
         for fedora in ("44", "45"):
-            with open(os.path.join(rpms, f"agentbox-0.2.0-1.fc{fedora}.noarch.rpm"), "wb") as f:
+            with open(os.path.join(packages, f"agentbox-0.2.0-1.fc{fedora}.noarch.rpm"), "wb") as f:
                 f.write(f"rpm for Fedora {fedora}".encode())
+        with open(os.path.join(packages, "agentbox_0.2.0_amd64.deb"), "wb") as f:
+            f.write(b"deb for Ubuntu 26.04")
         calls = os.path.join(self.tmp, "gh-calls")
         make_executable(os.path.join(self.bin, "gh"), textwrap.dedent("""\
             #!/bin/bash
             echo "$*" >> "$CALLS"
             if [ "$1 $2" = "release view" ]; then echo "$DRAFT"; fi
             """))
-        r = self.run_step("attach", "Attach the RPMs and SHA256SUMS to the draft release", rpms, TAG="v0.2.0",
-                          GH_TOKEN="token", GH_REPO="likt0r/askos", CALLS=calls, DRAFT=draft)
+        r = self.run_step("attach", "Attach the RPMs, the .deb and SHA256SUMS to the draft release", packages,
+                          TAG="v0.2.0", GH_TOKEN="token", GH_REPO="likt0r/askos", CALLS=calls, DRAFT=draft)
         with open(calls) as f:
-            return r, f.read().splitlines(), rpms
+            return r, f.read().splitlines(), packages
 
-    def test_the_rpms_and_their_sha256_go_to_the_draft(self):
-        r, calls, rpms = self.attach("true")
+    def test_the_rpms_the_deb_and_their_sha256_go_to_the_draft(self):
+        r, calls, packages = self.attach("true")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(calls, ["release view v0.2.0 --json isDraft --jq .isDraft",
                                  "release upload v0.2.0 agentbox-0.2.0-1.fc44.noarch.rpm "
-                                 "agentbox-0.2.0-1.fc45.noarch.rpm SHA256SUMS"])
-        with open(os.path.join(rpms, "SHA256SUMS")) as f:
+                                 "agentbox-0.2.0-1.fc45.noarch.rpm agentbox_0.2.0_amd64.deb SHA256SUMS"])
+        with open(os.path.join(packages, "SHA256SUMS")) as f:
             sums = f.read()
         self.assertEqual(sums, "".join(
             f"{hashlib.sha256(f'rpm for Fedora {fedora}'.encode()).hexdigest()}  agentbox-0.2.0-1.fc{fedora}.noarch.rpm\n"
-            for fedora in ("44", "45")))
+            for fedora in ("44", "45")) +
+            f"{hashlib.sha256(b'deb for Ubuntu 26.04').hexdigest()}  agentbox_0.2.0_amd64.deb\n")
         # what a Host runs after `gh release download` (docs/releasing.md)
-        check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=rpms, capture_output=True, text=True)
+        check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=packages, capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_nothing_is_attached_to_a_published_release(self):
-        r, calls, rpms = self.attach("false")
+        r, calls, packages = self.attach("false")
         self.assertEqual(r.returncode, 1)
         self.assertEqual(calls, ["release view v0.2.0 --json isDraft --jq .isDraft"])
         self.assertIn("::error::The release v0.2.0 is not a draft: CI attaches files only to a draft.", r.stdout)
-        self.assertFalse(os.path.exists(os.path.join(rpms, "SHA256SUMS")))
+        self.assertFalse(os.path.exists(os.path.join(packages, "SHA256SUMS")))
 
 
 if __name__ == "__main__":

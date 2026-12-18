@@ -2,7 +2,7 @@ name: Release
 
 # The Release button (docs/releasing.md): Actions → Release → Run workflow, on main. release-it
 # bumps VERSION, writes CHANGELOG.md, commits, tags and creates a draft GitHub release; the RPMs
-# of that tag and their SHA256 are attached to it. A maintainer publishes the draft, CI never
+# and the .deb of that tag and their SHA256 are attached to it. A maintainer publishes the draft, CI never
 # does. One workflow with its jobs one after another, because a tag pushed with GITHUB_TOKEN
 # starts no other workflow.
 on:
@@ -144,9 +144,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Attaches the RPMs and their SHA256 to the draft release; publishing it is a maintainer's step.
+  # The .deb of the tag for Ubuntu 26.04 LTS (ADR 0031), built and checked as in deb.yml; here
+  # the installed CLI also has to report the tag. Only reads: it installs the UI's npm
+  # dependencies.
+  deb:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      IMAGE: ubuntu:26.04
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      # The UI goes into the .deb as CI builds it from the lockfile (ADR 0011).
+      - run: npm ci && npm run generate
+        working-directory: web/ui
+      - name: Build the .deb
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/out" "$IMAGE" /src/deb/build.sh /out
+      - name: Install it in a fresh Ubuntu container and check that it reports the tag
+        run: |
+          deb=$(cd "$RUNNER_TEMP/deb" && ls agentbox_*_amd64.deb)
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/out:ro" "$IMAGE" /src/deb/install-test.sh "/out/$deb" "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-ubuntu-26.04
+          path: ${{ runner.temp }}/deb/agentbox_*_amd64.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # Attaches the RPMs, the .deb and their SHA256 to the draft release; publishing it is a
+  # maintainer's step.
   attach:
-    needs: [release, rpm]
+    needs: [release, rpm, deb]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -162,14 +200,19 @@ jobs:
         with:
           pattern: rpm-fedora-*
           merge-multiple: true
-          path: rpm
-      - name: Attach the RPMs and SHA256SUMS to the draft release
-        working-directory: rpm
+          path: packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: deb-ubuntu-*
+          merge-multiple: true
+          path: packages
+      - name: Attach the RPMs, the .deb and SHA256SUMS to the draft release
+        working-directory: packages
         run: |
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]; then
             echo "::error::The release $TAG is not a draft: CI attaches files only to a draft."
             exit 1
           fi
-          sha256sum agentbox-*.noarch.rpm > SHA256SUMS
+          sha256sum agentbox-*.noarch.rpm agentbox_*_amd64.deb > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" agentbox-*.noarch.rpm SHA256SUMS
+          gh release upload "$TAG" agentbox-*.noarch.rpm agentbox_*_amd64.deb SHA256SUMS
