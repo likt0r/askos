@@ -1,9 +1,9 @@
 """The Release tooling (ADR 0009): release-it turns the commit types since the last tag into the
-next semantic version, as `fix`, `feat` and `feat!` promise below 1.0.0, and takes the increment the Release
+next semantic version, as `fix`, `feat` and `feat!` promise, and takes the increment the Release
 button hands it (.github/workflows/release.yml, tests/test_workflows.py).
 
 Each case runs release-it with --dry-run or --release-version in a scratch Git repository (a
-local bare repository as its remote) that uses this repository's .release-it.json, and reads the
+local bare repository as its remote) that uses this repository's .release-it.mjs, and reads the
 version it announces.
 Needs the Release tooling (`npm ci` in the repo root); without it the tests are skipped, as the
 Host never has Node (ADR 0003).
@@ -37,7 +37,7 @@ class NextVersionTest(unittest.TestCase):
         self.write("VERSION", "0.1.0\n")
         self.write(".gitignore", "node_modules\n")
         self.write("package.json", '{"name": "agent-box", "private": true}\n')
-        shutil.copy(os.path.join(ROOT, ".release-it.json"), self.repo)
+        shutil.copy(os.path.join(ROOT, ".release-it.mjs"), self.repo)
         os.symlink(os.path.join(ROOT, "node_modules"), os.path.join(self.repo, "node_modules"))
         self.commit("chore: first release")
         self.git("tag", "v0.1.0")
@@ -63,20 +63,15 @@ class NextVersionTest(unittest.TestCase):
         return r.stdout
 
     def next_version(self, *increment):
-        out = self.release_it("--dry-run", *increment)
-        found = re.search(r"Let's release \S+ \((\S+)\.\.\.(\S+)\)", out)
-        self.assertTrue(found, out)
-        self.assertEqual(found.group(1), "0.1.0")
-        return found.group(2)
+        return self.next_after("0.1.0", *increment)
 
     def test_a_fix_is_the_next_patch(self):
         self.commit("fix: a bug")
         self.assertEqual(self.next_version(), "0.1.1")
 
-    def test_below_1_0_a_feature_is_the_next_patch(self):
-        """The preset's `preMajor` moves every bump one level down below 1.0.0."""
+    def test_a_feature_is_the_next_minor(self):
         self.commit("feat: something new")
-        self.assertEqual(self.next_version(), "0.1.1")
+        self.assertEqual(self.next_version(), "0.2.0")
 
     def test_below_1_0_a_breaking_change_is_the_next_minor_not_1_0_0(self):
         """1.0.0 is chosen with the `major` increment, never by a commit (ADR 0009)."""
@@ -87,6 +82,32 @@ class NextVersionTest(unittest.TestCase):
     def test_a_breaking_change_footer_is_the_next_minor_below_1_0(self):
         self.commit("fix: a bug\n\nBREAKING CHANGE: the old API is gone")
         self.assertEqual(self.next_version(), "0.2.0")
+
+    def next_after(self, version, *increment):
+        out = self.release_it("--dry-run", *increment)
+        found = re.search(r"Let's release \S+ \((\S+)\.\.\.(\S+)\)", out)
+        self.assertTrue(found, out)
+        self.assertEqual(found.group(1), version)
+        return found.group(2)
+
+    def release_as(self, version):
+        """Makes `version` the released one: the VERSION file and its tag, on top of the first commit."""
+        self.write("VERSION", version + "\n")
+        self.commit("chore: release " + version)
+        self.git("tag", "v" + version)
+        self.git("push", "-q", "origin", "trunk", "--tags")
+
+    def test_from_1_0_a_breaking_change_is_the_next_major_and_a_feature_the_next_minor(self):
+        self.release_as("1.4.2")
+        self.commit("feat: something new")
+        self.assertEqual(self.next_after("1.4.2"), "1.5.0")
+        self.commit("feat!: drop the old API")
+        self.assertEqual(self.next_after("1.4.2"), "2.0.0")
+
+    def test_from_1_0_a_fix_is_the_next_patch(self):
+        self.release_as("1.4.2")
+        self.commit("fix: a bug")
+        self.assertEqual(self.next_after("1.4.2"), "1.4.3")
 
     def test_the_biggest_change_wins(self):
         for message in ("fix: a bug", "feat!: drop the old API", "docs: explain it", "fix(web): another bug"):
@@ -119,8 +140,8 @@ class NextVersionTest(unittest.TestCase):
         # a dry run changes nothing, and VERSION is the file the bumper reads and writes
         with open(os.path.join(self.repo, "VERSION")) as f:
             self.assertEqual(f.read(), "0.1.0\n")
-        with open(os.path.join(ROOT, ".release-it.json")) as f:
-            self.assertIn('"in": "VERSION"', f.read())
+        with open(os.path.join(ROOT, ".release-it.mjs")) as f:
+            self.assertIn('in: "VERSION"', f.read())
 
 
 if __name__ == "__main__":

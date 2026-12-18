@@ -51,7 +51,7 @@ changed.
 - Merge pull requests with **squash-merge**. The commit message is the **pull request title**.
 - The title uses [Conventional Commits](https://www.conventionalcommits.org/): `type: summary`
   or `type(scope): summary`. CI refuses other titles.
-- Types: `feat` (new behaviour, next MINOR from 1.0.0 on, next PATCH below it); `fix`, `perf` and `revert` (next PATCH); `docs`,
+- Types: `feat` (new behaviour, next MINOR); `fix`, `perf` and `revert` (next PATCH); `docs`,
   `chore`, `refactor`, `test`, `ci`, `build` and `style` do not raise the version on their own,
   but a Release started with only such commits since the last one is a PATCH.
 - A `!` after the type (`feat!: …`) means an update needs manual work from the owner (next

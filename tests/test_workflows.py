@@ -13,7 +13,6 @@ line after it that is indented deeper.
 Run from the repo root: python3 -m unittest discover -s tests
 """
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -395,9 +394,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
                     self.assertFalse([line for line in stripped if line.startswith("cache:")], job)
 
     def test_ci_never_publishes_the_release(self):
-        with open(os.path.join(REPO, ".release-it.json")) as f:
-            github = json.load(f)["github"]
-        self.assertEqual((github["release"], github["draft"]), (True, True))
+        with open(os.path.join(REPO, ".release-it.mjs")) as f:
+            config = f.read()
+        self.assertRegex(config, r"github: \{\s*release: true,\s*draft: true,\s*\}")
         text = "\n".join(self.lines)
         for publishing in ("gh release edit", "gh release create", "--draft=false", "draft: false"):
             self.assertNotIn(publishing, text)

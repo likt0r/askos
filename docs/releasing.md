@@ -6,12 +6,11 @@ Room's `GET /api/v1/version` (field `release`) and the sidebar of the Control Ro
 the RPM installs the file beside the code.
 
 release-it computes the next version from the Conventional Commits on `main` since the last tag
-(from 1.0.0 on `fix` is the next PATCH, `feat` the next MINOR, `feat!` the next MAJOR; below 1.0.0
-the preset's `preMajor` moves each one level down: `fix` stays a PATCH, `feat` is a PATCH and a
-breaking change (`feat!`, a `BREAKING CHANGE:` footer) is the next MINOR, and it still lands in
-the notes under BREAKING CHANGES. Only commits of the other types make a PATCH, see
-[CONTRIBUTING.md](../CONTRIBUTING.md). `1.0.0` is chosen with the `major` increment, only once
-every target platform demonstrably works, ADR 0009), writes `VERSION` and
+(`fix` is the next PATCH, `feat` the next MINOR, `feat!` or a `BREAKING CHANGE:` footer the next
+MAJOR, but below 1.0.0 only the next MINOR, and it still lands in the notes under BREAKING
+CHANGES; only commits of the other types make a PATCH, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+`1.0.0` is chosen with the `major` increment, only once every target platform demonstrably
+works, ADR 0009; the rule is in [.release-it.mjs](../.release-it.mjs)), writes `VERSION` and
 `CHANGELOG.md`, commits, tags and creates a **draft** GitHub release. The tooling needs Node and
 runs only in CI or on a maintainer's machine, never on a Host (ADR 0003). The first Release was `0.1.0`.
 
@@ -22,8 +21,7 @@ On GitHub: *Actions → Release → Run workflow*, branch `main`. It asks for tw
 - **Dry run** (on by default): release-it shows the next version and its changelog in the log of
   the `release` job and changes nothing; no RPM is built. Start every Release with one.
 - **Increment**: `auto` takes the version from the commits as above; `patch`, `minor` or `major`
-  override them (`major` is the only way to 1.0.0, and `minor` the way to a Release with a
-  feature while the version is below 1.0.0).
+  override them (`major` is the only way to 1.0.0).
 
 The workflow ([.github/workflows/release.yml](../.github/workflows/release.yml)) refuses to run on
 any other branch. Its jobs run one after another, in one workflow because a tag pushed with the
