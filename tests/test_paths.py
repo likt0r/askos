@@ -50,7 +50,8 @@ class InstalledTest(RegistryTest):
         with open(os.path.join(lib, "VERSION"), "w") as f:
             f.write(RELEASE + "\n")
         os.makedirs(self.path(f"{prefix[1:]}/libexec"))
-        shutil.copy2(os.path.join(REPO, "web", "agentbox-web"), self.path(f"{prefix[1:]}/libexec/agentbox-web"))
+        for program in ("agentbox-web", "agentbox-command"):
+            shutil.copy2(os.path.join(REPO, "web", program), self.path(f"{prefix[1:]}/libexec/{program}"))
         starter = self.path(f"{prefix[1:]}/bin/agentbox")
         os.makedirs(os.path.dirname(starter))
         shutil.copy2(AGENTBOX, starter)
@@ -102,10 +103,19 @@ class InstalledTest(RegistryTest):
             loader = importlib.machinery.SourceFileLoader("agentbox_web", sys.argv[1])
             web = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
             loader.exec_module(web)
-            print(json.dumps([web.AGENTBOX, web.UI, web.release()]))
+            print(json.dumps([web.COMMAND_SOCKET, web.UI, web.release()]))
             """, backend], capture_output=True, text=True, env=env, timeout=60, check=True).stdout
-        self.assertEqual(json.loads(out), [["sudo", "-n", "/usr/bin/agentbox"],
+        self.assertEqual(json.loads(out), ["/run/agentbox-command/socket",
                                            f"{self.root}/usr/share/agentbox/web/ui", RELEASE])
+
+    def test_the_command_helper_runs_the_package_of_its_installation(self):
+        """Its starter finds the installed package (and without systemd's socket ends there)."""
+        self.install("/usr")
+        r = subprocess.run([sys.executable, "-I", self.path("usr/libexec/agentbox-command")], capture_output=True,
+                           text=True, timeout=60, env={"PATH": os.environ["PATH"], "AGENTBOX_ROOT": self.root,
+                                                       "AGENTBOX_COMMAND_TEST_CALLER": "agentbox-web:990:990"})
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertEqual(r.stderr, "agentbox-command: no listening socket from systemd (agentbox-command.socket)\n")
 
 
 class CheckoutTest(unittest.TestCase):

@@ -2444,8 +2444,8 @@ class ControlRoomCallerTest(SshTest):
         os.makedirs(os.path.join(self.home, ".ssh"))
 
     def through_sudo(self, *args, stdin="", user="agentbox-web"):
-        """agentbox <command> --actor=… <args> --json as the backend runs it: through sudo by
-        agentbox-web (SUDO_USER and SUDO_UID set by sudo), HOME a home with a key in ~/.ssh."""
+        """agentbox <command> --actor=… <args> --json as the backend runs it: through the
+        command helper for agentbox-web (SUDO_USER and SUDO_UID set by the helper), HOME a home with a key in ~/.ssh."""
         env = {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
                "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC", "HOME": self.home,
                "SUDO_USER": user, "SUDO_UID": str(os.getuid()), "SUDO_GID": str(os.getgid())}

@@ -1191,7 +1191,7 @@ class HostStepsTest(SetupTest):
 
     def test_neither_the_control_room_nor_a_system_user_can_run_setup_through_sudo(self):
         """setup would put the caller into libvirt, which controls every VM, or change how the
-        Host is exposed. agentbox-web is refused as the Control Room (test_control_room_sudo),
+        Host is exposed. agentbox-web is refused as the Control Room (test_control_room_commands),
         any other service or system user here."""
         refused = "setup is not for the Control Room"
         for args in (["--password-file", self.password_file],

@@ -114,7 +114,7 @@ class ActivityTest(unittest.TestCase):
 
 class ActorTest(ActivityTest):
     """--actor is a global option before the command or right after it (the Control Room's
-    place, see test_control_room_sudo); without it the actor is the user."""
+    place, see test_control_room_commands); without it the actor is the user."""
 
     def test_both_forms_before_the_command(self):
         self.assertEqual(self.run_agentbox("--actor", FIREFOX, "allow", "work", "example.org")[0], 0)

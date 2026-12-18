@@ -79,11 +79,11 @@ def main(dir):
         note(dir, "group", json.dumps([os.getpid(), child.pid]))
         child.wait()
     elif what == "grow":
-        largest, piece = 0, b"g" * 8192
+        largest, piece = 0, b"g" * 16384
         for _ in range(int(args[0]) // len(piece)):
             os.write(1, piece)
             largest = max(largest, os.fstat(1).st_size)
-            time.sleep(0.0005)
+            time.sleep(0.001)
         note(dir, "largest", str(largest))
     elif what == "tmp":
         fd, path = tempfile.mkstemp()

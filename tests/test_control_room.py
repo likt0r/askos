@@ -80,6 +80,8 @@ def failure(error, message, **params):
 
 
 class ControlRoomTest(unittest.TestCase):
+    HELPER_LIMITS = {}          # the command helper's limit seams (command_helper_run.Helper)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -106,7 +108,8 @@ class ControlRoomTest(unittest.TestCase):
 
     def start_helper(self):
         """The command helper the server runs agentbox through, stopped after the server."""
-        self.helper = Helper(self.dir, self.root, self.agentbox_program(), path=self.helper_path())
+        self.helper = Helper(self.dir, self.root, self.agentbox_program(), path=self.helper_path(),
+                             **self.HELPER_LIMITS)
         self.addCleanup(self.helper.stop)
 
     def agentbox_program(self):
@@ -234,14 +237,19 @@ class RealCliTest(real_cli.Host, ControlRoomTest):
 # agentbox as the command helper runs it for the Control Room. Each call but watch is noted in
 # cli-calls.jsonl, its arguments and what it got on stdin, for cli_calls() and cli_stdins(); it
 # then runs the real CLI with that stdin, or fake_agentbox.py while a test injects an answer
-# (respond).
-import json, os, sys
+# (respond). With a file hold-<command> it first notes its PID in held and waits for release.
+import json, os, sys, time
 os.environ.update({env!r}, FAKE_AGENTBOX_DIR={self.dir!r})
 if sys.argv[1:2] == ["watch"]:
     os.execv(sys.executable, [sys.executable, "-I", {FAKE!r}, *sys.argv[1:]])
 data = sys.stdin.buffer.read()
 with open({self.path_of_cli_calls()!r}, "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data.decode("utf-8", "surrogateescape")}}) + "\\n")
+if os.path.exists(os.path.join({self.dir!r}, "hold-" + sys.argv[1])):
+    with open(os.path.join({self.dir!r}, "held"), "w") as f:
+        f.write(str(os.getpid()))
+    while not os.path.exists(os.path.join({self.dir!r}, "release")):
+        time.sleep(0.02)
 if data:
     # the same stdin again: a request's body is at most 8 KiB, which fits into a pipe
     r, w = os.pipe()

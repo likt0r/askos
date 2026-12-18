@@ -108,7 +108,10 @@ class Helper:
     def request(self, argv, stdin=None, raw=None):
         """The answer lines (parsed) to one request: argv and stdin, or raw bytes as the line."""
         with self.connect() as conn:
-            conn.sendall(raw if raw is not None else line(argv, stdin))
+            try:
+                conn.sendall(raw if raw is not None else line(argv, stdin))
+            except (BrokenPipeError, ConnectionResetError):
+                pass        # turned away before it read the request: its answer is still there
             return answer(conn)
 
 

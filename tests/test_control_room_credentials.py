@@ -1,7 +1,7 @@
 """Control Room backend (`web/agentbox-web`), credentials (#18): the Claude token, the secrets of
 a VM, its GitHub owners, the GitHub Apps and the GitHub tokens per VM, through the real CLI
-(test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the Control Room's
-sudo rule calls it, with curl standing in for Anthropic or GitHub). The tests check the answer,
+(test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the command
+helper calls it, with curl standing in for Anthropic or GitHub). The tests check the answer,
 what is stored after it, and the CLI's Activity with its actor.
 
 The arguments of the calls are checked where they are the contract: a secret goes to agentbox

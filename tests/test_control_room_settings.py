@@ -1,6 +1,6 @@
 """Control Room backend (`web/agentbox-web`): the Settings API and the session length, through
 the real CLI (test_control_room.RealCliTest: bin/agentbox under AGENTBOX_ROOT, called as the
-Control Room's sudo rule calls it). The tests check the answer and the Settings after it
+command helper calls it). The tests check the answer and the Settings after it
 (settings.json, `agentbox settings`), and the CLI's Activity for whether agentbox ran at all.
 
 Run from the repo root: python3 -m unittest discover -s tests
@@ -105,7 +105,7 @@ class SettingsApiTest(SettingsTest):
 
     def test_build_vm_is_turned_on_but_never_off(self):
         """ADR 0025: turning the build VMs off is root's on the CLI (agentbox refuses it too,
-        test_control_room_sudo.py); the Control Room shows the Setting and turns it on."""
+        test_control_room_commands.py); the Control Room shows the Setting and turns it on."""
         for body in ({"build_vm": False}, {"build_vm": "false"}, {"builds_kept": 4, "build_vm": False}):
             with self.subTest(body=body):
                 answer = self.request("PATCH", "/api/v1/settings", body)

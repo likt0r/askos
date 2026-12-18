@@ -1301,14 +1301,21 @@ def call(argv, stdin, timeout):
     """(exit, stdout, stderr, error) of `agentbox <argv>` through the command helper, within
     timeout seconds: past it 504 timeout, and the command goes on. error: the helper's code
     (exit then only with output_too_large). A connection that ends without its last line is
-    helper_no_answer, never success: the command may have run, or may still run."""
+    helper_no_answer, never success: the command may have run, or may still run. One the helper
+    closed before it took the whole request, and without an answer, is helper_unavailable."""
     deadline = time.monotonic() + timeout
     conn = connect()
-    out, err = [], []
+    out, err, unsent = [], [], None
     with conn:
         try:
             conn.settimeout(max(0.01, deadline - time.monotonic()))
-            conn.sendall(helper_request(argv, stdin))
+            try:
+                conn.sendall(helper_request(argv, stdin))
+            except socket.timeout:
+                raise
+            except OSError as e:
+                # turned away before it read the request (helper_busy): its answer is still there
+                unsent = e
             answer = conn.makefile("rb")
             while True:
                 left = deadline - time.monotonic()
@@ -1331,6 +1338,9 @@ def call(argv, stdin, timeout):
             raise ApiError(504, "timeout", "The action did not finish in time")
         except (OSError, ValueError):
             pass
+    if unsent is not None:
+        # the helper did not get the whole request, so nothing ran
+        raise refused("helper_unavailable", f"{COMMAND_SOCKET}: {unsent.strerror or unsent}")
     raise refused("helper_no_answer")
 
 

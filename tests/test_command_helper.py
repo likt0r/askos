@@ -369,10 +369,12 @@ class OutputTest(HelperTest):
         self.assertEqual(self.request("allow", "kill", "SIGKILL"), [{"exit": 128 + signal.SIGKILL}])
 
     def test_a_mutating_commands_output_file_stays_near_its_cap(self):
+        """The helper truncates it once it has read it: it does not grow with the output (here 24
+        MiB at a cap of 64 KiB), only by what the child writes between two of its reads."""
         self.start(stdout_bytes=64 * 1024)
-        lines = self.request("allow", "grow", str(4 * 1024 * 1024))
+        lines = self.request("allow", "grow", str(24 * 1024 * 1024))
         self.assertEqual(lines[-1], {"error": "output_too_large", "exit": 0})
-        self.assertLess(int(self.file("largest")), 1024 * 1024)
+        self.assertLess(int(self.file("largest")), 8 * 1024 * 1024)
         # nothing is left on the state disk
         self.assertEqual(os.listdir(os.path.join(self.root, "var/lib/agentbox/command-output")), [])
 

@@ -17,6 +17,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 import ast
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -185,6 +186,22 @@ class ListTest(unittest.TestCase):
         self.assertEqual(under, {n for n in cli.control_room_commands()
                                  if cli.DECLARATIONS[n].read_only and not cli.DECLARATIONS[n].stream})
         self.assertNotIn("watch", under)
+
+    def test_the_limits_are_those_architecture_md_names(self):
+        """Without AGENTBOX_ROOT, as on a Host: the seams are off, the limits the documented ones."""
+        names = ("REQUEST_BYTES", "REQUEST_SECONDS", "CEILING_SECONDS", "STDOUT_BYTES", "STDERR_HEAD_BYTES",
+                 "STDERR_TAIL_BYTES", "CHILDREN", "CHANGES", "STREAMS", "WAITING")
+        out = subprocess.run([sys.executable, "-I", "-c", """if True:
+            import json, sys
+            sys.path.insert(0, sys.argv[1])
+            from agentbox import command_helper
+            print(json.dumps({name: getattr(command_helper, name) for name in sys.argv[2:]}))
+            """, REPO, *names], capture_output=True, text=True, env={"PATH": os.environ["PATH"]},
+                             timeout=60, check=True).stdout
+        self.assertEqual(json.loads(out), {
+            "REQUEST_BYTES": 64 * 1024, "REQUEST_SECONDS": 5, "CEILING_SECONDS": 130,
+            "STDOUT_BYTES": 16 * 1024 * 1024, "STDERR_HEAD_BYTES": 16 * 1024, "STDERR_TAIL_BYTES": 48 * 1024,
+            "CHILDREN": 16, "CHANGES": 4, "STREAMS": 2, "WAITING": 16})
 
     def test_the_helper_imports_no_part_of_the_cli(self):
         """Its list is its own fence: neither agentbox.cli nor a command module, only the standard
