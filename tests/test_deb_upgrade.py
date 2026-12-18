@@ -9,8 +9,9 @@ the update from an older Release to this one (where restarting the proxies fails
 reinstalls of this one, the removal, the purge. It names the step in AGENTBOX_DEB_STEP and its
 directory in AGENTBOX_DEB_UPGRADE_STATE, which holds the file system snapshots (`before` the
 update, then one per step), the calls of systemctl, deb-systemd-invoke, deb-systemd-helper,
-virsh, virt-install, qemu-img, podman, nft, ufw and firewall-cmd during each step
-(`calls-<step>`), and the files of both Releases (`files-older`, `files-current`).
+virsh, virt-install, qemu-img, podman, nft, ufw, firewall-cmd and apparmor_parser during each
+step (`calls-<step>`), the files of both Releases (`files-older`, `files-current`), and the
+older Release's Control Room unit (`unit-older`), which differs from this one's.
 Anywhere else they skip.
 
 Run from the repo root: python3 -m unittest discover -s tests
@@ -45,9 +46,22 @@ REMOVED = RESTARTED | {"agentbox-command.socket"}
 HELPER_DIRS = ["/var/lib/agentbox/command-output", "/var/lib/agentbox/command-tmp"]
 # on an update that changes the proxy code (postinst, agentbox-package): the proxies that run, at once
 PROXY_RESTART = ["systemctl", "try-restart", "agentbox-proxy-*.service"]
+# systemd reads the units again on every configure, before anything restarts
+RELOAD = ["systemctl", "daemon-reload"]
 PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that failed, for the next update
 # the AppArmor rule is a conffile: apt remove keeps it, apt purge removes it
 APPARMOR_RULE = "/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox"
+# the profile of a running VM (tests/deb_host.py); its .files include is no profile
+LIBVIRT_PROFILE = "/etc/apparmor.d/libvirt/libvirt-6f1c2b9e-0d4a-4c1e-9a53-2e1f8b7d4c10"
+
+
+def apparmor_enabled():
+    """Whether the kernel the container runs on has AppArmor on, as the maintainer scripts ask."""
+    try:
+        with open("/sys/module/apparmor/parameters/enabled", encoding="utf-8") as f:
+            return f.read().strip() == "Y"
+    except OSError:
+        return False
 
 
 def read(*parts):
@@ -189,6 +203,12 @@ class StepTest(unittest.TestCase):
         change."""
         self.assertLessEqual({call[0] for call in self.calls}, programs, self.calls)
 
+    def assertProfilesReloaded(self):
+        """The running VM's libvirt profile is replaced (when AppArmor is on), never libvirtd
+        restarted; without AppArmor nothing is parsed."""
+        parsed = [call for call in self.calls if call[0] == "apparmor_parser"]
+        self.assertEqual(parsed, [["apparmor_parser", "-r", LIBVIRT_PROFILE]] if apparmor_enabled() else [])
+
 
 class UpgradedTest(StepTest):
     """`dpkg -i` over the older Release, whose proxy code differs."""
@@ -214,14 +234,29 @@ class UpgradedTest(StepTest):
         self.assertNothingElseChanged()
 
     def test_no_vm_is_touched(self):
-        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke"})
+        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke", "apparmor_parser"})
         self.assertEqual([call for call in self.calls if call[0] == "systemctl" and call[1] == "enable"], [])
+        self.assertProfilesReloaded()
 
     def test_restarts_the_control_room_the_timer_and_the_proxies_whose_code_changed(self):
         """try-restart: only what runs. The token service, the Orca ports and agentbox-vmnet
         are not restarted. Here the restart of the proxies fails, so it stays pending."""
-        self.assertEqual(self.restarted(), (sorted(RESTARTED), [PROXY_RESTART]))
+        self.assertEqual(self.restarted(), (sorted(RESTARTED), [RELOAD, PROXY_RESTART]))
         self.assertTrue(os.path.exists(PENDING))
+
+    def test_systemd_reads_the_changed_units_before_anything_restarts(self):
+        """The older Release's Control Room unit differs: without daemon-reload, try-restart
+        would run the new Control Room under the old unit's definition."""
+        with open(os.path.join(STATE, "unit-older"), encoding="utf-8") as f:
+            older = f.read()
+        with open("/usr/lib/systemd/system/agentbox-web.service", encoding="utf-8") as f:
+            installed = f.read()
+        self.assertEqual(installed, read("rpm", "units", "agentbox-web.service"))
+        self.assertNotEqual(older, installed)
+        self.assertEqual(self.calls.count(RELOAD), 1, self.calls)
+        restarts = [i for i, call in enumerate(self.calls) if call[1:2] == ["try-restart"]]
+        self.assertEqual(len(restarts), 2, self.calls)
+        self.assertLess(self.calls.index(RELOAD), min(restarts), self.calls)
 
 
 class RetriedTest(StepTest):
@@ -230,14 +265,15 @@ class RetriedTest(StepTest):
     step = "retried"
 
     def test_the_pending_restart_of_the_proxies_is_done(self):
-        self.assertEqual(self.restarted(), (sorted(RESTARTED), [PROXY_RESTART]))
+        self.assertEqual(self.restarted(), (sorted(RESTARTED), [RELOAD, PROXY_RESTART]))
         self.assertFalse(os.path.exists(PENDING))
 
     def test_the_host_is_untouched(self):
         self.assertRecordsUntouched()
         self.assertEqual(self.changed(self.under((SYSTEMD,))), [])
         self.assertNothingElseChanged()
-        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke"})
+        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke", "apparmor_parser"})
+        self.assertProfilesReloaded()
 
 
 class ReinstalledTest(StepTest):
@@ -245,14 +281,15 @@ class ReinstalledTest(StepTest):
     step = "reinstalled"
 
     def test_the_proxies_keep_running(self):
-        self.assertEqual(self.restarted(), (sorted(RESTARTED), []))
+        self.assertEqual(self.restarted(), (sorted(RESTARTED), [RELOAD]))
         self.assertFalse(os.path.exists(PENDING))
 
     def test_the_host_is_untouched(self):
         self.assertRecordsUntouched()
         self.assertEqual(self.changed(self.under((SYSTEMD,))), [])
         self.assertNothingElseChanged()
-        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke"})
+        self.assertNoVmOperation({"systemctl", "deb-systemd-invoke", "apparmor_parser"})
+        self.assertProfilesReloaded()
 
 
 class RemovedTest(StepTest):
@@ -327,6 +364,14 @@ class PurgedTest(StepTest):
 
     def test_the_records_and_state_of_the_host_stay(self):
         self.assertRecordsUntouched(beside=HELPER_DIRS)
+        self.assertTrue(os.path.isfile(LIBVIRT_PROFILE))
+
+    def test_the_loaded_profiles_lose_the_rule(self):
+        """dpkg deleted the conffile before postrm purge; the running VM's profile is replaced,
+        so the loaded policy no longer holds the rule. Nothing else runs but systemd's reload."""
+        self.assertNoVmOperation({"systemctl", "apparmor_parser"})
+        self.assertEqual([call for call in self.calls if call[0] == "systemctl"], [RELOAD])
+        self.assertProfilesReloaded()
 
 
 if __name__ == "__main__":

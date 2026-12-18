@@ -6,10 +6,29 @@
 # removes it with the package.
 set -e
 
+# The AppArmor rule of #314 lies in an abstraction every libvirt profile includes: replace the
+# loaded profiles, so they hold the abstraction as it is now (on purge, without the rule);
+# never restart libvirtd. A profile's .files include, which virt-aa-helper writes beside it, is
+# no profile of its own. The same function as postinst's: on purge the package's files are gone.
+reload_libvirt_profiles() {
+    [ -e /sys/module/apparmor/parameters/enabled ] &&
+        grep -qx Y /sys/module/apparmor/parameters/enabled &&
+        command -v apparmor_parser >/dev/null 2>&1 || return 0
+    for profile in /etc/apparmor.d/libvirt/libvirt-*; do
+        case $profile in *.files) continue ;; esac
+        [ -f "$profile" ] || continue
+        apparmor_parser -r "$profile" || :
+    done
+}
+
 case "$1" in
     remove|purge)
         # systemd forgets the units dpkg removed.
         systemctl daemon-reload || :
+        # dpkg deleted the AppArmor conffile before postrm purge; on remove it stays
+        if [ "$1" = purge ]; then
+            reload_libvirt_profiles
+        fi
         ;;
 esac
 

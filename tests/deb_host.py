@@ -7,7 +7,8 @@ as root in its throwaway container, never elsewhere.
       then `agentbox setup` of that Release in Network mode, as on titan, for the owner user
       `owner`: the Host setup, the Control Room's password and certificate, the lists, the
       other Host steps and what `agentbox regenerate` writes (units, network rules, Data
-      disks, domain definitions). systemd, libvirt and the firewalls do not run in a
+      disks, domain definitions), and the AppArmor profile libvirt's virt-aa-helper writes for a
+      running VM, with its .files include. systemd, libvirt and the firewalls do not run in a
       container: systemctl, firewall-cmd, virsh, virt-install and qemu-img are the fakes of
       tests/, as in tests/test_deb.py (their calls stay in <state-dir>/fakes). Then the units
       setup and regenerate enable are enabled with the real systemctl, which can do that
@@ -48,6 +49,8 @@ ENABLED = ["agentbox-web.service", "agentbox-vmnet.service", "agentbox-ports.ser
            "libvirt-guests.service", "systemd-journald@agentbox.socket", "agentbox-maintenance.timer",
            "agentbox-feeds.timer"]
 ENABLED += [f"agentbox-{kind}-{vm}.socket" for vm in VMS for kind in ("proxy", "ghvm", "gui")]
+# a running VM's AppArmor profile, as virt-aa-helper names it after the domain's UUID
+LIBVIRT_PROFILE = "/etc/apparmor.d/libvirt/libvirt-6f1c2b9e-0d4a-4c1e-9a53-2e1f8b7d4c10"
 
 
 def write(path, text, mode=0o644, group="root"):
@@ -92,6 +95,10 @@ def prepare(state):
     r = subprocess.run(["systemctl", "enable", *ENABLED], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(f"systemctl enable: exit {r.returncode}\n{r.stderr}")
+    name = os.path.basename(LIBVIRT_PROFILE)
+    write(LIBVIRT_PROFILE, f'#include <tunables/global>\nprofile {name} flags=(attach_disconnected) {{\n'
+          f'  #include <abstractions/libvirt-qemu>\n  #include <libvirt/{name}.files>\n}}\n')
+    write(LIBVIRT_PROFILE + ".files", '  "/var/lib/agentbox/vms/work-data.qcow2" rwk,\n')
 
 
 def entry(path):

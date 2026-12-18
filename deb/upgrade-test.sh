@@ -10,15 +10,17 @@
 #   deb/upgrade-test.sh <agentbox_*.deb> [<ui-build>]
 #
 # The older Release is built here with deb/build.sh from this commit: VERSION with "~older"
-# (which sorts before the Release) and a classifier with one comment line more, so its proxy
-# code differs. <ui-build> as for deb/build.sh.
+# (which sorts before the Release), a classifier with one comment line more, so its proxy
+# code differs, and a Control Room unit with one comment line more, so the update changes a
+# unit that systemd must read again. <ui-build> as for deb/build.sh.
 #
 # The container has no systemd, so systemctl only enables and disables there.
 # deb-systemd-invoke starts nothing there either. Every program that could change a unit, a
-# VM or the firewall is replaced by a wrapper that records its arguments and then runs it,
-# and the tests check what the scripts asked for. What needs a running systemd (try-restart
-# and daemon-reload) the wrapper answers itself: it succeeds, except that the restart of the
-# proxies fails once in the update, so that the reinstall after it has to do it.
+# VM, the firewall or the loaded AppArmor policy is replaced by a wrapper that records its
+# arguments and then runs it, and the tests check what the scripts asked for. What needs a
+# running systemd (try-restart and daemon-reload) or would load policy into the machine's
+# kernel (apparmor_parser) the wrapper answers itself: it succeeds, except that the restart of
+# the proxies fails once in the update, so that the reinstall after it has to do it.
 set -euo pipefail
 
 [ -e /run/.containerenv ] || [ -e /.dockerenv ] || {
@@ -44,6 +46,7 @@ git -c safe.directory='*' -C "$src" archive HEAD | tar -x -C "$older/tree"
   cd "$older/tree"
   printf '%s~older\n' "$(tr -d '[:space:]' < VERSION)" > VERSION
   printf '# the older Release of deb/upgrade-test.sh\n' >> proxy/agentbox-suspicious
+  printf '# the older Release of deb/upgrade-test.sh\n' >> rpm/units/agentbox-web.service
   git init -q
   git add -A
   git -c user.name=upgrade-test -c user.email=upgrade-test@localhost commit -q -m "older Release"
@@ -57,12 +60,13 @@ depends=$(dpkg-deb -f "$current" Depends | tr ',' '\n' | sed 's/^ *//; s/ *(.*//
 apt_run install --no-install-recommends $depends
 dpkg -i "$older_deb"
 dpkg-query -L agentbox > "$state/files-older"
+cp /usr/lib/systemd/system/agentbox-web.service "$state/unit-older"
 python3 -I -B "$src/tests/deb_host.py" prepare "$state"
 
 # from here on every call of these is recorded in $state/calls, one line per call, tab-separated
 for program in /usr/bin/systemctl /usr/bin/deb-systemd-invoke /usr/bin/deb-systemd-helper \
                /usr/bin/virsh /usr/bin/virt-install /usr/bin/qemu-img /usr/bin/podman \
-               /usr/sbin/nft /usr/sbin/ufw /usr/sbin/firewall-cmd; do
+               /usr/sbin/nft /usr/sbin/ufw /usr/sbin/firewall-cmd /usr/sbin/apparmor_parser; do
   [ -e "$program" ] || continue
   mv "$program" "$program.recorded"
   cat > "$program" <<WRAPPER
@@ -72,6 +76,7 @@ case "\${0##*/}:\$1" in
   systemctl:try-restart) if rm "$state/fail-try-restart" 2>/dev/null; then exit 1; fi; exit 0 ;;
   systemctl:daemon-reload) exit 0 ;;
   deb-systemd-invoke:*) exit 0 ;;
+  apparmor_parser:*) exit 0 ;;
 esac
 exec $program.recorded "\$@"
 WRAPPER

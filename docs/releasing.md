@@ -109,6 +109,8 @@ Control Room's password and certificate, the GitHub App, Images, Builds and disk
 `/etc/agentbox` and `/var/lib/agentbox` stay byte for byte; no unit is enabled or disabled,
 and no `agentbox` command runs.
 
+- **systemd reads the package's units again** (and, on Ubuntu, the `nftables.service` drop-in)
+  before anything restarts, so what restarts runs under the new Release's units.
 - **No VM is started, stopped, paused, reset or defined again.** The next Build (`agentbox
   build`, or the weekly rebuild) uses the new Release's Containerfiles, and a VM gets that
   Build at its next Reset. A Build that runs during the update copied the Containerfiles it
@@ -260,7 +262,9 @@ What stays:
 
 The `.deb`'s AppArmor rule (`/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox`, #314) is a
 conffile, a package file and not the Host's: `apt remove` keeps it, so a later install does not
-lose it, and `apt purge agentbox` removes it. Everything above stays with either.
+lose it, and `apt purge agentbox` removes it and replaces the libvirt profiles loaded for
+running VMs, so they no longer hold the rule (`apparmor_parser -r`, never a restart of
+libvirtd). Everything above stays with either.
 
 After installing a Release again, `sudo agentbox setup` keeps the Host setup and the password
 and does the Host steps again: it writes and enables the units of the VMs, the Maintenance

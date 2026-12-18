@@ -2299,8 +2299,8 @@ and never a VM; removing it also disables and deletes the units `agentbox regene
 and leaves the records, the state and the VMs ([docs/releasing.md](docs/releasing.md)). The
 .deb's one conffile is the AppArmor rule above: `apt remove` keeps it and `apt purge` removes
 it, while the package's other files go either way. The .deb's `postinst` reloads the libvirt
-profiles that include that rule after an install or update (`apparmor_parser -r`), never
-restarts libvirtd.
+profiles that include that rule after an install or update, and its `postrm` after a purge,
+once the rule is gone (`apparmor_parser -r`); neither restarts libvirtd.
 
 Files `agentbox` opens or runs itself are moved under `AGENTBOX_ROOT` in tests; paths it
 names for others (in units, for the command helper) are the Host's even there. The programs in

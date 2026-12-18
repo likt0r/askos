@@ -4,6 +4,20 @@
 # install (rpm's $1 -eq 1).
 set -e
 
+# The AppArmor rule of #314 lies in an abstraction every libvirt profile includes: replace the
+# loaded profiles, so they hold the abstraction as it is now; never restart libvirtd. A
+# profile's .files include, which virt-aa-helper writes beside it, is no profile of its own.
+reload_libvirt_profiles() {
+    [ -e /sys/module/apparmor/parameters/enabled ] &&
+        grep -qx Y /sys/module/apparmor/parameters/enabled &&
+        command -v apparmor_parser >/dev/null 2>&1 || return 0
+    for profile in /etc/apparmor.d/libvirt/libvirt-*; do
+        case $profile in *.files) continue ;; esac
+        [ -f "$profile" ] || continue
+        apparmor_parser -r "$profile" || :
+    done
+}
+
 case "$1" in
     configure)
         # The service users and groups, and the runtime directories (rpm/agentbox.sysusers,
@@ -20,16 +34,11 @@ case "$1" in
             # First install only (rpm's %post with $1 -eq 1).
             /usr/libexec/agentbox-package nocow-directories
         fi
-        # The AppArmor rule of #314 lies in an abstraction every libvirt profile includes:
-        # reload the profiles, never restart libvirtd.
-        if [ -e /sys/module/apparmor/parameters/enabled ] &&
-                grep -qx Y /sys/module/apparmor/parameters/enabled &&
-                command -v apparmor_parser >/dev/null 2>&1; then
-            for profile in /etc/apparmor.d/libvirt/libvirt-*; do
-                [ -f "$profile" ] || continue
-                apparmor_parser -r "$profile" || :
-            done
-        fi
+        reload_libvirt_profiles
+        # systemd reads the units and the nftables.service drop-in this Release brought before
+        # anything restarts: try-restart alone keeps a unit's loaded definition (rpm's systemd
+        # file triggers reload around the scriptlets, debhelper's snippet does it here too).
+        systemctl daemon-reload || :
         if [ -n "$2" ]; then
             # Update only: restart what runs, as rpm's %postun does; no VM is touched, and
             # the command helper's socket stays bound.

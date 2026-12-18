@@ -305,6 +305,7 @@ class MaintainerScriptTest(unittest.TestCase):
             ["chgrp", "agentbox-gh", self.dir + "/etc/agentbox/github"],
             ["chgrp", "agentbox-claude", self.dir + "/etc/agentbox/claude"],
             ["agentbox-package", "nocow-directories"],
+            ["systemctl", "daemon-reload"],
             ["agentbox-package", "proxy-code-restart"]]))
 
     def test_an_update_restarts_what_runs_and_the_proxies(self):
@@ -314,6 +315,16 @@ class MaintainerScriptTest(unittest.TestCase):
         self.assertEqual(calls[-2:], [["deb-systemd-invoke", "try-restart", *RESTARTED_UNITS],
                                       ["agentbox-package", "proxy-code-restart"]])
         self.assertNotIn(["agentbox-package", "nocow-directories"], calls)
+
+    def test_an_update_reloads_systemd_before_anything_restarts(self):
+        """The update replaced the units and the nftables.service drop-in: try-restart alone
+        would run the new programs under the unit definitions systemd still holds."""
+        code, calls = self.run_script("postinst", "configure", "0.1.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-3:], [["systemctl", "daemon-reload"],
+                                      ["deb-systemd-invoke", "try-restart", *RESTARTED_UNITS],
+                                      ["agentbox-package", "proxy-code-restart"]])
+        self.assertEqual(calls.count(["systemctl", "daemon-reload"]), 1)
 
     def test_an_update_snapshots_the_proxy_code_and_an_install_does_not(self):
         self.assertEqual(self.run_script("preinst", "install", ""),
@@ -344,17 +355,50 @@ class MaintainerScriptTest(unittest.TestCase):
             for kept in ("/etc/agentbox", "/var/lib/agentbox"):
                 self.assertNotIn(kept, text)
 
-    def test_the_apparmor_profiles_are_reloaded_and_libvirtd_never_restarted(self):
+    def apparmor_on(self):
+        """AppArmor enabled, and a libvirt profile with its .files include, as virt-aa-helper
+        writes them for a domain."""
         profile = os.path.join(self.dir, "etc/apparmor.d/libvirt/libvirt-1234")
         with open(profile, "w") as f:
-            f.write("profile libvirt-1234 {}\n")
+            f.write("profile libvirt-1234 {\n  #include <libvirt/libvirt-1234.files>\n}\n")
+        with open(profile + ".files", "w") as f:
+            f.write('  "/var/lib/agentbox/vms/work-data.qcow2" rwk,\n')
         with open(os.path.join(self.dir, "sys/module/apparmor/parameters/enabled"), "w") as f:
             f.write("Y\n")
-        code, calls = self.run_script("postinst", "configure", "")
-        self.assertEqual(code, 0)
-        self.assertIn(["apparmor_parser", "-r", profile], calls)
-        self.assertEqual([c for c in calls if c[0] == "systemctl"], [])
+        return profile
 
+    def test_the_apparmor_profiles_are_reloaded_and_libvirtd_never_restarted(self):
+        """Each profile, not its .files include (no profile of its own)."""
+        profile = self.apparmor_on()
+        for version in ("", "0.1.0"):
+            code, calls = self.run_script("postinst", "configure", version)
+            self.assertEqual(code, 0)
+            self.assertEqual([c for c in calls if c[0] == "apparmor_parser"], [["apparmor_parser", "-r", profile]])
+            self.assertEqual([c for c in calls if c[0] == "systemctl"], [["systemctl", "daemon-reload"]])
+
+    def test_purge_reloads_the_apparmor_profiles_without_the_rule(self):
+        """dpkg deletes the conffile before postrm purge; the profiles libvirt loaded keep the
+        rule until they are replaced. On remove the conffile stays, so nothing is reloaded."""
+        profile = self.apparmor_on()
+        self.assertEqual(self.run_script("postrm", "purge"),
+                         (0, [["systemctl", "daemon-reload"], ["apparmor_parser", "-r", profile]]))
+        self.assertEqual(self.run_script("postrm", "remove"), (0, [["systemctl", "daemon-reload"]]))
+
+    def test_postinst_and_postrm_reload_the_profiles_alike(self):
+        """One function, in both scripts (postrm runs after the package's files are gone)."""
+        function = re.compile(r"^reload_libvirt_profiles\(\) \{\n.*?^\}\n", re.MULTILINE | re.DOTALL)
+        found = [function.findall(read("deb", "scripts", name)) for name in ("postinst", "postrm")]
+        self.assertEqual(len(found[0]), 1)
+        self.assertEqual(found[0], found[1])
+
+    def test_without_apparmor_nothing_is_parsed(self):
+        profile = self.apparmor_on()
+        with open(os.path.join(self.dir, "sys/module/apparmor/parameters/enabled"), "w") as f:
+            f.write("N\n")
+        for name, args in (("postinst", ("configure", "")), ("postrm", ("purge",))):
+            code, calls = self.run_script(name, *args)
+            self.assertEqual(code, 0)
+            self.assertNotIn("apparmor_parser", [c[0] for c in calls], profile)
 
 def tree(*tops):
     """path -> (type, mode, owner, group, sha256 or link target, time) of everything under tops."""
