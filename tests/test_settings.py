@@ -224,6 +224,10 @@ class BuildVmTest(SettingsTest):
         self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
         self.write(self.SETTINGS, '{"build_vm": false}')     # by hand or copied from another Host
         self.assertIn("on Ubuntu Builds run only in build VMs", self.refused("set-settings", "build_vm=false"))
+        self.assertEqual(self.stored(), {"build_vm": False})      # nothing changed
+        self.assertIn("on Ubuntu Builds run only in build VMs",
+                      self.refused("set-settings", "build_vm=false", "reset_age_days=10"))
+        self.assertEqual(self.stored(), {"build_vm": False})      # the other change is not saved either
         self.ok("set-settings", "build_vm=true")
         self.assertEqual(self.stored(), {"build_vm": True})
         self.ok("set-settings", "build_vm=default")

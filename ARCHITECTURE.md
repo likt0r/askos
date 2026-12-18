@@ -1397,7 +1397,7 @@ Host after every Build
     for a missing pin, and fails at the step `pins` (`build_vm_no_image`) when there is still
     none.
   - **The package count**: with `build_vm` on, the version check's daily count of Fedora package
-    updates runs in a build VM of its own, never on the Host (on Ubuntu always: with the Setting
+    updates runs in a build VM of its own, never on the Host (on Ubuntu with the Setting
     off the count fails with `build_vm_required`, ADR 0031): online like the first build VM of
     a Build, with the Image's current Build handed in under its own name, it runs `dnf -q
     check-update` in a container from it as the Host would (no capabilities, `no-new-privileges`,

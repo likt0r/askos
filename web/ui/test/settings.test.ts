@@ -591,7 +591,7 @@ describe('Settings page', () => {
         .toEqual([['true', 'On', false], ['false', 'Off', true]])
       expect(field(on.wrapper, 'build_vm').text()).toContain('Build VMs')
       expect(field(on.wrapper, 'build_vm').find('[data-testid="setting-cli-only"]').text())
-        .toBe('Turning it off is only possible on the Host: sudo agentbox set-settings build_vm=false')
+        .toBe('Turning it off is only possible on a Fedora Host: sudo agentbox set-settings build_vm=false (on Ubuntu it cannot be turned off)')
       expect(field(on.wrapper, 'build_vm').find('[data-testid="setting-later"]').text()).toBe('Applies from the next Build.')
     })
 

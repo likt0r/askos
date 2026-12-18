@@ -216,6 +216,8 @@ class SettingTest(BuildVmTest):
         new = self.newest()
         self.assertEqual((new["status"], new["step"]), ("failed", "source"))
         self.assertEqual(new["error"], "on Ubuntu Builds run only in build VMs")
+        self.assertIs(new["build_vm"], False)      # the Setting was read: it is off, not unknown
+        self.assertIn("== No way to build: on Ubuntu Builds run only in build VMs", out)
         entry = self.activity()[-1]
         self.assertEqual((entry["AGENTBOX_ACTION"], entry["AGENTBOX_ERROR"]), ("build.failed", "build_vm_required"))
         # no podman build, no bootc-image-builder on the Host, no build VM either
