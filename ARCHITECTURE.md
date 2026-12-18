@@ -645,7 +645,11 @@ flowchart LR
   Host), and forward nothing to a build VM that it did not ask for. Its bridge is outside the `abox-*` names of the VM networks' rules. With an active ufw
   the Adapter lets the bridge's DHCP and DNS reach the Host and lets ufw forward from it
   (`route allow`); what a build VM reaches is still the build network's chains' to decide,
-  since their drop comes first. A build VM's start
+  since their drop comes first. While those chains are not loaded (`agentbox-vmnet.service`
+  stopped, or the moment of its restart, or of a flush by `nftables.service` before the
+  drop-in loads them again), libvirt's rules, and ufw's route rule where ufw is active, forward
+  whatever a build VM sends, new connections included: a build VM's start checks the chains in
+  the kernel, but a running Build is not checked again. A build VM's start
   defines and starts the network when it is not there and refuses one of that name that is not
   it (another bridge, more than its one IPv4 address `10.77.0.1/24`, no NAT); no VM can be named
   `build`. It exists only while the Setting `build_vm` is on: `regenerate` (also after
@@ -2552,7 +2556,8 @@ laptops.
   `agentbox-vmnet.service` runs, as the next command of each of its starts, reloads and stops,
   so these end only once the tables are back and fail when a load fails. That narrows the
   window to the moment between the stock command and the drop-in's, without closing it: a
-  connection opened in that moment stays accepted as established too.
+  connection opened in that moment stays accepted as established too, and a build VM may open
+  new ones anywhere ([Network](#network)).
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,

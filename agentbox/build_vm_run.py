@@ -105,7 +105,8 @@ GUEST = "10.77.0.2"
 MAC = "52:54:00:77:00:02"
 # where a build VM's packets never go: the VMs, the Host's own ranges, and every block IANA's
 # IPv4 Special-Purpose Address Registry marks not globally reachable (private, shared, loopback,
-# link-local, protocol assignments, documentation, benchmarking, reserved) and multicast;
+# link-local, protocol assignments, documentation, benchmarking, reserved; 192.0.0.0/24 whole,
+# with the two anycast addresses in it the registry marks reachable) and multicast;
 # rule_lines() adds the Host setup's home network, which may be any IPv4 network
 BLOCKED = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
            "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",

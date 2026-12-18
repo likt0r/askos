@@ -890,38 +890,63 @@ class NetworkTest(BuildVmTest):
                         {**listings, "forward": listings["forward"].replace("81.2.3.0/24", "81.2.3.0/25")},
                         home_network=home))
 
-    @unittest.skipUnless(shutil.which("nft") and shutil.which("unshare") and subprocess.run(
-        ["unshare", "-rn", "true"], capture_output=True).returncode == 0, "needs nft and user namespaces")
+    @unittest.skipUnless(all(shutil.which(p) for p in ("nft", "unshare", "nsenter", "ip", "ping")) and subprocess.run(
+        ["unshare", "-rn", "true"], capture_output=True).returncode == 0, "needs nft, iproute2, ping and user namespaces")
     def test_a_ufw_route_opening_does_not_widen_the_build_networks_chains(self):
-        """A ufw-like forward base chain that accepts everything from aboxbuild (what
-        `ufw route allow in on aboxbuild` makes) cannot widen what a build VM reaches: the
-        build network's chains hook in earlier (priority -5, before ufw's 0), so their drops
-        end the packet first. A drop in any nft base chain is final. Checked from a real nft's
-        listing; not in the claims, it skips itself where namespaces are not allowed."""
+        """With real packets: a ufw-like forward base chain that accepts everything from
+        aboxbuild (what `ufw route allow in on aboxbuild` makes) and the build network's chains
+        in one namespace, a build VM's side and a LAN's side in two more. Without the build
+        network's chains a ping from the build VM's side reaches a private address; with them it
+        no longer does, nor the Host setup's home network when that is a network the internet
+        routes, while another public address still answers: their drop comes first (priority
+        -5, before ufw's 0) and is final. Not in the claims: it skips itself where unprivileged
+        namespaces are not allowed."""
         ufw_like = ("table inet ufw_like {\n  chain forward {\n"
                     "    type filter hook forward priority filter; policy drop;\n"
-                    '    iifname "aboxbuild" accept\n  }\n}\n')
-        rules = os.path.join(self.dir, "ufw-and-build.nft")
-        with open(rules, "w") as f:
-            f.write(ufw_like + generate.nft_rules([]))
-        out = os.path.join(self.dir, "forward.txt")
-        script = (f"nft -f {rules} && nft list chain inet agentbox_vm forward > {out} && "
-                  f"nft list chain inet ufw_like forward >> {out}")
-        self.assertEqual(subprocess.run(["unshare", "-rn", "sh", "-c", script]).returncode, 0)
-        with open(out) as f:
-            listing = f.read()
-        build, ufw = listing.split("table inet ufw_like", 1)
-        # the build network's chain hooks in first and drops what ufw would accept
-        self.assertIn("type filter hook forward priority filter - 5; policy accept;", build)
-        self.assertIn('iifname "aboxbuild" meta nfproto ipv6 drop', build)
-        blocked = next(line for line in build.splitlines() if 'iifname "aboxbuild" ip daddr {' in line)
-        self.assertTrue(blocked.rstrip().endswith(" drop"))
-        for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
-                        "169.254.0.0/16", "127.0.0.0/8", "224.0.0.0/3"):
-            self.assertIn(network, blocked)
-        # ufw's chain accepts anything from the bridge, but only at the later priority
-        self.assertIn("type filter hook forward priority filter; policy drop;", ufw)
-        self.assertIn('iifname "aboxbuild" accept', ufw)
+                    '    iifname "aboxbuild" accept\n    oifname "aboxbuild" ct state established,related accept\n'
+                    "  }\n}\n")
+        script = os.path.join(self.dir, "packets.sh")
+        with open(script, "w") as f:
+            f.write("""set -e
+probe() { if nsenter -t "$A" -n ping -n -c1 -W1 "$1" >/dev/null 2>&1; then echo "$1 answers"; else echo "$1 dropped"; fi; }
+ip link add aboxbuild type veth peer name vm0
+ip link add lan0 type veth peer name lan1
+unshare -n sleep 60 & A=$!
+unshare -n sleep 60 & B=$!
+trap 'kill $A $B' EXIT
+for p in $A $B; do
+  until [ "$(readlink /proc/$p/ns/net)" != "$(readlink /proc/self/ns/net)" ]; do :; done
+done
+ip link set vm0 netns $A
+ip link set lan1 netns $B
+ip addr add 10.77.0.1/24 dev aboxbuild; ip link set aboxbuild up
+ip addr add 192.168.1.1/24 dev lan0; ip addr add 81.2.3.1/24 dev lan0; ip addr add 9.9.9.1/24 dev lan0
+ip link set lan0 up
+nsenter -t $A -n sh -c 'ip addr add 10.77.0.2/24 dev vm0; ip link set vm0 up; ip route add default via 10.77.0.1'
+nsenter -t $B -n sh -c 'ip addr add 192.168.1.2/24 dev lan1; ip addr add 81.2.3.2/24 dev lan1; ip addr add 9.9.9.2/24 dev lan1; ip link set lan1 up; ip route add default via 192.168.1.1'
+echo 1 > /proc/sys/net/ipv4/ip_forward
+nft -f "$1"
+echo ufw-only; probe 192.168.1.2
+nft -f "$2"
+echo with-build; probe 192.168.1.2; probe 81.2.3.2; probe 9.9.9.2
+nft list chain inet agentbox_vm forward
+""")
+        for home, public_home in ((None, "answers"), ("81.2.3.0/24", "dropped")):
+            with self.subTest(home=home):
+                ufw, build = os.path.join(self.dir, "ufw.nft"), os.path.join(self.dir, "build.nft")
+                with open(ufw, "w") as f:
+                    f.write(ufw_like)
+                with open(build, "w") as f:
+                    f.write(generate.nft_rules([], home_network=home))
+                r = subprocess.run(["unshare", "-rn", "sh", script, ufw, build], capture_output=True, text=True,
+                                   timeout=120)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                said, _, listing = r.stdout.partition("table inet agentbox_vm")
+                self.assertEqual(said.split(), ["ufw-only", "192.168.1.2", "answers",
+                                                "with-build", "192.168.1.2", "dropped", "81.2.3.2", public_home,
+                                                "9.9.9.2", "answers"])
+                # the build network's chain hooks in before ufw's
+                self.assertIn("type filter hook forward priority filter - 5; policy accept;", listing)
 
 
 class HostTest(BuildVmTest):

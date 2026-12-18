@@ -160,6 +160,19 @@ class NftablesDropInTest(unittest.TestCase):
                 self.assertEqual(r.calls, [f"-f {self.conf}/ports.nft"])
                 os.remove(os.path.join(self.dir, "nft-calls"))
 
+    def test_a_state_it_cannot_tell_fails_the_hook_and_says_so(self):
+        """systemctl that cannot answer, or a state the hook does not know: it does not skip
+        vm-input.nft silently; ports.nft still loads."""
+        self.write("ports.nft")
+        self.write("vm-input.nft")
+        for state in ("''", "maintenance"):
+            with self.subTest(vmnet=state):
+                r = self.run_hook(vmnet=state)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(r.calls, [f"-f {self.conf}/ports.nft"])
+                self.assertIn("agentbox-vmnet.service", r.stderr)
+                os.remove(os.path.join(self.dir, "nft-calls"))
+
     def test_without_the_files_it_loads_nothing_and_succeeds(self):
         """A Host not set up yet has no ports.nft: the nftables service still starts."""
         for hook in HOOKS:
