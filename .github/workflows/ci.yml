@@ -74,6 +74,8 @@ jobs:
           # without a UI build these tests skip; here that is a failure
           AGENTBOX_REQUIRE_UI_BUILD: '1'
 
+  # Network mode's two firewall layers with real packets, as root on the disposable runner:
+  # no Host firewall (the Own table alone), firewalld running, ufw active
   real-firewall:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -82,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        firewall: [firewalld, ufw]
+        firewall: [none, firewalld, ufw]
     env:
       AGENTBOX_CI_FIREWALL: ${{ matrix.firewall }}
       # The root harness refuses to change namespaces or firewall rules without this
@@ -96,13 +98,14 @@ jobs:
         with:
           python-version: '3.14'
       - name: Install the real firewalls and networking tools
-        # Both packages let Adapter detection distinguish an inactive firewalld from a missing
-        # unit. The harness enables only the matrix-selected Host firewall.
+        # Both firewalls in every leg, so detection meets an installed but inactive one; the
+        # harness turns on only the leg's own.
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --yes iproute2 nftables firewalld ufw
-      # Full `agentbox setup` is Fedora/libvirt-specific. The CI-only root harness instead
-      # calls the production rule generator and Adapter, then sends real packets between
-      # throwaway network namespaces on this disposable GitHub runner.
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --yes iproute2 iputils-ping nftables firewalld ufw
+      # Full `agentbox setup` is Fedora/libvirt-specific. The root harness calls the production
+      # code setup and regenerate call for both layers (the shipped agentbox-ports.service under
+      # the real systemd, the Host firewall Adapter), then sends real packets between throwaway
+      # network namespaces on this disposable GitHub runner.
       - name: Exercise both firewall layers with real packets
         run: sudo --preserve-env=CI,GITHUB_ACTIONS,AGENTBOX_REAL_FIREWALL_CI,AGENTBOX_CI_FIREWALL "$(command -v python3)" tests/real_firewall_ci.py

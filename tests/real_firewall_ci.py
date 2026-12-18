@@ -2,15 +2,23 @@
 """Exercise Network mode's two firewall layers with real packets in GitHub CI.
 
 This is deliberately not a unittest and is never run by the normal test suite. It needs root,
-changes the active firewall and creates network namespaces. Both GitHub's CI variables and the
-explicit AGENTBOX_REAL_FIREWALL_CI opt-in are required before any production or system command.
+changes the active firewall, installs a unit and creates network namespaces. Both GitHub's CI
+variables and the explicit AGENTBOX_REAL_FIREWALL_CI opt-in are required before any production
+or system command.
 
-Ubuntu cannot run the Fedora/libvirt-specific `agentbox setup`. This harness therefore uses the
-production `generate.port_rules` and Host firewall Adapter APIs directly, with simple TCP listeners
-standing in for the Control Room, Orca and SSH forwarders. It still uses the real firewalld/ufw,
-real nftables and real packets; it does not replace those parts with fakes.
+Ubuntu cannot run the Fedora/libvirt-specific `agentbox setup`. This harness therefore calls the
+production code setup and regenerate call for the two layers: `generate.load_port_rules` writes
+/etc/agentbox/ports.nft and loads it through the shipped agentbox-ports.service under the real
+systemd, and the Host firewall Adapter (`host_firewall`) detects and tells the real firewalld or
+ufw. Simple TCP listeners stand in for the Control Room, Orca and SSH forwarders. Real packets
+come from a home-network and an outside network namespace, over IPv4 and IPv6.
+
+AGENTBOX_CI_FIREWALL names the leg: `none` (no Host firewall: the Own table is the only layer),
+`firewalld` (running) or `ufw` (active). Each leg runs twice: with the Own table, then with it
+stopped and removed, which shows what the Host firewall alone still keeps out.
 """
 import ipaddress
+import json
 import os
 import secrets
 import shlex
@@ -19,12 +27,13 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPT_IN = "allow-root-network-mutations"
+LEGS = ("none", "firewalld", "ufw")
 PORTS = {"Control Room": 18880, "Orca": 6801, "SSH": 2201}
+UNIT = "agentbox-ports.service"
 ANSWER = b"agentbox-real-firewall-ci\n"
 PROBE = r"""
 import errno
@@ -51,9 +60,19 @@ except OSError as error:
 """
 
 
-def run(args, *, check=True, timeout=120):
+def run(args, *, check=True, timeout=120, capture=False):
     print("+ " + shlex.join(str(a) for a in args), flush=True)
-    return subprocess.run([str(a) for a in args], check=check, timeout=timeout)
+    result = subprocess.run([str(a) for a in args], check=check, timeout=timeout,
+                            capture_output=capture, text=True)
+    if capture:
+        print(result.stdout + result.stderr, end="", flush=True)
+    return result
+
+
+def expect(condition, message):
+    if not condition:
+        raise AssertionError(message)
+    print(f"ok {message}", flush=True)
 
 
 class SignalStop(BaseException):
@@ -63,7 +82,7 @@ class SignalStop(BaseException):
 
 
 class Listener:
-    """One dual-stack TCP listener; a fixed answer distinguishes it from any other service."""
+    """One dual-stack TCP listener on every address; a fixed answer tells it from any other."""
 
     def __init__(self, name, port):
         self.name = name
@@ -93,52 +112,50 @@ class Listener:
 
 
 class Harness:
-    def __init__(self, firewall):
-        self.firewall = firewall
+    def __init__(self, leg):
+        self.leg = leg
         # Linux interface names are limited to 15 bytes. All names and addresses are unique to
         # this run, so cleanup never targets a pre-existing namespace, link or network.
         self.tag = (f"{os.getpid():x}" + secrets.token_hex(4))[:10]
-        self.namespaces = {side: f"abfw-{side}-{self.tag}" for side in ("home", "outside")}
-        self.links = {side: f"fw{side[0]}{self.tag}" for side in ("home", "outside")}
-        self.peers = {side: f"fw{side[0]}p{self.tag}" for side in ("home", "outside")}
+        sides = ("home", "outside", "vm")
+        self.namespaces = {side: f"abfw-{side}-{self.tag}" for side in sides}
+        # the VM side's Host link is named like a VM network's bridge (registry.bridge: abox-*)
+        self.links = {"home": f"fwh{self.tag}", "outside": f"fwo{self.tag}", "vm": f"abox-{self.tag}"}
+        self.peers = {side: f"fw{side[0]}p{self.tag}" for side in sides}
         second = 64 + secrets.randbelow(192)
-        third = secrets.randbelow(256)
-        other = (third + 1 + secrets.randbelow(255)) % 256
-        self.ipv4 = {
-            "home": ipaddress.IPv4Network(f"10.{second}.{third}.0/24"),
-            "outside": ipaddress.IPv4Network(f"10.{second}.{other}.0/24"),
-        }
+        thirds = secrets.SystemRandom().sample(range(256), len(sides))
+        self.ipv4 = {side: ipaddress.IPv4Network(f"10.{second}.{third}.0/24")
+                     for side, third in zip(sides, thirds)}
         global_id = secrets.token_hex(5)
         prefix = f"fd{global_id[:2]}:{global_id[2:6]}:{global_id[6:10]}"
-        self.ipv6 = {
-            side: ipaddress.IPv6Network(f"{prefix}:{index}::/64")
-            for side, index in (("home", 1), ("outside", 2))
-        }
+        self.ipv6 = {side: ipaddress.IPv6Network(f"{prefix}:{index}::/64")
+                     for index, side in enumerate(sides, 1)}
         self.listeners = []
 
+    # --- the Host as the leg wants it --------------------------------------------------
+
     def configure_firewall(self):
-        if self.firewall == "firewalld":
-            if shutil.which("ufw"):
-                run(["ufw", "--force", "disable"], check=False)
+        if self.leg != "firewalld":
+            run(["systemctl", "disable", "--now", "firewalld.service"], check=False)
+        if self.leg != "ufw":
+            run(["ufw", "--force", "disable"], check=False)
+        if self.leg == "firewalld":
             run(["systemctl", "unmask", "firewalld.service"], check=False)
             run(["systemctl", "enable", "--now", "firewalld.service"])
             run(["firewall-cmd", "--state"])
-        else:
-            if shutil.which("firewall-cmd"):
-                # An enabled but stopped firewalld is also an Adapter target. Leave no second
-                # firewall for the ufw matrix leg to configure.
-                run(["systemctl", "disable", "--now", "firewalld.service"], check=False)
+            # Fedora's libvirt ships the zone libvirt, which holds the VM bridges; Ubuntu's
+            # runner has no libvirt, so the zone is made as that package makes it.
+            zones = run(["firewall-cmd", "--permanent", "--get-zones"], capture=True).stdout.split()
+            if "libvirt" not in zones:
+                run(["firewall-cmd", "--permanent", "--new-zone=libvirt"])
+                run(["firewall-cmd", "--reload"])
+        elif self.leg == "ufw":
             # Ubuntu defaults to IPV6=yes. Set it explicitly because the Host-firewall-only
             # phase must reject outside IPv6 too, not silently omit IPv6 rules.
             defaults = "/etc/default/ufw"
             with open(defaults) as file:
                 lines = file.read().splitlines()
-            replaced = False
-            for index, line in enumerate(lines):
-                if line.startswith("IPV6="):
-                    lines[index], replaced = "IPV6=yes", True
-            if not replaced:
-                lines.append("IPV6=yes")
+            lines = [line for line in lines if not line.startswith("IPV6=")] + ["IPV6=yes"]
             with open(defaults, "w") as file:
                 file.write("\n".join(lines) + "\n")
             run(["ufw", "--force", "reset"])
@@ -147,8 +164,7 @@ class Harness:
             run(["ufw", "--force", "enable"])
 
     def make_namespaces(self):
-        for side in ("home", "outside"):
-            namespace = self.namespaces[side]
+        for side, namespace in self.namespaces.items():
             host_link, peer = self.links[side], self.peers[side]
             run(["ip", "netns", "add", namespace])
             run(["ip", "link", "add", host_link, "type", "veth", "peer", "name", peer])
@@ -165,30 +181,71 @@ class Harness:
             run(["ip", "-n", namespace, "-6", "addr", "add",
                  f"{self.ipv6[side][2]}/{self.ipv6[side].prefixlen}", "dev", peer, "nodad"])
 
+    def install_unit(self):
+        """The unit the package ships, where systemd finds a local one."""
+        source = os.path.join(REPO, "rpm", "units", UNIT)
+        shutil.copyfile(source, os.path.join("/etc/systemd/system", UNIT))
+        run(["systemd-analyze", "verify", os.path.join("/etc/systemd/system", UNIT)])
+        run(["systemctl", "daemon-reload"])
+        os.makedirs("/etc/agentbox", mode=0o755, exist_ok=True)
+
     def host_setup(self):
         return {"mode": "network", "bind": str(self.ipv4["home"][1]),
                 "web_port": PORTS["Control Room"], "home_network": str(self.ipv4["home"]),
                 "cert_name": None, "owner_user": None}
 
-    def load_production_rules(self, directory):
-        # Imported only after the safety guard. This direct API call is the CI equivalent of
-        # setup's Network mode, without requiring Fedora, libvirt or a Host installation.
+    # --- the two layers, through the production code ---------------------------------
+
+    def load_both_layers(self):
+        # Imported only after the safety guard.
         if REPO not in sys.path:
             sys.path.insert(0, REPO)
         from agentbox import generate, host_firewall
-
+        self.generate, self.host_firewall = generate, host_firewall
         setup = self.host_setup()
-        # The recorded CI setup is the only one: there are no pending note-and-take-back setups.
-        rules = generate.port_rules(setup, noted=())
-        path = os.path.join(directory, "ports.nft")
-        with open(path, "w") as file:
-            file.write(rules)
-        run(["nft", "-f", path])
-        run(["nft", "list", "table", "inet", "agentbox_ports"])
-        # Own rules come first. The Adapter then opens only the home network in the real Host
-        # firewall. Calling ssh_ports as regenerate does is idempotent with home_network.
-        host_firewall.home_network(setup)
-        host_firewall.ssh_ports(setup)
+
+        found = host_firewall.detect()
+        print(json.dumps(found), flush=True)
+        print("Host firewall: " + host_firewall.describe_detection(found), flush=True)
+        expect(found["problems"] == [] and found["state"] == self.leg,
+               f"detect() finds the Host firewall as {self.leg}")
+        self.found = found
+
+        # as setup and regenerate do: the Own table first (start, then the reload path), then
+        # the Adapter's openings
+        expect(generate.load_port_rules(setup, noted=()) is True,
+               "load_port_rules writes ports.nft and starts agentbox-ports.service")
+        expect(generate.load_port_rules(setup, noted=()) is False,
+               "load_port_rules loads the unchanged file again through ExecReload")
+        expect(run(["systemctl", "is-active", UNIT], check=False).returncode == 0, f"{UNIT} is active")
+        listing = run(["nft", "list", "table", "inet", "agentbox_ports"], capture=True).stdout
+        with open(generate.PORT_RULES) as file:
+            written = file.read()
+        problem = generate.port_rules_problem(written, listing)
+        expect(problem is None, f"the kernel's table is what ports.nft says to the warning's check ({problem})")
+
+        said = (host_firewall.vm_ports(found=found) + host_firewall.home_network(setup, found=found)
+                + host_firewall.ssh_ports(setup, found=found))
+        print("\n".join(said), flush=True)
+        expect(bool(said) == (self.leg != "none"), "the Adapter tells an active firewall, and nothing else")
+        again = (host_firewall.vm_ports(found=found) + host_firewall.home_network(setup, found=found)
+                 + host_firewall.ssh_ports(setup, found=found))
+        expect(again == [], f"telling the firewall again changes nothing ({again})")
+        lacking = host_firewall.missing(setup, found=found)
+        expect(lacking == [], f"missing() finds every opening in the running firewall ({lacking})")
+        self.planned = (host_firewall.plan_vm_ports(found=found)
+                        + host_firewall.plan_home_network(setup, found=found))
+
+    def take_back(self):
+        """What setup's last step does with noted openings, against the real firewall."""
+        removed = self.host_firewall.take_back(self.planned)
+        print("\n".join(removed), flush=True)
+        lacking = self.host_firewall.missing(self.host_setup(), found=self.found)
+        key = lambda items: sorted(json.dumps(i, sort_keys=True) for i in items)     # noqa: E731
+        expect(key(lacking) == key(self.planned),
+               f"take_back removes every noted opening from the running firewall ({len(self.planned)})")
+
+    # --- packets --------------------------------------------------------------------
 
     def probe(self, namespace, address, family, port, expected, label):
         command = [sys.executable, "-c", PROBE, str(family), str(address), str(port)]
@@ -206,38 +263,55 @@ class Harness:
                 f"{result.stdout}{result.stderr}")
         print(f"ok {label}: {'accepted' if expected else 'rejected'}", flush=True)
 
-    def verify(self, phase):
+    def paths_work(self):
+        """ICMP echo reaches the Host from each namespace over both families (no firewall here
+        stops it), so a rejected port below is the firewall's doing, not a missing route."""
+        for side in ("home", "outside"):
+            for flag, network in (("-4", self.ipv4), ("-6", self.ipv6)):
+                run(["ip", "netns", "exec", self.namespaces[side], "ping", flag, "-c", "1", "-W", "3",
+                     str(network[side][1])])
+
+    def verify(self, phase, own_table):
+        # with no layer left at all, everything that listens answers
+        open_to_all = self.leg == "none" and not own_table
         for name, port in PORTS.items():
-            # Loopback is the one IPv6 location accepted by design. It is also a positive control
-            # for the dual-stack listener before checking outside IPv6 rejection.
+            # Loopback is the one IPv6 location accepted by design, and the positive control
+            # for the dual-stack listener.
             self.probe(None, "::1", socket.AF_INET6, port, True, f"{phase}: {name} IPv6 loopback")
-            self.probe(self.namespaces["home"], str(self.ipv4["home"][1]), socket.AF_INET,
+            self.probe(self.namespaces["home"], self.ipv4["home"][1], socket.AF_INET,
                        port, True, f"{phase}: {name} IPv4 home")
-            self.probe(self.namespaces["outside"], str(self.ipv4["outside"][1]), socket.AF_INET,
-                       port, False, f"{phase}: {name} IPv4 outside")
-            # The home network is IPv4: over IPv6 these ports are only on loopback, so both
-            # namespaces are rejected, but both are exercised in each phase.
-            self.probe(self.namespaces["home"], str(self.ipv6["home"][1]), socket.AF_INET6,
-                       port, False, f"{phase}: {name} IPv6 home")
-            self.probe(self.namespaces["outside"], str(self.ipv6["outside"][1]), socket.AF_INET6,
-                       port, False, f"{phase}: {name} IPv6 outside")
+            self.probe(self.namespaces["outside"], self.ipv4["outside"][1], socket.AF_INET,
+                       port, open_to_all, f"{phase}: {name} IPv4 outside")
+            # The home network is IPv4: over IPv6 these ports are only on loopback.
+            self.probe(self.namespaces["home"], self.ipv6["home"][1], socket.AF_INET6,
+                       port, open_to_all, f"{phase}: {name} IPv6 home")
+            self.probe(self.namespaces["outside"], self.ipv6["outside"][1], socket.AF_INET6,
+                       port, open_to_all, f"{phase}: {name} IPv6 outside")
+            if self.leg == "none":
+                # The Own table leaves a VM network's traffic to agentbox_vm (not loaded here),
+                # so with no Host firewall nothing rejects it: it is returned, not rejected.
+                self.probe(self.namespaces["vm"], self.ipv4["vm"][1], socket.AF_INET,
+                           port, True, f"{phase}: {name} IPv4 from a VM bridge (abox-*)")
 
     def exercise(self):
         self.configure_firewall()
         self.make_namespaces()
-        with tempfile.TemporaryDirectory(prefix="agentbox-real-firewall-ci-") as directory:
-            self.load_production_rules(directory)
+        self.install_unit()
+        self.load_both_layers()
         for name, port in PORTS.items():
             # Wildcard listeners, including the Control Room stand-in, make every outside
             # rejection a firewall result rather than an artifact of a bind-address mismatch.
             self.listeners.append(Listener(name, port))
-        self.verify("Own table and Host firewall")
-        # The actual agentbox-ports.service intentionally has no ExecStop: systemctl stop leaves
-        # its table loaded. This direct-API harness does not install that unit, so explicitly
-        # delete the table in this disposable CI runner to simulate the stopped/missing Own-table
-        # layer. Do not mistake a service stop alone for this second phase.
+        self.paths_work()
+        self.verify("Own table and Host firewall", own_table=True)
+        # The unit has no ExecStop: a stop leaves the table in the kernel.
+        run(["systemctl", "stop", UNIT])
+        expect(run(["nft", "list", "table", "inet", "agentbox_ports"], check=False).returncode == 0,
+               f"stopping {UNIT} leaves the Own table loaded")
+        # A table gone for another reason (nftables.service's flush, for instance):
         run(["nft", "delete", "table", "inet", "agentbox_ports"])
-        self.verify("Host firewall alone (Own table removed)")
+        self.verify("Host firewall alone (Own table removed)", own_table=False)
+        self.take_back()
 
     def cleanup(self):
         for listener in self.listeners:
@@ -263,18 +337,18 @@ def guard():
         raise SystemExit("refusing to run: the CI harness must be started as root by the workflow")
     if not os.path.isdir("/run/systemd/system"):
         raise SystemExit("refusing to run: the real firewall CI needs systemd")
-    firewall = os.environ.get("AGENTBOX_CI_FIREWALL")
-    if firewall not in ("firewalld", "ufw"):
-        raise SystemExit("AGENTBOX_CI_FIREWALL must be firewalld or ufw")
-    for tool in ("ip", "nft", "systemctl", firewall):
+    leg = os.environ.get("AGENTBOX_CI_FIREWALL")
+    if leg not in LEGS:
+        raise SystemExit(f"AGENTBOX_CI_FIREWALL must be one of {', '.join(LEGS)}")
+    for tool in ("ip", "nft", "ping", "systemctl", "systemd-analyze", "firewall-cmd", "ufw"):
         if not shutil.which(tool):
             raise SystemExit(f"required CI tool is missing: {tool}")
-    return firewall
+    return leg
 
 
 def main():
-    firewall = guard()
-    harness = Harness(firewall)
+    leg = guard()
+    harness = Harness(leg)
 
     def interrupted(number, _frame):
         raise SignalStop(number)
@@ -288,7 +362,7 @@ def main():
         return 128 + stop.signum
     finally:
         harness.cleanup()
-    print(f"real {firewall} passed both firewall-layer packet phases")
+    print(f"real firewall leg {leg} passed both firewall-layer packet phases")
     return 0
 
 
