@@ -219,7 +219,7 @@ class Harness:
         expect(generate.load_port_rules(setup, noted=()) is False,
                "load_port_rules loads the unchanged file again through ExecReload")
         expect(run(["systemctl", "is-active", UNIT], check=False).returncode == 0, f"{UNIT} is active")
-        listing = run(["nft", "list", "table", "inet", "agentbox_ports"], capture_output=True).stdout
+        listing = run(["nft", "list", "table", "inet", "agentbox_ports"], capture=True).stdout
         with open(generate.PORT_RULES) as file:
             written = file.read()
         problem = generate.port_rules_problem(written, listing)

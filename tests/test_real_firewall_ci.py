@@ -90,6 +90,26 @@ class RealFirewallWorkflowTest(unittest.TestCase):
         places = [exercise.index(step) for step in steps]
         self.assertEqual(places, sorted(places))
 
+    def test_every_call_of_the_harness_own_functions_passes_arguments_they_take(self):
+        # the harness runs only in GitHub CI as root: a wrong keyword would crash every leg there
+        tree = ast.parse(self.harness)
+        taken = {}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                args = node.args
+                taken[node.name] = (None if args.kwarg else
+                                    {a.arg for a in args.args + args.kwonlyargs + args.posonlyargs})
+        calls = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in taken]
+        self.assertTrue(any(call.func.id == "run" for call in calls))
+        for call in calls:
+            accepted = taken[call.func.id]
+            if accepted is None:
+                continue
+            for keyword in call.keywords:
+                self.assertIn(keyword.arg, accepted,
+                              f"line {call.lineno}: {call.func.id}() takes no {keyword.arg}=")
+
     def test_signals_and_failures_reach_namespace_and_table_cleanup(self):
         main = function(self.harness, "main")
         self.assertIn("for signum in (signal.SIGINT, signal.SIGTERM):", main)
