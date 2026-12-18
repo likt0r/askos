@@ -116,24 +116,26 @@ and no `agentbox` command runs.
   restart has no network until its next Restart, and `regenerate` names it. A socket whose
   unit changed is restarted on its new address, a VM's proxy stopped first.
 
-### Updating to the Release with the Own table
+### Updating to the Release with the Own table and the command helper
 
-An updated Host lacks `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes.
-The update restarts `agentbox-web.service`, which requires `agentbox-ports.service`, and that
-unit fails to start without the file: **the Control Room stays unreachable after the update,
-also on loopback**, until one of these runs at the Host:
+An updated Host lacks `/etc/agentbox/ports.nft`, which only `setup` or `regenerate` writes, and
+`agentbox-command.socket`, which only `setup` enables. The update restarts
+`agentbox-web.service`, which requires `agentbox-ports.service`, and that unit fails to start
+without the file: **the Control Room stays unreachable after the update, also on loopback**,
+until this runs at the Host (once; it fixes both):
 
 ```
 sudo agentbox setup
-# or
-sudo agentbox regenerate && sudo systemctl restart agentbox-web.service
 ```
 
-An owner who reaches the Control Room only over the network logs in at the Host, over SSH or
-its console, to run them. Meanwhile the earlier Release's firewalld rules stay, and the Orca
-and SSH ports keep working, since their units change only at the next `regenerate`. There is
-no compatibility shim: Agent Box is alpha, and this break is accepted. The Release's notes say
-so too.
+`sudo agentbox regenerate && sudo systemctl restart agentbox-web.service` brings the Own table
+back too, but not the command helper's socket, so the Control Room would run no command
+(`helper_unavailable`); a Control Room port below 1024 is refused by setup, which asks for
+one of 1024 or higher. An owner who reaches the Control Room only over the network logs in at the
+Host, over SSH or its console, to run it. Meanwhile the earlier Release's firewalld rules stay,
+and the Orca and SSH ports keep working, since their units change only at the next
+`regenerate`. There is no compatibility shim: Agent Box is alpha, and this break is accepted.
+The Release's notes say so too.
 
 `rpm/upgrade-test.sh` checks all of this in CI: it updates an older Release on a Host in use to
 the RPM of the pull request, reinstalls it and removes it.

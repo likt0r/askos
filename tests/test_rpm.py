@@ -157,7 +157,8 @@ class PackageTest(unittest.TestCase):
     def test_the_shipped_units_pass_systemd_analyze_verify(self):
         names = sorted(name for name in os.listdir(UNITS) if name != "agentbox-journal.conf")
         r = subprocess.run(["systemd-analyze", "verify", *(os.path.join(UNITS, n) for n in names)],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "LC_ALL": "C"})
         # where the package is not installed (CI) its programs are missing; that alone is no fault
         # of the unit, and complaints about the machine's other units are not ours
         problems = [line for line in r.stderr.splitlines()
@@ -244,7 +245,10 @@ class PackageTest(unittest.TestCase):
                      f"After=network-online.target {host_units.COMMAND_HELPER_SOCKET}",
                      f"Wants=network-online.target {host_units.COMMAND_HELPER_SOCKET}"):
             self.assertIn(line, web)
-        self.assertNotIn("Requires=", "\n".join(web))
+        # the command helper is only wanted (without it the Control Room serves and says
+        # helper_unavailable); the Own table is required (agentbox-ports.service, see above)
+        self.assertEqual([line for line in web if line.startswith("Requires=")],
+                         [f"Requires={host_units.PORTS}"])
         self.assertFalse(os.path.exists(os.path.join(RPM, "agentbox-web.sudoers")))
         self.assertNotIn("sudoers", self.spec)
         self.assertNotIn("visudo", self.spec + read("rpm", "agentbox-package"))
