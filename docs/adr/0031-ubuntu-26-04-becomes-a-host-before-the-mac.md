@@ -40,7 +40,7 @@ The gaps found:
 - **On Ubuntu, Builds run only in build VMs.** This amends [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md):
   - On Ubuntu setup never writes `build_vm=false`.
   - On an unfit Host, Builds fail with `build_vm_no_kvm` or `build_vm_memory`.
-  - `agentbox set-settings build_vm=false` refuses there, also as root on the CLI, with a new stable code ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)).
+  - `agentbox set-settings build_vm=false` refuses there, also as root on the CLI, with the stable code `build_vm_required` ([ADR 0012](0012-the-server-speaks-english-with-stable-codes.md)).
 
 ## Follows from it, or proposed
 

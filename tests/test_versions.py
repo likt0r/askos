@@ -392,8 +392,11 @@ class CheckTest(VersionsTest):
         self.assertEqual(code, 0, err)
         self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
         self.forget_calls()
+        self.assertFalse(os.path.exists(self.path(VERSIONS)))
         code, out, err = self.run_agentbox("check-versions", "--json")
         self.assertEqual((code, out), (1, ""), err)
+        self.assertFalse(os.path.exists(self.path(VERSIONS)))     # it failed first: nothing fetched, nothing saved
+        self.assertEqual([c for c in self.calls() if c["cmd"] in ("skopeo", "podman")], [])
         self.assertEqual(json.loads(err.strip().splitlines()[-1])["error"], "build_vm_required")
         self.assertEqual([c for c in self.podman("run") if "dnf" in c["argv"]], [])
 

@@ -2157,7 +2157,8 @@ capabilities) and does the Host steps, in this order
     Builds will fail for that reason, since Builds run only in build VMs on Ubuntu. Any other
     Host keeps the built-in default, on, and setup changes nothing. A stored value is never
     changed; a stored off is a warning on every run (see [Settings](#settings)), on Ubuntu that
-    Builds fail until it is on, with the command that turns it on. Before `regenerate`, which
+    Builds fail until it is on, with the command that turns it on; on Ubuntu a stored on on a
+    Host without what build VMs need is warned about as well. Before `regenerate`, which
     removes the build VMs' network while it is off.
 13. **Certificate and password** of the Control Room: the certificate unless there is one; the
     password, a new one only with `--new-password` (see below).

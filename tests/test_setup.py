@@ -906,6 +906,17 @@ class BuildVmStepTest(SetupTest):
         self.assertIn("build_vm is off, as stored: Builds fail until it is on (sudo agentbox set-settings "
                       "build_vm=true): on Ubuntu Builds run only in build VMs", json.loads(out)["warnings"])
 
+    def test_on_ubuntu_a_stored_on_on_an_unfit_host_is_warned_about(self):
+        self.ubuntu()
+        os.remove(self.path("dev/kvm"))
+        os.makedirs(self.path("etc/agentbox"), exist_ok=True)
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": True}))
+        first = not os.path.exists(self.path("etc/agentbox/host.json"))
+        out = self.ok(*(["--password-file", self.password_file] if first else []), "--json")
+        self.assertEqual(self.stored(), {"build_vm": True})
+        self.assertIn("Builds will fail: the Host has no KVM (/dev/kvm); on Ubuntu Builds run only in build VMs",
+                      json.loads(out)["warnings"])
+
     def test_a_stored_value_is_never_changed(self):
         os.remove(self.path("dev/kvm"))         # a Host that could not run them keeps an owner's on, too
         for stored, warned in ((True, []), (False, ["build_vm is off, as stored: Builds run as root on the Host "

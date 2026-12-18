@@ -495,7 +495,7 @@ def build_vms(warn):
     other keeps the built-in default, on, and changes nothing. On Ubuntu Builds run only in
     build VMs (ADR 0031), so nothing is ever written there: an unfit Host is warned about, and
     a stored off is a warning that Builds fail until it is on. A stored value is never changed;
-    a stored off is a warning on every run."""
+    a stored off is a warning on every run, and on Ubuntu so is a stored on on an unfit Host."""
     stored = settings.stored()
     ubuntu = paths.DISTRIBUTION == "ubuntu"
     if "build_vm" in stored:
@@ -506,6 +506,8 @@ def build_vms(warn):
             else:
                 warn("build_vm is off, as stored: Builds run as root on the Host (sudo agentbox set-settings "
                      "build_vm=true runs them in build VMs)")
+        elif ubuntu and (why := build_vm_run.host_unfit()):
+            warn(f"Builds will fail: {why}; on Ubuntu Builds run only in build VMs")
         return []
     why = build_vm_run.host_unfit()
     if why is None:
