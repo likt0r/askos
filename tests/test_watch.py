@@ -69,7 +69,7 @@ class WatchTest(unittest.TestCase):
         self.addCleanup(self.remove_dir)
         self.root = os.path.join(self.dir, "root")
         for sub in ("var/lib/agentbox/vms", "var/lib/agentbox/images", "var/lib/agentbox/builds",
-                    "etc/agentbox/secrets", "etc/systemd/system"):
+                    "etc/systemd/system"):
             os.makedirs(self.path(sub))
         for build in ("20261020", "20261101-120000"):
             open(self.path(f"var/lib/agentbox/images/base-{build}.qcow2"), "w").close()

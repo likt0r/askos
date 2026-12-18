@@ -9,6 +9,7 @@ Run from the repo root: python3 -m unittest discover -s tests
 import grp
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -276,15 +277,15 @@ class RegenerateTest(RegistryTest):
                          ("--features", "acpi=on,apic=on"), ("--osinfo", "linux2024"), ("--boot", "hd"),
                          ("--sysinfo", "type=fwcfg,entry0.name=opt/agentbox/context,entry0=priv,"
                                        "entry1.name=opt/agentbox/orca_port,entry1=6802,"
-                                       "entry2.name=opt/agentbox/claude_placeholder,"
-                                       f"entry2.file={self.path('etc/agentbox/secrets/claude-placeholder-priv')},"
-                                       "entry3.name=opt/agentbox/pairing_address,entry3=192.0.2.8,"
-                                       "entry4.name=opt/agentbox/env,"
-                                       f"entry4.file={self.path('var/lib/agentbox/vm-env/priv.env')},"
-                                       "entry5.name=opt/agentbox/ssh,"
-                                       f"entry5.file={self.path('var/lib/agentbox/vm-ssh/priv.ssh')},"
-                                       "entry6.name=opt/agentbox/secrets,"
-                                       f"entry6.file={self.path('etc/agentbox/secrets/env-priv')}"),
+                                        "entry2.name=opt/agentbox/claude_placeholder,"
+                                        f"entry2.file={self.path('var/lib/agentbox/vm-claude/priv.placeholder')},"
+                                        "entry3.name=opt/agentbox/pairing_address,entry3=192.0.2.8,"
+                                        "entry4.name=opt/agentbox/env,"
+                                        f"entry4.file={self.path('var/lib/agentbox/vm-env/priv.env')},"
+                                        "entry5.name=opt/agentbox/ssh,"
+                                        f"entry5.file={self.path('var/lib/agentbox/vm-ssh/priv.ssh')},"
+                                        "entry6.name=opt/agentbox/secrets,"
+                                        f"entry6.file={self.path('var/lib/agentbox/vm-secrets/priv.secrets')}"),
                          ("--network", "network=agentbox-priv,mac=52:54:00:77:02:02,model=virtio"),
                          ("--channel", "unix,target.type=virtio,target.name=org.qemu.guest_agent.0")]:
             with self.subTest(opt=opt):
@@ -316,20 +317,35 @@ class RegenerateTest(RegistryTest):
         placeholder = self.read("etc/agentbox/claude/placeholder-priv")
         self.assertRegex(placeholder, r"^agentbox-claude-[A-Za-z0-9_-]{43}\n$")
         self.assertEqual(self.mode("etc/agentbox/claude/placeholder-priv"), 0o400)
-        self.assertEqual(self.read("etc/agentbox/secrets/claude-placeholder-priv"), placeholder)
-        self.assertEqual(self.mode("etc/agentbox/secrets/claude-placeholder-priv"), 0o640)
+        self.assertEqual(self.read("var/lib/agentbox/vm-claude/priv.placeholder"), placeholder)
+        self.assertEqual(self.mode("var/lib/agentbox/vm-claude/priv.placeholder"), 0o640)
+        self.assertEqual(self.mode("var/lib/agentbox/vm-claude"), 0o750)
         self.assertNotEqual(self.read("etc/agentbox/claude/placeholder-work"), placeholder)
         self.assertEqual(self.mode("var/lib/agentbox/observer-priv"), 0o700)
+
+    def test_every_fw_cfg_file_the_domain_names_lies_under_var_lib(self):
+        """libvirt's AppArmor confinement of a VM's QEMU on Ubuntu refuses it any file under /etc
+        (ADR 0031): every file the domain passes in lies under /var/lib/agentbox."""
+        self.run_agentbox("regenerate")
+        for vm in ("work", "priv"):
+            sysinfo = self.virt_install(vm)
+            sysinfo = sysinfo[sysinfo.index("--sysinfo") + 1]
+            files = [part.split("=", 1)[1] for part in sysinfo.split(",") if re.fullmatch(r"entry\d+\.file=.+", part)]
+            self.assertEqual(sorted(os.path.basename(f) for f in files),
+                             [f"{vm}.env", f"{vm}.placeholder", f"{vm}.secrets", f"{vm}.ssh"], vm)
+            for f in files:
+                self.assertTrue(f.startswith(self.path("var/lib/agentbox") + "/"), f)
+                self.assertEqual(self.mode(os.path.relpath(f, self.root)), 0o640, f)
 
     def test_the_placeholder_is_made_once_and_kept(self):
         self.run_agentbox("regenerate")
         placeholder = self.read("etc/agentbox/claude/placeholder-priv")
         # the copy QEMU reads is written again from the kept one
-        self.write("etc/agentbox/secrets/claude-placeholder-priv", "none\n", mode=0o600)
+        self.write("var/lib/agentbox/vm-claude/priv.placeholder", "none\n", mode=0o600)
         self.assertEqual(self.json("regenerate")["vms"]["priv"], ["claude"])
         self.assertEqual(self.read("etc/agentbox/claude/placeholder-priv"), placeholder)
-        self.assertEqual(self.read("etc/agentbox/secrets/claude-placeholder-priv"), placeholder)
-        self.assertEqual(self.mode("etc/agentbox/secrets/claude-placeholder-priv"), 0o640)
+        self.assertEqual(self.read("var/lib/agentbox/vm-claude/priv.placeholder"), placeholder)
+        self.assertEqual(self.mode("var/lib/agentbox/vm-claude/priv.placeholder"), 0o640)
 
     def test_claude_files_get_their_mode_again_and_keep_their_content(self):
         self.run_agentbox("regenerate")
@@ -351,7 +367,7 @@ class RegenerateTest(RegistryTest):
         self.run_agentbox("regenerate")
         self.assertEqual(self.read("var/lib/agentbox/vms/priv-data.qcow2"), '{"mine": true}')
         self.assertEqual(self.read("etc/agentbox/claude/token-priv"), "sk-ant-x\n")
-        self.assertNotIn("sk-ant-x", self.read("etc/agentbox/secrets/claude-placeholder-priv"))
+        self.assertNotIn("sk-ant-x", self.read("var/lib/agentbox/vm-claude/priv.placeholder"))
         self.assertNotIn(self.path("var/lib/agentbox/vms/priv-data.qcow2"),
                          [c["argv"][-2] for c in self.calls("qemu-img") if c["argv"][0] == "create"])
 
@@ -646,6 +662,39 @@ class RegenerateTest(RegistryTest):
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}})
         os.remove(os.path.join(self.dir, "domains.json"))
         self.assertEqual(self.json("regenerate")["vms"]["priv"], ["domain"])
+
+    def test_a_domain_naming_its_fw_cfg_files_elsewhere_is_defined_again_once(self):
+        """An update runs no regenerate. A domain that a Release defined with the file of the
+        secrets and the placeholder's copy in another directory stays as it is until the next
+        regenerate, which defines the VM again once with the files where this Release keeps
+        them (a paused VM only once its Pause ended), and then never again."""
+        sys.path.insert(0, REPO)
+        from agentbox import footprint
+        self.run_agentbox("regenerate")
+        self.assertEqual(self.run_agentbox("pause", "priv")[0], 0)
+        for vm in ("work", "priv"):
+            saved = f"var/lib/agentbox/domains/{vm}.xml"
+            elsewhere = self.read(saved)
+            for fn in (footprint.claude_placeholder_fw_cfg_file, footprint.vm_secrets_file):
+                self.assertIn(fn(vm), elsewhere)
+                elsewhere = elsewhere.replace(fn(vm), "/elsewhere/" + os.path.basename(fn(vm)))
+            self.write(saved, elsewhere, 0o600)
+        self.forget_calls()
+        self.assertEqual(self.json("regenerate")["vms"], {"work": ["domain"], "priv": ["domain-postponed"]})
+        [defined] = self.calls("define")
+        self.assertEqual(defined["dom"], "agentbox-work")
+        for fn in (footprint.claude_placeholder_fw_cfg_file, footprint.vm_secrets_file):
+            self.assertIn(fn("work"), defined["xml"])
+        self.assertNotIn("/elsewhere/", defined["xml"])
+        self.forget_calls()
+        self.assertEqual(self.run_agentbox("start", "priv")[0], 0)
+        self.assertEqual(self.json("regenerate")["vms"], {"work": [], "priv": ["domain"]})
+        [defined] = self.calls("define")
+        self.assertEqual(defined["dom"], "agentbox-priv")
+        self.assertIn(footprint.vm_secrets_file("priv"), defined["xml"])
+        self.forget_calls()
+        self.assertEqual(self.json("regenerate")["vms"], {"work": [], "priv": []})
+        self.assertEqual(self.calls("define"), [])
 
     def test_long_name_gets_a_numbered_bridge(self):
         vm_records.write(self.root, record("research-project", 3))

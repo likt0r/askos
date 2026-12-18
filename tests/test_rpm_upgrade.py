@@ -63,7 +63,7 @@ class GeneratedUnitsTest(unittest.TestCase):
     def test_removal_takes_every_unit_regenerate_writes_and_none_of_the_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = os.path.join(tmp, "root")
-            for sub in ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/agentbox/secrets", "etc/systemd/system"):
+            for sub in ("var/lib/agentbox/vms", "etc/agentbox/github", "etc/systemd/system"):
                 os.makedirs(os.path.join(root, sub))
             os.makedirs(os.path.join(tmp, "bin"))
             for name, program in (("virsh", "fake_virsh.py"), ("virt-install", "fake_virt_install.py"),

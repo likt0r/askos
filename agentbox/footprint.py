@@ -80,9 +80,12 @@ def claude_placeholder_file(name):
     return os.path.join(CLAUDE_DIR, f"placeholder-{name}")
 
 
+# The files QEMU reads for a VM (its fw_cfg entries) lie under the state, one directory for
+# each: libvirt confines a VM's QEMU with AppArmor on Ubuntu, and the helper that writes the
+# profile lets it read no file under /etc (ADR 0031).
 def claude_placeholder_fw_cfg_file(name):
     """The placeholder again, as QEMU passes it into the VM (fw_cfg opt/agentbox/claude_placeholder)."""
-    return os.path.join(host_paths.CONF, "secrets", f"claude-placeholder-{name}")
+    return os.path.join(host_paths.STATE, "vm-claude", f"{name}.placeholder")
 
 
 def vm_env_file(name):
@@ -91,13 +94,14 @@ def vm_env_file(name):
 
 
 def vm_secrets_file(name):
-    """The values of the VM's secrets, the only place they are kept, beside its Claude placeholder;
-    QEMU passes the file in as it is (fw_cfg opt/agentbox/secrets)."""
-    return os.path.join(host_paths.CONF, "secrets", f"env-{name}")
+    """The values of the VM's secrets, the only place they are kept; QEMU passes the file in as
+    it is (fw_cfg opt/agentbox/secrets)."""
+    return os.path.join(host_paths.STATE, "vm-secrets", f"{name}.secrets")
 
 
 def ssh_host_key_file(name):
-    """The VM's SSH host key, made once by the Host (ADR 0020)."""
+    """The VM's SSH host key, made once by the Host (ADR 0020): the one file QEMU reads for a
+    VM under /etc."""
     return os.path.join(host_paths.CONF, "secrets", f"ssh-host-key-{name}")
 
 

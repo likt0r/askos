@@ -521,7 +521,7 @@ password). The VM gets it like a VM variable, from its next start or Restart, bu
 never shows or logs the value: it is read from stdin (typed without echo on a terminal, or
 piped in), never from an argument, so it stays out of shell history and `ps`; `describe`,
 `agentbox env`, the Control Room and Activity name the secret only. The record holds the
-names, the values live only in `/etc/agentbox/secrets/env-<name>`.
+names, the values live only in `/var/lib/agentbox/vm-secrets/<name>.secrets`.
 `agentbox unset-secret <name> NAME` removes one. Secrets follow the name rules of VM variables,
 the 64 count both together, and no name is both a VM variable and a secret. The Control Room
 lists them as `••••` in the VM's Configuration tab and can set, replace or remove one, never read it
