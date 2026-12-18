@@ -2157,6 +2157,8 @@ capabilities) and does the Host steps, in this order
     setup does not need is removed from the firewall and zone its item names, then `ports.nft`
     is written for the recorded Host setup alone and loaded, and last the noted file is
     cleared. So on a switch to Local-only no port listens on every address without its rules.
+    A Host firewall the Adapter cannot read keeps its noted openings for a later run, but the
+    table still goes back to the recorded Host setup.
     A run that stops before leaves them in place, and running setup again takes back what the
     Host setup it finds recorded does not need: the old rules after a switch, or the new home
     network's after a run that stopped before writing it. A rule `agentbox setup` did not add
@@ -2609,17 +2611,19 @@ laptops.
 ### What no test covers
 
 - **The real Host firewall only in CI.** The normal suite round-trips the Own table through a
-  real `nft` in an unprivileged namespace. A separate CI job sends real packets through real
-  firewalld and ufw on Ubuntu's packages, also with the Own table removed. No test checks
-  Fedora's firewalld version, nor that starting, restarting or reloading firewalld leaves the
-  table: that is a manual check on a Fedora Host.
-- **No test runs a VM.**
- The tests run the real CLI, proxy, token service, Anthropic route and Control Room
+  real `nft` in an unprivileged namespace. A separate CI job on GitHub's Ubuntu runner loads it
+  through the shipped `agentbox-ports.service` and sends real packets from a home-network and
+  an outside network namespace, over IPv4 and IPv6, with no Host firewall, with firewalld and
+  with ufw from Ubuntu's packages, also with the Own table removed. No test checks Fedora's
+  firewalld version, nor that starting, restarting or reloading firewalld leaves the table:
+  that is a manual check on a Fedora Host.
+- **No test runs a VM.** The tests run the real CLI, proxy, token service, Anthropic route and Control Room
   against fake external programs (`virsh`, `virt-install`, `qemu-img`, `podman`, `firewall-cmd`,
   `systemctl`, `curl` for GitHub and Anthropic) and a local TLS server standing in for
   `api.anthropic.com`, and CI installs and updates the RPM in a Fedora
   container ([CONTRIBUTING.md](CONTRIBUTING.md)). No test boots a VM (fw_cfg, the guest agent,
-  the Safeguards at work), runs a Build with podman
+  the Safeguards at work), loads the VM networks' nftables rules into a kernel (that a VM
+  reaches nothing but the resolver, the proxy and the token service), runs a Build with podman
   and bootc-image-builder (that `--build-container` makes the pristine fedora-bootc osbuild's
   buildroot, and what bootc still runs from the Image, is known from their source and
   documentation, not from a test), asks quay.io or pulls by digest (a fake plays quay.io's tag API), downloads the build VMs'
