@@ -1,6 +1,6 @@
 # Ubuntu 26.04 LTS becomes a Host, before the Mac
 
-Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in the tickets of #311. Three of them await the owner's confirmation: the group of QEMU's files on Ubuntu, Fedora's keys in the `.deb`, and the manual test of the whole Host. Nothing is implemented; the steps are tracked in #311.
+Status: The decision ("Decided by the owner") was accepted by the owner on 2026-12-17 and 2026-12-18. The proposals ("Follows from it, or proposed") are open to refinement in the tickets of #311. The owner confirmed three of them on 2026-12-18: the group of QEMU's files on Ubuntu, Fedora's keys in the `.deb`, and the manual test of the whole Host. Nothing is implemented; the steps are tracked in #311.
 
 ## Context
 
@@ -54,7 +54,7 @@ The gaps found:
 
 ### Proposed
 
-The tickets of #311 may refine these. Points marked "awaiting the owner's confirmation" are not decided.
+The tickets of #311 may refine these. Points marked "confirmed by the owner" are decided.
 
 - **The update that moves the VM secrets** (#312). Under the alpha rule no code knows the old paths.
   - After the update, the VMs get no secret values until the owner sets them again.
@@ -71,20 +71,20 @@ The tickets of #311 may refine these. Points marked "awaiting the owner's confir
   - QEMU's user is `libvirt-qemu` on Ubuntu.
   - QEMU's group splits in two:
     - **QEMU's own group** owns a VM's System disk (`lifecycle.py`). It is `qemu` on Fedora and `kvm` on Ubuntu, as libvirt's dynamic ownership sets it.
-    - **The group that reads QEMU's files** owns the fw_cfg files (`generate.fw_cfg_file`), the SSH host key as today, and a build VM's run directory and virtiofsd socket (`build_vm_run.py`). It must have no member but QEMU's user. It is `qemu` on Fedora. On Ubuntu `kvm` does not qualify, since people join it to use `/dev/kvm`. Proposed, awaiting the owner's confirmation: a group of Agent Box's own with `libvirt-qemu` as its only member, made by a sysusers file only the `.deb` ships (a shared file would create a `libvirt-qemu` user on Fedora). Setup warns when the group has another member, or a user has it as primary group.
+    - **The group that reads QEMU's files** owns the fw_cfg files (`generate.fw_cfg_file`), the SSH host key, and a build VM's run directory and virtiofsd socket (`build_vm_run.py`). It must have no member but QEMU's user. It is `qemu` on Fedora. On Ubuntu `kvm` does not qualify, since people join it to use `/dev/kvm`. Confirmed by the owner on 2026-12-18: a group of Agent Box's own with `libvirt-qemu` as its only member, made by a sysusers file only the `.deb` ships (a shared file would create a `libvirt-qemu` user on Fedora). Setup warns when the group has another member, or a user has it as primary group.
   - On Ubuntu, setup warns and `host_warnings` carries a code of its own when libvirt does not confine QEMU with AppArmor: the AppArmor module is not enabled (`/sys/module/apparmor/parameters/enabled`), or libvirt's security model is not `apparmor` (`virsh capabilities`, `<secmodel><model>`). One shared group cannot separate one VM's QEMU from another's; only AppArmor does there (#313).
   - Fedora's keys come from `distribution-gpg-keys`. The reboot check reads `/var/run/reboot-required` and its `.pkgs`, and the install hint says `apt install`.
-- **libvirt-guests through a systemd drop-in** on every Host, if `libvirt-guests.sh` takes its settings from the environment on both distributions. Otherwise Fedora keeps the file it has today, and on Ubuntu, where `/etc/default/libvirt-guests` is a dpkg conffile of the libvirt package that Agent Box never edits, the owner decides (#313).
+- **libvirt-guests through a systemd drop-in** on every Host, if `libvirt-guests.sh` takes its settings from the environment on both distributions. Otherwise Fedora keeps writing `/etc/sysconfig/libvirt-guests`, and on Ubuntu, where `/etc/default/libvirt-guests` is a dpkg conffile of the libvirt package that Agent Box never edits, the owner decides (#313).
 - **AppArmor for the build VMs' virtiofsd sockets** (#314), in this order of preference:
   1. none, if Ubuntu 26.04's `virt-aa-helper` already adds a domain's virtiofs `<source socket>` to that domain's own profile. Upstream it adds filesystem sources only for path-driver filesystems, so this is likely not the case;
   2. otherwise a static AppArmor seclabel for the build VMs only, with a profile of Agent Box's own that includes libvirt's abstraction and adds the paths a build VM needs (its disks, run directory and socket);
   3. otherwise the narrowest path rule in a file of Agent Box's own that libvirt's abstraction includes (`abstractions/libvirt-qemu.d/`, which upstream libvirt includes; checked for 26.04 in #314).
 
   The `local/` files belong to the owner and the libvirt package.
-- **Fedora's keys in the `.deb`**, awaiting the owner's confirmation: the `.deb` carries Fedora's release keys itself, so a Release that moves `fedora-bootc` to a newer Fedora release does not wait for Ubuntu's `distribution-gpg-keys`.
+- **Fedora's keys in the `.deb`**, confirmed by the owner on 2026-12-18: the `.deb` carries Fedora's release keys itself, so a Release that moves `fedora-bootc` to a newer Fedora release does not wait for Ubuntu's `distribution-gpg-keys`.
 - **The Control Room UI tarball as a release asset.** CI builds the UI once from the lockfile ([ADR 0011](0011-the-control-room-ui-is-built-in-ci.md)) and both packages take the same tarball, which the release carries too.
 - **CI builds and tests the `.deb`** on every pull request, in `ubuntu:26.04` containers, with an install test and an update and removal test like the RPM's (#317).
-- **A test of the whole Host on Ubuntu 26.04** (#318): a script that repeats the install of 2026-12-17 with the package alone. Proposed, awaiting the owner's confirmation: a documented manual check before each Release. A full Build needs more disk than a GitHub-hosted runner has (#320).
+- **A test of the whole Host on Ubuntu 26.04** (#318): a script that repeats the install of 2026-12-17 with the package alone. Confirmed by the owner on 2026-12-18: a documented manual check before each Release. A full Build needs more disk than a GitHub-hosted runner has (#320), which stays open for now.
 - **ufw and the build network** (#316): openings for DHCP and DNS on the bridge `aboxbuild`, and `ufw route allow in on aboxbuild` for its NAT egress. The build network's own chains still decide what a build VM reaches. Also the drop-in for `nftables.service` that ADR 0030 proposes.
 
 ## Trade-offs
