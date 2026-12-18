@@ -172,11 +172,6 @@ def _fingerprint():
     return r.stdout.strip().partition("=")[2] or None
 
 
-# Host setups and Adapter openings a run must keep until its last step. The module owns the
-# file's current and legacy formats; setup owns the transaction around it.
-NOTED = host_firewall.NOTED
-
-
 def _noted_setup(setup):
     if setup is None:
         return None
