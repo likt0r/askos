@@ -983,6 +983,21 @@ class BuildNetworkFirewallTest(SetupTest):
         # the VM bridges' openings are not the build network's and stay
         self.assertEqual(len([rule for rule in self.ufw_rules() if "abox-+" in rule]), 6)
 
+    def test_a_take_back_ufw_refuses_says_so_and_keeps_them_noted(self):
+        self.scenario(ufw_active=True)
+        self.ok("--password-file", self.password_file)
+        self.scenario(ufw_active=True, ufw_delete_error=True)
+        code, _, err = self.run_agentbox("set-settings", "build_vm=false")
+        self.assertEqual(code, 0, err)
+        self.assertIn("agentbox: the build network's ufw openings were not taken back: ", err)
+        self.assertIn("the next regenerate tries again", err)
+        self.assertNotIn("was not removed", err)
+        # still noted, so the next run takes them back
+        self.assertEqual([shlex.split(o["rule"]) for o in self.noted_build()], self.expected())
+        self.scenario(ufw_active=True)
+        self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+        self.assertEqual((self.build_rules(), self.noted_build()), ([], []))
+
     def test_without_an_active_ufw_nothing_is_opened_or_noted(self):
         self.ok("--password-file", self.password_file)
         self.assertEqual(self.build_rules(), [])

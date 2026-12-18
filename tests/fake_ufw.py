@@ -7,6 +7,7 @@ scenario.json:
   ufw_active       whether `ufw status` starts active (default false)
   ufw_rules        initial rules, as shlex-joined strings beginning with "allow" or "route allow"
   ufw_status_error make `ufw status` fail
+  ufw_delete_error make every delete fail
   ufw_status_raw   print this status verbatim instead of rendering the rules
 
 Only the status, allow, route allow and their delete forms that agentbox.host_firewall uses are
@@ -102,6 +103,9 @@ with open(os.path.join(DIR, "ufw.lock"), "a") as lock:
         sys.exit(1)
     rule = shlex.join(["route", *words] if routed else words)
     if deleting:
+        if scenario.get("ufw_delete_error"):
+            print("ERROR: Could not delete rule", file=sys.stderr)
+            sys.exit(1)
         if rule not in state["rules"]:
             print("Could not delete non-existent rule")       # as ufw says it: exit 0
             sys.exit(0)

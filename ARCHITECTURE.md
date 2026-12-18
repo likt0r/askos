@@ -2557,7 +2557,9 @@ laptops.
   so these end only once the tables are back and fail when a load fails. That narrows the
   window to the moment between the stock command and the drop-in's, without closing it: a
   connection opened in that moment stays accepted as established too, and a build VM may open
-  new ones anywhere ([Network](#network)).
+  new ones anywhere ([Network](#network)). The same flush removes ufw's and libvirt's rules,
+  which the drop-in does not load again: that conflict is between the owner's configuration and
+  their firewall.
 - **The Control Room is one password away from every VM.** A session can do what the Control
   Room offers: reveal Pairing codes, open the web, allow destinations without strong Signals,
   replace credentials, start a Build and reset a VM onto it, delete a VM with its Data disk,

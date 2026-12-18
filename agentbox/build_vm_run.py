@@ -88,6 +88,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -285,10 +286,16 @@ def _same_set(found, wanted):
     """Whether the set rule `found` (as nft lists it, which may merge adjacent ranges) is the
     rule `wanted`, its set holding exactly the same addresses: no fewer (a drop that lets some
     through) and no more (an accept that lets more in)."""
-    head, _, rest = found.partition("{")
-    elements, _, tail = rest.partition("}")
     w_head, _, w_rest = wanted.partition("{")
     w_elements, _, w_tail = w_rest.partition("}")
+    if "{" in found:
+        head, _, rest = found.partition("{")
+        elements, _, tail = rest.partition("}")
+    else:       # a set of one element, as nft lists it: `ip daddr 0.0.0.0/0 drop`
+        head, tail = w_head.strip(), w_tail.strip()
+        if not (found.startswith(head + " ") and found.endswith(" " + tail)):
+            return False
+        elements = found[len(head):len(found) - len(tail)]
     if head.strip() != w_head.strip() or tail.strip() != w_tail.strip():
         return False
     try:
@@ -403,7 +410,11 @@ def remove_network():
                 if r.returncode != 0:
                     raise Fail(f"cannot remove the network {NETWORK}: {programs.summary(r)}", error="action_failed")
                 removed = True
-        host_firewall.take_back_build()
+        try:
+            host_firewall.take_back_build()
+        except Fail as f:       # still noted: the next apply takes them back
+            print(f"agentbox: the build network's ufw openings were not taken back: {f.message}; "
+                  "the next regenerate tries again", file=sys.stderr)
         return removed
 
 

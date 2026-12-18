@@ -773,6 +773,13 @@ class NetworkTest(BuildVmTest):
         for network in blocked:
             self.assertFalse(network.is_global and not network.is_multicast, network)
 
+    def test_the_check_reads_a_set_of_one_element_nft_lists_without_braces(self):
+        forward = KERNEL["forward"]
+        start, end = forward.index("ip daddr {"), forward.index(" drop\n", forward.index("ip daddr {"))
+        listings = {**KERNEL, "forward": forward[:start] + "ip daddr 0.0.0.0/0" + forward[end:]}
+        self.assertIsNone(build_vm_run.rules_problem(listings, home_network="0.0.0.0/0"))
+        self.assertIsNotNone(build_vm_run.rules_problem(listings))
+
     def test_the_build_networks_drops_cover_the_home_network_of_the_host_setup(self):
         def blocked(home):
             rules = generate.nft_rules([], home_network=home).splitlines()
@@ -870,7 +877,8 @@ class NetworkTest(BuildVmTest):
         blocked ranges: a real nft loads each, and the check finds exactly the build network's
         drops, the home network among them. Not in the claims: it skips itself where
         unprivileged namespaces are not allowed."""
-        for home in ("81.2.3.0/24", "192.168.1.0/24", "192.0.0.0/16"):
+        # 0.0.0.0/0, a set of one element, nft lists without braces
+        for home in ("81.2.3.0/24", "192.168.1.0/24", "192.0.0.0/16", "0.0.0.0/0"):
             with self.subTest(home=home):
                 rules = os.path.join(self.dir, "rules.nft")
                 with open(rules, "w") as f:
