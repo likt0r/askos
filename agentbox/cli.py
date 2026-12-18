@@ -55,8 +55,9 @@ USAGE = "\n".join([HEADER, *(line for name in ORDER for line in DECLARATIONS[nam
 CONTROL_ROOM_USER = "agentbox-web"
 GLOBAL_OPTIONS = {"actor": True}
 # The commands the backend runs, and no others (tests/test_control_room_commands.py checks that it
-# calls exactly these, and that the helper's list holds them). Never --force: what lifts strong Signals, stores an Allowlist entry while the
-# Watchlist cannot be read or replaces a Host setup is the CLI's at the Host (ADR 0009).
+# calls exactly these, and that the helper's list holds them). Never --force: what lifts strong
+# Signals, stores an Allowlist entry while the Watchlist cannot be read or replaces a Host setup is
+# the CLI's at the Host (ADR 0009).
 def control_room_commands():
     """The commands declared for the Control Room."""
     return frozenset(name for name, declaration in DECLARATIONS.items() if declaration.control_room)

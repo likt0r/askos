@@ -14,10 +14,10 @@ command's output arrives, then one last line, {"exit": n}, {"error": "<code>"} o
 Before anything runs it checks, in this order: the peer's UID (SO_PEERCRED: agentbox-web's,
 never a PID), the request's size and the deadline for reading it, the argv's shape, that
 argv[0] is one of the Control Room's commands (COMMANDS, a list of its own: it imports no part of
-the CLI; tests/test_command_helper.py holds it equal to cli.control_room_commands()) and that no
---force is in it. A refusal is answered with its code and nothing runs. agentbox then makes its
-own full check (cli.check_control_room), for which the helper sets SUDO_USER, SUDO_UID and
-SUDO_GID to agentbox-web's, as sudo did.
+the CLI; tests/test_control_room_commands.py holds it equal to cli.control_room_commands()) and
+that no --force is in it. A refusal is answered with its code and nothing runs. agentbox then
+makes its own full check (cli.check_control_room), for which the helper sets SUDO_USER, SUDO_UID
+and SUDO_GID to agentbox-web's.
 
 Each command runs as `/usr/bin/agentbox <argv>` in a session of its own, cwd /, umask 022, no
 inherited descriptor, an environment built here from nothing (child_environment), stdin from a
@@ -146,7 +146,7 @@ COMMANDS = {
 
 CONTROL_ROOM_USER = "agentbox-web"
 VERSION = 1
-# what sudo's secure_path gave the CLI on Fedora
+# the system's programs, root's first (Fedora's secure_path)
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 MAX_ARGS = 512
 
@@ -225,7 +225,7 @@ def stdin_file(data):
 def child_environment(caller):
     """The whole environment of a child: nothing from a request or the helper's own environment,
     but with the test seams AGENTBOX_ROOT and the helper's PATH (the fakes). caller: (name, uid,
-    gid) of agentbox-web, which agentbox reads where sudo named its caller."""
+    gid) of agentbox-web, which agentbox reads as the user who ran sudo."""
     name, uid, gid = caller
     env = {"PATH": PATH, "HOME": "/root", "LOGNAME": "root", "USER": "root", "LANG": "C.UTF-8",
            "TMPDIR": paths.COMMAND_TMP, "SUDO_USER": name, "SUDO_UID": str(uid), "SUDO_GID": str(gid)}
@@ -407,7 +407,7 @@ class Run:
         self.kind = COMMANDS[argv[0]]
         self.send_lock, self.client_gone = threading.Lock(), False
         self.reap_lock, self.reaped, self.exited = threading.Lock(), False, threading.Event()
-        self.code, self.timed_out, self.process = None, False, None
+        self.code, self.timed_out, self.terminating, self.process = None, False, False, None
 
     def send(self, obj):
         """One answer line; False once the client is gone or took none within WRITE_SECONDS.
@@ -436,6 +436,7 @@ class Run:
                     pass
 
     def terminate(self):
+        self.terminating = True
         self.kill(signal.SIGTERM)
         timer = threading.Timer(KILL_SECONDS, self.kill, (signal.SIGKILL,))
         timer.daemon = True
@@ -445,6 +446,13 @@ class Run:
         """Until the child exits; then it is reaped and its exit noted (128+n for signal n)."""
         os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT)
         with self.reap_lock:
+            if self.terminating:
+                # what of its group outlived the TERM goes now: the unreaped child still holds the
+                # group's ID, which the KILL timer may no longer use once it is reaped
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             code = self.process.wait()
             self.reaped = True
         self.code = code if code >= 0 else 128 - code
@@ -465,7 +473,8 @@ class Run:
             stdin = stdin_fd = stdin_file(self.stdin.encode("utf-8"))
         try:
             if self.kind == CHANGE:
-                files = [OutputFile(), OutputFile()]
+                for _ in range(2):
+                    files.append(OutputFile())
                 out, err = files[0].child, files[1].child
             else:
                 out = err = subprocess.PIPE
@@ -493,7 +502,9 @@ class Run:
             threading.Thread(target=self.until_client_goes, name=f"client-{pid}", daemon=True).start()
         try:
             if self.kind == STREAM:
-                self.pipes(Forward(self, "out"), Forward(self, "err"))
+                err = Forward(self, "err")
+                self.pipes(Forward(self, "out"), err)
+                err.end()
                 last = {"exit": self.code}
             else:
                 out = Forward(self, "out", STDOUT_BYTES)

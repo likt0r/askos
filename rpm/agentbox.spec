@@ -3,8 +3,8 @@
 # there) and takes the sources from git and the Control Room UI from its CI build (ADR 0011).
 #
 # Installing creates the service users and the directories and opens, enables and starts
-# nothing: the Host setup, the Control Room password, the certificate, the services and the other Host steps
-# (ARCHITECTURE.md, "Setting a Host up") come with `sudo agentbox setup`. The package never
+# nothing: the Host setup, the Control Room password, the certificate, the services and the
+# other Host steps (ARCHITECTURE.md, "Setting a Host up") come with `sudo agentbox setup`. The package never
 # writes Settings, the VM registry, the certificate or the Host setup (ADR 0009).
 #
 # An update restarts the Control Room, the command helper (never its socket, and the commands it

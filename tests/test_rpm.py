@@ -191,8 +191,10 @@ class PackageTest(unittest.TestCase):
         for line in ("SocketUser=root", f"SocketGroup={activity.CONTROL_ROOM[0]}", "SocketMode=0660",
                      "DirectoryMode=0755", "Accept=no", "WantedBy=sockets.target"):
             self.assertIn(line, socket_unit)
-        self.assertIn(f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -",
-                      meaningful(read("rpm", "agentbox.tmpfiles")))
+        tmpfiles = meaningful(read("rpm", "agentbox.tmpfiles"))
+        self.assertIn(f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -", tmpfiles)
+        # what a killed command left in TMPDIR goes in time; the private /tmp no longer takes it
+        self.assertIn("e /var/lib/agentbox/command-tmp - - - 10d", tmpfiles)
         service = meaningful(read("rpm", "units", host_units.COMMAND_HELPER))
         # a restart stops only the helper, whose commands finish; its log apart from Activity's
         for line in ("KillMode=process", "Restart=on-failure", "SyslogIdentifier=agentbox-command",
@@ -272,7 +274,8 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(meaningful(read("rpm", "agentbox.tmpfiles")),
                          ["d /run/systemd/journal.agentbox 0755 root systemd-journal -",
                           f"d {paths.SIGN_IN_LINKS} 1730 {activity.CONTROL_ROOM[0]} {sign_in_links.LIBVIRT} -",
-                          f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -"])
+                          f"d {os.path.dirname(paths.COMMAND_SOCKET)} 0755 root root -",
+                          "e /var/lib/agentbox/command-tmp - - - 10d"])
         self.assertEqual(sign_in_links.LIBVIRT, hoststeps.LIBVIRT_GROUP)
 
     def test_it_requires_what_a_host_needs(self):

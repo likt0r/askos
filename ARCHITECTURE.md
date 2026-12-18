@@ -2191,7 +2191,8 @@ sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), and the co
 socket in `/run/agentbox-command` (`COMMAND_SOCKET`), which the package's tmpfiles entries make at
 every boot; the command helper's temporary files and output files lie in
 `/var/lib/agentbox/command-tmp` and `/var/lib/agentbox/command-output` (`COMMAND_TMP`,
-`COMMAND_OUTPUT`, root's, `0700`). The files QEMU reads for a VM when it starts lie under
+`COMMAND_OUTPUT`, root's, `0700`; what a command left in `command-tmp` goes after 10 days). The
+files QEMU reads for a VM when it starts lie under
 `/var/lib/agentbox` too, one directory for each fw_cfg entry, `root:qemu` with mode 0750 and
 the file in it mode 0640: `vm-env/<vm>.env` (the VM variables), `vm-secrets/<vm>.secrets` (the
 values of the VM secrets), `vm-claude/<vm>.placeholder` (the Claude placeholder) and

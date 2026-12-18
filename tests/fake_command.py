@@ -12,11 +12,14 @@ by it); <what> says what to do:
   out N             write N bytes of "x" on stdout
   err N CODE        write N bytes of stderr lines, then a --json failure with CODE, exit 1
   split             a two-byte character split across two writes, then an invalid byte
+  cut               a two-byte character cut after its first byte, the last of stderr
   sleep S           sleep S seconds, then note "slept" in <dir>/done-<pid>
   hold              note its PID in <dir>/held, wait for <dir>/release, then write 4 MiB on stdout
                     and as much on stderr and note "done" in <dir>/done-<pid> (output after the
                     helper went away)
-  group             start a child in its own process group, note both PIDs in <dir>/group, wait
+  group             start a child in its process group, note both PIDs in <dir>/group, wait
+  stubborn          start a child in its process group that ignores TERM, note both PIDs in
+                    <dir>/group, wait (TERM ends only this one)
   grow N            write N bytes on stdout in pieces, noting the largest size its stdout file had
                     in <dir>/largest
   tmp               a temporary file through tempfile, its path on stdout
@@ -63,6 +66,8 @@ def main(dir):
         os.write(1, b"caf\xc3")
         time.sleep(0.3)
         os.write(1, b"\xa9 \xff!\n")
+    elif what == "cut":
+        os.write(2, b"caf\xc3")
     elif what == "sleep":
         time.sleep(float(args[0]))
         note(dir, f"done-{os.getpid()}", "slept")
@@ -76,6 +81,13 @@ def main(dir):
         note(dir, f"done-{os.getpid()}", "done")
     elif what == "group":
         child = subprocess.Popen(["sleep", "60"])
+        note(dir, "group", json.dumps([os.getpid(), child.pid]))
+        child.wait()
+    elif what == "stubborn":
+        child = subprocess.Popen([sys.executable, "-c", "import signal, time\n"
+                                  "signal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint(flush=True)\ntime.sleep(60)"],
+                                 stdout=subprocess.PIPE)
+        child.stdout.readline()         # its TERM ignored from here on
         note(dir, "group", json.dumps([os.getpid(), child.pid]))
         child.wait()
     elif what == "grow":

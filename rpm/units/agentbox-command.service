@@ -16,8 +16,8 @@ KillMode=process
 # with systemd's start limit (5 starts in 10 s): past it the service and its socket stay failed
 # (the Control Room says helper_unavailable) until systemctl reset-failed and a start of the socket
 Restart=on-failure
-# what root agentbox ran under inside agentbox-web.service before; NoNewPrivileges only once a test
-# shows that SELinux still lets its children (virsh, nft, podman) work under it
+# No NoNewPrivileges (ADR 0029): it comes once a test shows that SELinux still lets the helper's
+# children (virsh, nft, podman) work under it
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

@@ -13,3 +13,6 @@ d /run/agentbox-sign-in-links 1730 agentbox-web libvirt -
 # Control Room checks before it connects. Not the unit's RuntimeDirectory=, which systemd removes
 # with the socket in it when the service stops.
 d /run/agentbox-command 0755 root root -
+# What a command of the command helper left in its temporary directory (one killed past its
+# ceiling, say) goes after 10 days. The package brings the directory; this line only cleans it.
+e /var/lib/agentbox/command-tmp - - - 10d

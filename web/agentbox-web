@@ -1176,8 +1176,8 @@ def cli_error(stderr):
 
 def agentbox_failure(exit_code, stderr, stdout="", secrets_in=()):
     """ApiError for a failed call of agentbox: the code from its --json failure on stderr
-    (one the table does not know is action_failed); without one, by exit code. detail is agentbox's message without the request's secrets; field comes from
-    the parameters."""
+    (one the table does not know is action_failed); without one, by exit code. detail is
+    agentbox's message without the request's secrets; field comes from the parameters."""
     said = cli_error(stderr)
     if said:
         error, text, params = said

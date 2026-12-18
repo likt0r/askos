@@ -389,6 +389,14 @@ class OutputTest(HelperTest):
         self.assertIn("settings ended, pid", self.helper.log())
         self.assertIn(", error command_timeout", self.helper.log())
 
+    def test_what_ignores_the_term_goes_with_the_kill_also_after_its_leader_ended(self):
+        """The TERM past the ceiling ends the command, not a process of its group that ignores
+        TERM: the KILL reaches that one too, though the command it belongs to has ended."""
+        self.start(ceiling_seconds=1)
+        self.assertEqual(self.request("settings", "stubborn"), [{"error": "command_timeout"}])
+        pids = json.loads(self.file("group"))
+        until(lambda: all(gone(pid) for pid in pids), what="the end of the command's process group")
+
     def done_pids(self):
         return [n.split("-", 1)[1] for n in os.listdir(self.dir) if n.startswith("done-")]
 
@@ -443,6 +451,11 @@ class StreamTest(HelperTest):
     def test_watch_ends_on_its_own(self):
         self.start()
         self.assertEqual(self.request("watch", "exit", "3"), [{"exit": 3}])
+
+    def test_the_last_of_its_stderr_arrives_decoded(self):
+        self.start()
+        lines = self.request("watch", "cut")
+        self.assertEqual((text(lines, "err"), lines[-1]), ("caf\ufffd", {"exit": 0}))
 
 
 class RestartTest(HelperTest):
