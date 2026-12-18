@@ -2732,7 +2732,8 @@ laptops.
   KVM before each Release that changes the Host side, is the only check of the Host on Ubuntu
   beyond the `.deb`'s container tests: it installs the package, sets the Host up with ufw
   inactive and active, runs a Base Build in real build VMs (recording the AppArmor evidence
-  around their virtiofsd and log sockets), boots a VM and checks its resolver, proxy, VM
-  secrets, Activity, Control Room and `import`, then reboots and powers off the Host
-  (libvirt-guests, the VM network rules) and checks Network mode from a home network and from
-  outside it, in two network namespaces on that VM.
+  around their virtiofsd and log sockets), boots a VM and checks its resolver, proxy, direct-IP
+  drop, VM secrets, Activity, Control Room and `import`, that the `nftables.service` drop-in
+  restores both own tables, then reboots and powers off the Host (libvirt-guests, the VM
+  network rules) and checks Network mode from a home network and from outside it, in two
+  network namespaces on that VM.

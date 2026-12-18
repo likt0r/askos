@@ -110,9 +110,12 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    ADR 0025) and enough disk for it (172 GiB free, its free-space rule). Snapshot it: the
    script expects a fresh Host and refuses one that is set up already.
 2. Build the `.deb` of the commit in an Ubuntu 26.04 container ([deb/build.sh](../deb/build.sh),
-   with the Control Room UI), copy it and `deb/host-test.sh` into the VM, and run as root:
+   with the Control Room UI), copy it and `deb/host-test.sh` into the VM, and run it as root
+   inside `tmux`, so that a dropped SSH session does not end it (the Base Build alone takes
+   about 30 minutes, the whole run about an hour):
 
    ```
+   tmux
    sudo deb/host-test.sh agentbox_X.Y.Z_amd64.deb
    ```
 
@@ -120,21 +123,37 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    again with ufw active, runs a Base Build in build VMs (recording the AppArmor evidence around
    their virtiofsd and log sockets), creates and starts a VM and checks from inside it that DNS
    answers every name with the Host, that the proxy allows `github.com` and holds or refuses
-   another name, that a direct IP is refused and that a VM secret arrives; then Activity in its
-   journald namespace, the Control Room on loopback, `agentbox import`, QEMU reading a `0640`
-   file of `agentbox-qemu`, the `libvirt-guests` and `nftables.service` facts, a Host reboot and
-   a Host poweroff. It stops at the first failed check, and every command and its output are
-   in `/var/lib/agentbox-host-test/host-test.log`.
-3. The reboot and the poweroff continue the run by themselves through a one-shot systemd unit
+   another name, that a direct IP is dropped and that a VM secret arrives; then Activity in its
+   journald namespace, the Control Room on loopback only, `agentbox import`, QEMU reading a
+   `0640` file of `agentbox-qemu`, the `libvirt-guests` and `nftables.service` facts, that the
+   `nftables.service` drop-in brings both own tables back after a restart, a reload and a stop,
+   a Host reboot and a Host poweroff. It stops at the first failed check.
+3. **SSH into the VM keeps working.** Before it enables ufw, the script allows the TCP ports the
+   VM's SSH server listens on (from `ssh.socket`, `sshd -T` and the listening sockets, since
+   `sudo` drops `SSH_CONNECTION`), with the comment `agentbox host-test: SSH into this VM`. A VM
+   without an SSH server is reached through its console.
+4. The reboot and the poweroff continue the run by themselves through a one-shot systemd unit
    (`agentbox-host-test-resume.service`) once the VM is up again; after the poweroff, start the
-   VM again by hand. `--no-reboot` leaves both out, for a quicker run.
-4. Network mode is checked last: the port is reached from a home network and refused from
-   another. Both are network namespaces on the same VM (`aboxhome`, `aboxoutside`), not two
+   VM again by hand. The continued run writes to the same log; follow it with
+   `sudo tail -f /var/lib/agentbox-host-test/host-test.log` or
+   `journalctl -fu agentbox-host-test-resume.service`.
+5. Network mode is checked last: the Control Room is reached from a home network and refused
+   from another, with ufw active and then by the Own table alone (ufw off for that moment).
+   Both networks are network namespaces on the same VM (`hthome-<run>`, `htout-<run>`), not two
    machines; `--home-network` and `--bind` choose the addresses.
-5. Attach the log to the pull request. README.md's "Unsupported platforms" changes only after
-   a recorded run has passed.
+6. The result is the log's last line and the file `result` in the state directory: `PASSED`
+   (exit 0) only when every step ran and passed. `--no-reboot` leaves the reboot and the
+   poweroff out, for a quicker run while debugging; its result is `INCOMPLETE` (exit 3) and the
+   summary lists the skipped steps, so it is never a record. A failed check ends with
+   `host-test: FAIL:` and what was expected and found (exit 1).
+7. Attach the log, `/var/lib/agentbox-host-test/host-test.log`, and the AppArmor evidence,
+   `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md's
+   "Unsupported platforms" changes only after a recorded run has passed.
 
-The script runs only as root on Ubuntu 26.04 in a VM, and changes that VM: never run it on a real Host or laptop.
+The state directory (`--state`, default `/var/lib/agentbox-host-test`) must be an absolute path
+that does not exist yet, or one an earlier run of the script made: the script never changes the
+mode of a directory it did not make. The script runs only as root on Ubuntu 26.04 in a VM, and
+changes that VM: never run it on a real Host or laptop.
 
 ## Updating a Host
 

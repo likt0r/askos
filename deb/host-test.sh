@@ -3,8 +3,9 @@
 # checks every step a container cannot: agentbox setup with ufw inactive and active, a Base
 # Build in real build VMs (recording the AppArmor evidence around their virtiofsd and log
 # sockets), a VM that boots with its resolver, proxy, VM secrets, Activity, the Control Room
-# and import, a Host reboot, a Host shutdown with libvirt-guests, and Network mode's rules
-# from a home network and from outside it. Every command and its output go to the log.
+# and import, the nftables.service drop-in, a Host reboot, a Host poweroff with libvirt-guests,
+# and Network mode's rules from a home network and from outside it. Every command and its
+# output go to the log.
 #
 #   deb/host-test.sh [options] <agentbox_*.deb>
 #
@@ -16,29 +17,39 @@
 # the VM started again by hand). Everything it makes stays in the state directory, the
 # log among it: /var/lib/agentbox-host-test/host-test.log.
 #
-# Options:
-#   --resume              continue a run that rebooted or powered off (the unit passes this)
-#   --state DIR           where the run's state and log go (default /var/lib/agentbox-host-test)
-#   --vm NAME             the VM it creates (default abox-host-test)
-#   --owner-user USER     the person who uses the Host (default: $SUDO_USER, else uid 1000)
-#   --home-network CIDR   the home network of the Network-mode check (default 192.0.2.0/24)
-#   --bind ADDRESS        the Host's address in it (default: the network's .10)
-#   --no-reboot           stop after the VM checks, without the reboot and shutdown ones
-#   -h, --help            this text
+# Before it enables ufw it allows the TCP ports the VM's SSH server listens on, so an SSH
+# session into the VM keeps working, also after the reboot.
 #
 # The .deb is the one built from this commit with deb/build.sh (docs/releasing.md says when
-# to run this before a Release).
+# to run this before a Release). Sourced (tests/test_host_test.py) it only defines its
+# functions.
 
-set -euo pipefail
+set -Eeuo pipefail
 
 VM=abox-host-test
 HOME_NETWORK=192.0.2.0/24
 BIND=
 OWNER=
 STATE=/var/lib/agentbox-host-test
+DIRECT_IP=1.1.1.1
 RESUME=0
 NO_REBOOT=0
 DEB=
+RUNID=
+
+LOG=
+TEEING=0            # 1 once standard output and error go through tee into the log
+DONE=0              # 1 once the run ended with its result
+STOPPING_FOR=       # reboot or poweroff while the Host goes down for it
+PROBE_PID=          # the Network-mode probe listener, while it runs
+UFW_OFF_BY_US=0     # 1 while Network mode has ufw off for the Own-table-alone check
+MARKER=.agentbox-host-test      # in every state directory this script made
+POLL=10             # seconds between looks at a running Base Build
+BUILD_LIMIT=$((6 * 3600 + 300)) # agentbox-build@.service's RuntimeMaxSec, and a little
+UNIT=agentbox-build@base.service
+RESUME_UNIT=agentbox-host-test-resume.service
+UNIT_DIR=/etc/systemd/system    # where the resume unit goes (the tests point it elsewhere)
+PROC=/proc                      # the tests point it at a tree of their own
 
 usage() {
     cat <<'USAGE'
@@ -46,172 +57,187 @@ Usage: deb/host-test.sh [options] <agentbox_*.deb>
 
 Checks a whole Ubuntu 26.04 Host by hand: installs the .deb and runs every step a
 container cannot (setup with ufw inactive and active, a Base Build in build VMs, a VM
-with its resolver, proxy, VM secrets, Activity, Control Room and import, a Host reboot,
-a Host shutdown with libvirt-guests, and Network mode from a home network and from
-outside). It must run as root on a throwaway Ubuntu 26.04 VM with nested KVM, and it
-changes that machine. Every command and its output go to the log,
-/var/lib/agentbox-host-test/host-test.log.
+with its resolver, proxy, VM secrets, Activity, Control Room and import, the
+nftables.service drop-in, a Host reboot, a Host poweroff with libvirt-guests, and Network
+mode from a home network and from outside). It must run as root on a throwaway Ubuntu
+26.04 VM with nested KVM, and it changes that machine. Every command and its output go to
+the log, /var/lib/agentbox-host-test/host-test.log. Run it inside tmux: the Base Build
+alone takes about 30 minutes.
 
 Options:
   --resume              continue a run that rebooted or powered off (the unit passes this)
-  --state DIR           where the run's state and log go (default /var/lib/agentbox-host-test)
+  --state DIR           where the run's state and log go (default /var/lib/agentbox-host-test);
+                        an absolute path that does not exist yet, or a state directory of an
+                        earlier run of this script
   --vm NAME             the VM it creates (default abox-host-test)
   --owner-user USER     the person who uses the Host (default: $SUDO_USER, else uid 1000)
   --home-network CIDR   the home network of the Network-mode check (default 192.0.2.0/24)
   --bind ADDRESS        the Host's address in it (default: the network's .10)
-  --no-reboot           stop after the VM checks, without the reboot and shutdown ones
+  --direct-ip ADDRESS   the address a VM must not reach directly, while the Host
+                        reaches it on 443 (default 1.1.1.1)
+  --no-reboot           leave out the reboot and the poweroff: the result is INCOMPLETE,
+                        never PASSED
   -h, --help            this text
+
+Results: exit 0 and "host-test: PASSED" when every step passed; exit 3 and
+"host-test: INCOMPLETE" when steps were left out; exit 1 and "host-test: FAIL:" at the
+first failed check.
 USAGE
 }
 
-while [ $# -gt 0 ]; do
-    case $1 in
-        --resume) RESUME=1 ;;
-        --state) [ $# -ge 2 ] || { echo "--state needs a directory" >&2; exit 2; }; STATE=$2; shift ;;
-        --vm) [ $# -ge 2 ] || { echo "--vm needs a name" >&2; exit 2; }; VM=$2; shift ;;
-        --owner-user) [ $# -ge 2 ] || { echo "--owner-user needs a user" >&2; exit 2; }; OWNER=$2; shift ;;
-        --home-network) [ $# -ge 2 ] || { echo "--home-network needs a network" >&2; exit 2; }; HOME_NETWORK=$2; shift ;;
-        --bind) [ $# -ge 2 ] || { echo "--bind needs an address" >&2; exit 2; }; BIND=$2; shift ;;
-        --no-reboot) NO_REBOOT=1 ;;
-        -h|--help) usage; exit 0 ;;
-        -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
-        *) [ -z "$DEB" ] || { echo "give one .deb, not $DEB and $1" >&2; exit 2; }; DEB=$1 ;;
-    esac
-    shift
-done
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --resume) RESUME=1 ;;
+            --state) [ $# -ge 2 ] || { echo "--state needs a directory" >&2; exit 2; }; STATE=$2; shift ;;
+            --vm) [ $# -ge 2 ] || { echo "--vm needs a name" >&2; exit 2; }; VM=$2; shift ;;
+            --owner-user) [ $# -ge 2 ] || { echo "--owner-user needs a user" >&2; exit 2; }; OWNER=$2; shift ;;
+            --home-network) [ $# -ge 2 ] || { echo "--home-network needs a network" >&2; exit 2; }; HOME_NETWORK=$2; shift ;;
+            --bind) [ $# -ge 2 ] || { echo "--bind needs an address" >&2; exit 2; }; BIND=$2; shift ;;
+            --direct-ip) [ $# -ge 2 ] || { echo "--direct-ip needs an address" >&2; exit 2; }; DIRECT_IP=$2; shift ;;
+            --no-reboot) NO_REBOOT=1 ;;
+            -h|--help) usage; exit 0 ;;
+            -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+            *) [ -z "$DEB" ] || { echo "give one .deb, not $DEB and $1" >&2; exit 2; }; DEB=$1 ;;
+        esac
+        shift
+    done
+}
 
-LOG=
+# --- logging and results --------------------------------------------------------------------
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+log() {
+    printf '%s %s\n' "$(now)" "$*"
+}
 
 fail() {
-    printf 'host-test: FAIL: %s\n' "$*" >&2
+    printf '%s host-test: FAIL: %s\n' "$(now)" "$*" >&2
+    if [ "$TEEING" = 0 ] && [ -n "$LOG" ]; then
+        printf '%s host-test: FAIL: %s\n' "$(now)" "$*" >> "$LOG" 2>/dev/null || :
+    fi
     if [ -n "$LOG" ]; then
-        printf '%s host-test: FAIL: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG" 2>/dev/null || :
+        printf 'failed: %s\n' "$*" > "$STATE/result" 2>/dev/null || :
     fi
     exit 1
 }
 
-log() {
-    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+on_err() {    # the ERR trap: which command failed where, for a failure no check names
+    log "error: exit $1 at line $2: $3"
 }
 
-# --- guards: root, Ubuntu 26.04, a VM with KVM -----------------------------------------------
-[ "$(id -u)" -eq 0 ] || fail "run it as root: it installs packages and changes the Host (sudo $0 ...)"
-[ -r /etc/os-release ] || fail "no /etc/os-release: this script is for Ubuntu 26.04 LTS only"
-# shellcheck disable=SC1091
-. /etc/os-release
-[ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 26.04 ] || \
-    fail "Ubuntu 26.04 LTS only, not ${PRETTY_NAME:-this system}"
-[ -d /run/systemd/system ] || fail "systemd is not running"
-systemd-detect-virt --vm --quiet || \
-    fail "not a VM (systemd-detect-virt says '$(systemd-detect-virt || true)'): this script changes the machine it runs on, so run it only on a throwaway Ubuntu 26.04 VM"
-[ -e /dev/kvm ] || fail "no /dev/kvm: the VM needs nested KVM"
+on_exit() {
+    local rc=$1
+    if [ -n "$PROBE_PID" ]; then kill "$PROBE_PID" 2>/dev/null || :; fi
+    if [ "$UFW_OFF_BY_US" = 1 ]; then
+        log "turning ufw on again, which Network mode had off"
+        ufw --force enable || :
+    fi
+    [ "$DONE" = 0 ] || return 0
+    if [ -n "$STOPPING_FOR" ]; then
+        log "the run stops here for the $STOPPING_FOR; $RESUME_UNIT goes on with it after the boot"
+        return 0
+    fi
+    if [ "$rc" -ne 0 ]; then
+        log "host-test: FAILED (exit $rc); the log is $LOG"
+        if [ -n "$LOG" ] && ! grep -q '^failed' "$STATE/result" 2>/dev/null; then
+            printf 'failed: exit %s\n' "$rc" > "$STATE/result" 2>/dev/null || :
+        fi
+    fi
+}
 
-mkdir -p "$STATE"
-chmod 0700 "$STATE"
-if [ "$RESUME" = 0 ]; then
-    [ -n "$DEB" ] || { usage >&2; fail "no .deb given"; }
-    [ -f "$DEB" ] || fail "no such file: $DEB"
-    [ -f /etc/agentbox/host.json ] && \
-        fail "this is no fresh Host (/etc/agentbox/host.json exists): run it on a fresh Ubuntu 26.04 VM, or a snapshot of one"
-fi
+step_begin() {    # step_begin <id> <what it checks>
+    log "== $1. $2"
+}
 
-if [ "$RESUME" = 1 ] && [ -f "$STATE/config" ]; then
-    # shellcheck disable=SC1091
-    . "$STATE/config"
-fi
-if [ -z "$BIND" ]; then
-    BIND=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 10)' "$HOME_NETWORK") \
-        || fail "--home-network: not a network: $HOME_NETWORK"
-fi
-[ "$RESUME" = 1 ] || : > "$STATE/host-test.log"
-LOG=$STATE/host-test.log
-cat > "$STATE/config" <<CONFIG
-VM=$(printf %q "$VM")
-HOME_NETWORK=$(printf %q "$HOME_NETWORK")
-BIND=$(printf %q "$BIND")
-OWNER=$(printf %q "$OWNER")
-CONFIG
+step_end() {    # step_end <id> <what it checked>
+    printf '%s ok: %s\n' "$1" "$2" >> "$STATE/steps"
+    log "== $1 passed"
+}
 
-# Everything below goes to the log as well as to the terminal.
-exec > >(tee -a "$LOG") 2>&1
-trap 'rc=$?; if [ $rc -ne 0 ] && [ ! -f "$STATE/phase" ]; then log "FAILED (exit $rc); the log is $LOG"; fi' EXIT
+step_skipped() {    # step_skipped <id> <why>
+    printf '%s SKIPPED: %s\n' "$1" "$2" >> "$STATE/steps"
+    log "== $1 SKIPPED: $2"
+}
 
-log "host-test: $(grep -h '^PRETTY_NAME=' /etc/os-release) on $(uname -m), $(systemd-detect-virt) with KVM"
-log "state and log: $STATE"
+finish() {    # the result: PASSED only when no step was left out
+    rm -f "$STATE/phase"
+    log "== summary of the steps"
+    cat "$STATE/steps"
+    apparmor_summary
+    DONE=1
+    if grep -q ' SKIPPED: ' "$STATE/steps"; then
+        printf 'incomplete\n' > "$STATE/result"
+        log "host-test: INCOMPLETE: steps were left out (above), so this run is no full record; the log is $LOG"
+        exit 3
+    fi
+    printf 'passed\n' > "$STATE/result"
+    log "host-test: PASSED; the log is $LOG"
+    exit 0
+}
 
-if [ "$RESUME" = 0 ]; then
-    install -m 0755 "$(readlink -f "$0")" "$STATE/host-test.sh"
-    install -m 0644 "$DEB" "$STATE/$(basename "$DEB")"
-    printf '%s\n' "$(basename "$DEB")" > "$STATE/deb-name"
-fi
-SELF=$STATE/host-test.sh
-DEB_FILE=$STATE/$(cat "$STATE/deb-name")
-
-# --- helpers --------------------------------------------------------------------------------
+# --- checks ---------------------------------------------------------------------------------
 
 run() {    # run <command...>: recorded, and a failure stops the run with it
     log "+ $(printf '%q ' "$@")"
-    if ! "$@"; then
-        fail "the command failed: $*"
-    fi
+    local rc=0
+    "$@" || rc=$?
+    [ "$rc" = 0 ] || fail "the command failed (exit $rc): $*"
 }
 
 run_stdin() {    # run_stdin <file> <command...>: its standard input from file, never logged
-    local input=$1
+    local input=$1 rc=0
     shift
     log "+ $(printf '%q ' "$@") < $input"
-    if ! "$@" < "$input"; then
-        fail "the command failed: $*"
-    fi
+    "$@" < "$input" || rc=$?
+    [ "$rc" = 0 ] || fail "the command failed (exit $rc): $*"
 }
 
 capture() {    # capture <variable> <command...>: its output is logged and in <variable>
-    local var=$1 out
+    local _var=$1 _out _rc=0
     shift
     log "+ $(printf '%q ' "$@")"
-    if ! out=$("$@"); then
-        printf '%s\n' "$out"
-        fail "the command failed: $*"
-    fi
-    printf '%s\n' "$out"
-    printf -v "$var" '%s' "$out"
+    _out=$("$@") || _rc=$?
+    printf '%s\n' "$_out"
+    [ "$_rc" = 0 ] || fail "the command failed (exit $_rc): $*"
+    printf -v "$_var" '%s' "$_out"
 }
 
-check() {    # check <what the check asserts> <command...>
-    local what=$1
+capture_quiet() {    # capture_quiet <variable> <command...>: like capture, the output not logged
+    local _var=$1 _out _rc=0
     shift
-    log "check: $what"
-    if ! "$@"; then
-        fail "check failed: $what"
-    fi
-    log "ok: $what"
+    log "+ $(printf '%q ' "$@") (output not logged)"
+    _out=$("$@") || _rc=$?
+    [ "$_rc" = 0 ] || fail "the command failed (exit $_rc): $*"
+    printf -v "$_var" '%s' "$_out"
 }
 
-refused() {    # refused <what must fail> <command...>
-    local what=$1
-    shift
-    log "check (expecting a refusal): $what"
-    if "$@"; then
-        fail "check failed: $what succeeded, a refusal was expected"
-    fi
-    log "ok: $what was refused"
-}
-
-assert() {    # assert <what> <shell command...>
+assert() {    # assert <what> <command...>
     local what=$1
     shift
     log "assert: $what ($(printf '%q ' "$@"))"
-    if ! "$@"; then
-        fail "assertion failed: $what"
-    fi
+    "$@" || fail "assertion failed: $what"
     log "ok: $what"
 }
 
+expect_exit() {    # expect_exit <what> <exit codes, comma-separated> <command...>
+    # A refusal is told by its exit code, never by any failure: curl exits 7 when the
+    # connection is refused (a TCP reset or ICMP port unreachable), 28 on a timeout (a drop),
+    # 35 when the TLS handshake ends with an alert.
+    local what=$1 allowed=$2 rc=0
+    shift 2
+    log "check (expecting exit $allowed): $what: $(printf '%q ' "$@")"
+    "$@" || rc=$?
+    case ",$allowed," in
+        *",$rc,"*) log "ok: $what (exit $rc)" ;;
+        *) fail "check failed: $what: exit $rc, expected $allowed" ;;
+    esac
+}
+
 assert_eq() {    # assert_eq <what> <expected> <actual>
-    if [ "$2" != "$3" ]; then
-        fail "$1: expected '$2', got '$3'"
-    fi
-    log "ok: $1"
+    [ "$2" = "$3" ] || fail "$1: expected '$2', got '$3'"
+    log "ok: $1 ($3)"
 }
 
 assert_contains() {    # assert_contains <what> <text> <part>
@@ -228,20 +254,19 @@ assert_not_contains() {    # assert_not_contains <what> <text> <part>
     esac
 }
 
-json_field() {    # json_field <python expression of d> [<json>]: from stdin or the argument
-    local expr=$1
-    if [ $# -ge 2 ]; then
-        python3 -c "import json,sys; d=json.loads(sys.argv[2]); print($expr)" "$expr" "$2"
-    else
-        python3 -c "import json,sys; d=json.load(sys.stdin); print($expr)" "$expr"
-    fi
+json_field() {    # json_field <python expression of d> <json>
+    python3 -c "import json,sys; d=json.loads(sys.argv[2]); print($1)" "$1" "$2" || {
+        printf '%s host-test: cannot read %s from: %s\n' "$(now)" "$1" "$(printf '%s' "$2" | head -c 1000)" >&2
+        return 1
+    }
 }
 
-wait_url() {    # wait_url <what> <curl command...>
-    local what=$1 waited=0
-    shift
-    while ! "$@" >/dev/null 2>&1; do
-        [ "$waited" -lt 60 ] || fail "$what: no answer in 60 s"
+wait_until() {    # wait_until <what> <seconds> <command...>
+    local what=$1 limit=$2 waited=0
+    shift 2
+    log "waiting (up to ${limit}s): $what: $(printf '%q ' "$@")"
+    until "$@" >/dev/null 2>&1; do
+        [ "$waited" -lt "$limit" ] || fail "$what: not within ${limit}s ($(printf '%q ' "$@"))"
         sleep 3
         waited=$((waited + 3))
     done
@@ -250,65 +275,124 @@ wait_url() {    # wait_url <what> <curl command...>
 
 wait_unit() {    # wait_unit <unit> <seconds>
     local unit=$1 limit=$2 waited=0
-    while ! systemctl is-active --quiet "$unit"; do
-        [ "$waited" -lt "$limit" ] || fail "$unit did not become active in ${limit}s (systemctl status $unit)"
+    until systemctl is-active --quiet "$unit"; do
+        if [ "$waited" -ge "$limit" ]; then
+            systemctl status --no-pager "$unit" || :
+            fail "$unit did not become active in ${limit}s (its status is above)"
+        fi
         sleep 5
         waited=$((waited + 5))
     done
     log "ok: $unit is active"
 }
 
-# --- phases across reboots ------------------------------------------------------------------
+# --- the state directory --------------------------------------------------------------------
 
-PHASE_FILE=$STATE/phase
-phase=""
-[ -f "$PHASE_FILE" ] && phase=$(cat "$PHASE_FILE")
-
-if [ "$RESUME" = 1 ]; then
-    [ -n "$phase" ] || fail "--resume, but $STATE holds no run to continue"
-    systemctl disable agentbox-host-test-resume.service >/dev/null 2>&1 || :
-    log "resuming the run at phase: $phase"
-else
-    [ -z "$phase" ] || fail "$STATE holds a run at phase '$phase': continue it with --resume, or remove $STATE for a new run"
-fi
-
-write_resume_unit() {    # the one-shot unit that runs this script again at the next boot
-    # % is a specifier to systemd; the paths are quoted for its command line
-    local state_unit=${STATE//%/%%} self_unit=${SELF//%/%%}
-    cat > /etc/systemd/system/agentbox-host-test-resume.service <<UNIT
-[Unit]
-Description=Agent Box host test: continue after the reboot
-After=multi-user.target network-online.target
-Wants=network-online.target
-ConditionPathExists="$state_unit/phase"
-
-[Service]
-Type=oneshot
-ExecStart="$self_unit" --resume --state "$state_unit"
-TimeoutStartSec=infinity
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-    run systemctl daemon-reload
-    run systemctl enable agentbox-host-test-resume.service
+check_state_dir() {
+    # It goes into a systemd unit unquoted and is made 0700: an absolute path of plain
+    # characters, and either new or made by an earlier run of this script, so --state never
+    # changes the mode of a directory it did not make.
+    [[ $STATE =~ ^/[A-Za-z0-9._/-]+$ ]] || \
+        fail "--state: an absolute path of letters, digits, '.', '_', '-' and '/' only, not '$STATE'"
+    case "$STATE/" in
+        */./*|*/../*|*//*) fail "--state: no '.', '..' or empty parts in '$STATE'" ;;
+    esac
+    if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+        if [ -L "$STATE" ] || [ ! -d "$STATE" ] || [ ! -f "$STATE/$MARKER" ]; then
+            fail "--state $STATE exists and is no state directory of this script (no $MARKER in it): give a path that does not exist yet; nothing was changed"
+        fi
+    elif [ "$RESUME" = 1 ]; then
+        fail "--resume: there is no $STATE to continue from"
+    else
+        mkdir -p -- "$(dirname -- "$STATE")"
+        mkdir -m 0700 -- "$STATE"
+        : > "$STATE/$MARKER"
+    fi
 }
 
-forget_resume_unit() {
-    systemctl disable agentbox-host-test-resume.service >/dev/null 2>&1 || :
-    rm -f /etc/systemd/system/agentbox-host-test-resume.service
-    systemctl daemon-reload >/dev/null 2>&1 || :
+# --- the Host -------------------------------------------------------------------------------
+
+guards() {    # root, Ubuntu 26.04, a VM with KVM; before anything is changed
+    [ "$(id -u)" -eq 0 ] || fail "run it as root: it installs packages and changes the Host (sudo $0 ...)"
+    [ -r /etc/os-release ] || fail "no /etc/os-release: this script is for Ubuntu 26.04 LTS only"
+    local ID VERSION_ID PRETTY_NAME
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 26.04 ] || \
+        fail "Ubuntu 26.04 LTS only, not ${PRETTY_NAME:-this system}"
+    [ -d /run/systemd/system ] || fail "systemd is not running"
+    systemd-detect-virt --vm --quiet || \
+        fail "not a VM (systemd-detect-virt says '$(systemd-detect-virt || true)'): this script changes the machine it runs on, so run it only on a throwaway Ubuntu 26.04 VM"
+    [ -e /dev/kvm ] || fail "no /dev/kvm: the VM needs nested KVM"
 }
 
-set_phase() {
-    printf '%s\n' "$1" > "$PHASE_FILE"
-    log "phase: $1"
+resolve_owner() {    # --owner-user, else the sudo user, else uid 1000; kept in the config
+    local user=$OWNER
+    [ -n "$user" ] || user=${SUDO_USER:-}
+    [ "$user" != root ] || user=
+    if [ -z "$user" ] && getent passwd 1000 >/dev/null; then
+        user=$(getent passwd 1000 | cut -d: -f1)
+    fi
+    [ -n "$user" ] || fail "no --owner-user and no user of uid 1000: who uses the Host?"
+    getent passwd "$user" >/dev/null || fail "no such user: $user"
+    OWNER=$user
 }
 
-# --- the steps ------------------------------------------------------------------------------
+web_port() {
+    python3 -c 'import json; print(json.load(open("/etc/agentbox/host.json"))["web_port"])'
+}
+
+host_warnings_into() {    # host_warnings_into <variable>: the codes of agentbox status's Host warnings
+    local _var=$1 _json _codes _rc=0
+    log "+ agentbox status --json (its host_warnings)"
+    _json=$(agentbox status --json) || _rc=$?
+    [ "$_rc" = 0 ] || fail "agentbox status --json failed (exit $_rc), so the Host warnings cannot be read"
+    _codes=$(printf '%s' "$_json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for w in d.get("host_warnings", []):
+    print(w["code"] + ": " + w.get("message", ""))
+') || fail "agentbox status --json did not give the expected JSON: $(printf '%s' "$_json" | head -c 1000)"
+    log "host warnings: ${_codes:-none}"
+    printf -v "$_var" '%s' "$_codes"
+}
+
+host_ssh_ports() {    # the TCP ports this VM's SSH server listens on, one per line
+    {
+        systemctl show -p Listen --value ssh.socket 2>/dev/null | grep -oE ':[0-9]+ \(Stream\)' | grep -oE '[0-9]+' || :
+        if systemctl is-active --quiet ssh.service 2>/dev/null || systemctl is-active --quiet ssh.socket 2>/dev/null; then
+            sshd -T 2>/dev/null | awk '$1 == "port" {print $2}' || :
+        fi
+        ss -ltnpH 2>/dev/null | awk '/"sshd/ {n = split($4, a, ":"); print a[n]}' || :
+        if [ -n "${SSH_CONNECTION:-}" ]; then awk '{print $4}' <<< "$SSH_CONNECTION"; fi
+    } | { grep -E '^[0-9]+$' || :; } | sort -un
+}
+
+keep_ssh_open() {    # before ufw is enabled: allow what SSH into this VM needs
+    local ports port
+    ports=$(host_ssh_ports)
+    if [ -z "$ports" ]; then
+        log "no SSH server listens on this VM: nothing to keep open in ufw (the VM's console stays the way in)"
+        return 0
+    fi
+    for port in $ports; do
+        run ufw allow "$port/tcp" comment "agentbox host-test: SSH into this VM"
+    done
+    log "ok: ufw allows SSH on TCP $(echo "$ports" | tr '\n' ' ')before it is enabled"
+}
+
+log_versions() {
+    log "--- versions (recorded only)"
+    agentbox version || :
+    uname -r || :
+    dpkg-query -W -f='${Package} ${Version}\n' agentbox libvirt-daemon-system qemu-system-x86 \
+        apparmor nftables ufw systemd openssh-server 2>/dev/null || :
+}
+
+# --- 1. install -----------------------------------------------------------------------------
 
 step_install() {
-    log "== 1. install the .deb from $DEB_FILE with apt"
+    step_begin 1 "install the .deb from $DEB_FILE with apt"
     run env DEBIAN_FRONTEND=noninteractive apt-get -y -q update
     run env DEBIAN_FRONTEND=noninteractive apt-get -y -q install "$DEB_FILE"
     local status release shown
@@ -317,27 +401,14 @@ step_install() {
     release=$(tr -d '[:space:]' < /usr/lib/agentbox/VERSION)
     capture shown agentbox version
     assert_eq "agentbox version is the Release's" "agentbox $release" "$shown"
+    log_versions
+    step_end 1 "the .deb installs with apt"
 }
 
-owner_user() {
-    local user=$OWNER
-    if [ -z "$user" ]; then
-        user=${SUDO_USER:-}
-    fi
-    if [ -z "$user" ] && getent passwd 1000 >/dev/null; then
-        user=$(getent passwd 1000 | cut -d: -f1)
-    fi
-    [ -n "$user" ] || fail "no --owner-user and no user of uid 1000: who uses the Host?"
-    getent passwd "$user" >/dev/null || fail "no such user: $user"
-    printf '%s\n' "$user"
-}
-
-host_warning_codes() {
-    agentbox status --json 2>/dev/null | json_field '"\n".join(w["code"] for w in d.get("host_warnings", []))' || true
-}
+# --- 2. setup -------------------------------------------------------------------------------
 
 step_setup_ufw_inactive() {
-    log "== 2a. agentbox setup in Local-only, with ufw inactive"
+    step_begin 2a "agentbox setup in Local-only, with ufw inactive"
     run env DEBIAN_FRONTEND=noninteractive apt-get -y -q install ufw
     local status
     status=$(ufw status | head -1)
@@ -346,14 +417,11 @@ step_setup_ufw_inactive() {
         run ufw --force disable
     fi
     assert_eq "ufw is inactive" "Status: inactive" "$(ufw status | head -1)"
-    [ -f "$STATE/password" ] || {
-        umask 077
-        printf '%s\n' "$(openssl rand -base64 24 | tr -d '/+=')" > "$STATE/password"
-    }
-    local owner
-    owner=$(owner_user)
-    log "owner user: $owner"
-    run agentbox setup --owner-user "$owner" --password-file "$STATE/password"
+    if [ ! -f "$STATE/password" ]; then
+        (umask 077; printf '%s\n' "$(openssl rand -base64 24 | tr -d '/+=')" > "$STATE/password")
+    fi
+    log "owner user: $OWNER"
+    run agentbox setup --owner-user "$OWNER" --password-file "$STATE/password"
     run test -f /etc/agentbox/host.json
     run test -f /etc/agentbox/web/cert.pem
     wait_unit agentbox-web.service 60
@@ -361,176 +429,270 @@ step_setup_ufw_inactive() {
     wait_unit agentbox-ports.service 60
     wait_unit agentbox-vmnet.service 60
     local warnings
-    warnings=$(host_warning_codes)
-    log "host warnings: ${warnings:-none}"
+    host_warnings_into warnings
     assert_not_contains "ufw inactive: the Adapter has nothing to warn about" "$warnings" "host_firewall"
     assert_not_contains "AppArmor confines QEMU" "$warnings" "apparmor_not_confining"
+    assert_not_contains "builds run in build VMs, as Ubuntu needs" "$warnings" "build_vm_required"
+    step_end 2a "setup with ufw inactive"
 }
 
 step_setup_ufw_active() {
-    log "== 2b. agentbox setup again, with ufw active"
-    if [ -n "${SSH_CONNECTION:-}" ]; then
-        local sshport
-        sshport=$(awk '{print $4}' <<< "$SSH_CONNECTION")
-        run ufw allow "$sshport/tcp"
-    fi
+    step_begin 2b "agentbox setup again, with ufw active"
+    keep_ssh_open
     run ufw --force enable
     assert_eq "ufw is active" "Status: active" "$(ufw status | head -1)"
     run agentbox setup
     local status warnings
     capture status ufw status verbose
     assert_contains "ufw has the build network's openings" "$status" "aboxbuild"
-    warnings=$(host_warning_codes)
-    log "host warnings: ${warnings:-none}"
+    assert_contains "ufw has the VM networks' openings" "$status" "Agent Box VM ports"
+    host_warnings_into warnings
     assert_not_contains "the Adapter told ufw every opening" "$warnings" "host_firewall"
+    step_end 2b "setup with ufw active"
 }
 
-base_build_state() {    # "<running build or -> <newest build> <status> <current>"
-    local json
-    json=$(agentbox images --json) || fail "agentbox images --json failed"
-    printf '%s' "$json" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-img = next(i for i in d["images"] if i["name"] == "base")
-running = img["running"]
-newest = img["builds"][0] if img["builds"] else {"build": "", "status": ""}
-print(running["build"] if running else "-", newest["build"], newest["status"], img["current"] or "-")
-'
+# --- AppArmor evidence (PR #328) --------------------------------------------------------------
+
+RULE='/run/agentbox/build-vm/*/virtiofs.sock rw,'
+RULE_RE='^[[:space:]]*/run/agentbox/build-vm/\*/virtiofs\.sock rw,[[:space:]]*$'
+
+kernel_profile_dir() {    # kernel_profile_dir <profile name>: its directory in securityfs
+    local d
+    for d in /sys/kernel/security/apparmor/policy/profiles/*/; do
+        [ "$(cat "$d/name" 2>/dev/null)" = "$1" ] && { printf '%s\n' "${d%/}"; return 0; }
+    done
+    return 1
 }
 
-collect_apparmor_evidence() {    # collect_apparmor_evidence <domain>
-    local domain=$1 uuid profile files pid attr pre run_dir
-    run_dir=/run/agentbox/build-vm/${domain#agentbox-buildvm-}
-    uuid=$(virsh domuuid "$domain" 2>/dev/null) || uuid=
-    profile=/etc/apparmor.d/libvirt/libvirt-${uuid:-none}
+collect_apparmor_evidence() {    # collect_apparmor_evidence <domain>: 1 while its QEMU or profile is not there yet
+    local domain=$1 uuid pid attr profile files pre kdir confined rule
+    uuid=$(virsh domuuid "$domain" 2>/dev/null) || return 1
+    uuid=${uuid//[[:space:]]/}
+    [ -n "$uuid" ] || return 1
+    pid=$(cat "/run/libvirt/qemu/$domain.pid" 2>/dev/null) || return 1
+    [ -n "$pid" ] && [ -r "/proc/$pid/attr/current" ] || return 1
+    profile=/etc/apparmor.d/libvirt/libvirt-$uuid
     files=$profile.files
-    pid=$(cat "/run/libvirt/qemu/$domain.pid" 2>/dev/null) || pid=
-    if [ -z "$pid" ]; then
-        pid=$(pgrep -f -- "guest=$domain" | head -1) || pid=
-    fi
-    attr=
-    if [ -n "$pid" ]; then
-        attr=$(cat "/proc/$pid/attr/current" 2>/dev/null) || attr=unreadable
-    fi
-    pre=
-    if [ -f "$profile" ]; then
-        pre=$(apparmor_parser -p "$profile" 2>/dev/null) || pre=
-    fi
+    [ -f "$profile" ] || return 1
+    attr=$(tr -d '\0' < "/proc/$pid/attr/current")
+    confined=no
+    [ "$attr" = "libvirt-$uuid (enforce)" ] && confined=yes
+    pre=$(apparmor_parser -p "$profile" 2>&1) || pre="(apparmor_parser -p failed) $pre"
+    rule=no
+    printf '%s\n' "$pre" | grep -qE "$RULE_RE" && rule=yes
     {
         echo
-        echo "== AppArmor evidence for $domain at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "domain-uuid: ${uuid:-not found}"
-        echo "profile: $profile (exists: $([ -f "$profile" ] && echo yes || echo no))"
-        echo "files-include: $files (exists: $([ -f "$files" ] && echo yes || echo no))"
-        echo "qemu-pid: ${pid:-not found}"
-        echo "qemu-attr-current: ${attr:-not found}"
-        if [ -f "$files" ]; then
-            if grep -q 'virtiofs\.sock' "$files"; then echo "files-lists-virtiofs: yes"; else echo "files-lists-virtiofs: no"; fi
-            if grep -q 'log\.sock' "$files"; then echo "files-lists-log: yes"; else echo "files-lists-log: no"; fi
-            echo "--- .files lines naming the run directory or sockets:"
-            grep -nE '/run/agentbox|virtiofs\.sock|log\.sock' "$files" || echo "  (none)"
-            echo "--- .files lines naming the fw_cfg files (VM variables, secrets, Claude, SSH):"
-            grep -nE 'agentbox/(vm-env|vm-secrets|vm-claude|vm-ssh)' "$files" || echo "  (none)"
-            echo "--- .files lines naming the disks:"
-            grep -nE '\.qcow2|\.img|/vms/' "$files" || echo "  (none)"
-        fi
-        if [ -f "$profile" ]; then
-            echo "--- includes in the profile:"
-            grep -n '#include' "$profile" || echo "  (none)"
-            if printf '%s\n' "$pre" | grep -q '/run/agentbox/build-vm/'; then
-                echo "loaded-profile-has-the-rule: yes"
+        echo "== AppArmor evidence for $domain at $(now)"
+        echo "domain-uuid: $uuid"
+        echo "qemu-pid: $pid"
+        echo "qemu-attr-current: $attr"
+        echo "qemu-confined-by-its-own-profile: $confined"
+        echo "--- virt-aa-helper's own listing, $files (complete):"
+        cat "$files" 2>&1 || echo "  (no such file)"
+        if grep -q 'virtiofs\.sock' "$files" 2>/dev/null; then echo "virt-aa-helper-lists-virtiofs-sock: yes"; else echo "virt-aa-helper-lists-virtiofs-sock: no"; fi
+        if grep -q 'log\.sock' "$files" 2>/dev/null; then echo "virt-aa-helper-lists-log-sock: yes"; else echo "virt-aa-helper-lists-log-sock: no"; fi
+        echo "--- $profile (complete):"
+        cat "$profile"
+        echo "--- the profile compiled with its includes (apparmor_parser -p), lines naming /run/agentbox, virtiofs or log.sock:"
+        printf '%s\n' "$pre" | grep -nE '/run/agentbox|virtiofs|log\.sock' || echo "  (none)"
+        echo "the-314-rule-in-the-compiled-profile: $rule (exactly '$RULE')"
+        if kdir=$(kernel_profile_dir "libvirt-$uuid"); then
+            echo "--- the kernel's loaded profile: $kdir"
+            echo "kernel-profile-mode: $(cat "$kdir/mode" 2>/dev/null || echo unreadable)"
+            if [ -r "$kdir/raw_data" ] && apparmor_parser -S "$profile" 2>/dev/null | cmp -s - "$kdir/raw_data"; then
+                echo "kernel-policy-is-the-profile-file: yes (raw_data is what apparmor_parser compiles from $profile)"
             else
-                echo "loaded-profile-has-the-rule: no"
+                echo "kernel-policy-is-the-profile-file: unknown (raw_data differs from apparmor_parser -S, or is unreadable; the parser's ABI may differ)"
             fi
-            echo "--- the loaded profile (apparmor_parser -p), lines naming /run/agentbox or log.sock:"
-            printf '%s\n' "$pre" | grep -nE '/run/agentbox|log\.sock' || echo "  (none)"
+        else
+            echo "--- the kernel's loaded profile: libvirt-$uuid not found in /sys/kernel/security/apparmor/policy/profiles"
         fi
-        echo "--- the run directory $run_dir:"
-        ls -l "$run_dir" 2>&1 || echo "  (not readable)"
-        if [ -S "$run_dir/log.sock" ] && ! printf '%s\n' "$pre" | grep -q 'log\.sock'; then
-            echo "log-socket-works-without-its-own-rule: yes (it exists, the loaded profile names it nowhere)"
-        fi
+        case $domain in
+            agentbox-buildvm-*)
+                echo "--- the run directory /run/agentbox/build-vm/${domain#agentbox-buildvm-}:"
+                ls -l "/run/agentbox/build-vm/${domain#agentbox-buildvm-}" 2>&1 || :
+                ;;
+        esac
         echo "--- aa-status, lines naming libvirt or qemu:"
         aa-status 2>&1 | grep -E 'libvirt|qemu' || echo "  (none)"
+        echo "summary: $domain confined=$confined rule=$rule"
     } | tee -a "$STATE/apparmor-evidence.txt"
 }
 
+record_apparmor_setup() {    # what ADR 0031's choice 3 rests on, before the Build
+    log "--- AppArmor on this Host (PR #328's choice 3)"
+    local enabled abstraction=/etc/apparmor.d/abstractions/libvirt-qemu own=/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox
+    local local_file=/etc/apparmor.d/local/abstractions/libvirt-qemu rules
+    enabled=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null) || enabled=
+    assert_eq "AppArmor is enabled" Y "$enabled"
+    virsh capabilities | grep -A2 '<secmodel>' || :
+    assert "libvirt's security driver is AppArmor" bash -c "virsh capabilities | grep -q '<model>apparmor</model>'"
+    log "--- $abstraction, its include lines:"
+    grep -n 'include' "$abstraction" || :
+    assert "26.04's libvirt-qemu abstraction includes libvirt-qemu.d" \
+        grep -qE '^[[:space:]]*include if exists <abstractions/libvirt-qemu\.d>' "$abstraction"
+    log "--- $own:"
+    cat "$own" || fail "$own is missing: the .deb did not install Agent Box's AppArmor rule"
+    rules=$(grep -vE '^[[:space:]]*(#|$)' "$own")
+    assert_eq "$own holds exactly the #314 rule" "$RULE" "$rules"
+    log "--- $local_file (the owner's, which must not carry the rule):"
+    cat "$local_file" 2>/dev/null || echo "  (no such file)"
+    rules=$(grep -vE '^[[:space:]]*(#|$)' "$local_file" 2>/dev/null || :)
+    assert_eq "the owner's local libvirt-qemu abstraction has no rules" "" "$rules"
+}
+
+kernel_denials_into() {    # kernel_denials_into <variable> <since epoch>: AppArmor DENIED lines since then
+    local _out
+    _out=$(journalctl -k --since "@$2" --no-pager -o short-iso 2>/dev/null | grep 'apparmor="DENIED"' || :)
+    if [ -r /var/log/audit/audit.log ]; then
+        _out+=$'\n'$(grep 'apparmor="DENIED"' /var/log/audit/audit.log || :)
+    fi
+    printf -v "$1" '%s' "$_out"
+}
+
+apparmor_summary() {    # the answers PR #328 asks for, from the evidence
+    [ -f "$STATE/apparmor-evidence.txt" ] || return 0
+    log "--- AppArmor answers for PR #328 (details in $STATE/apparmor-evidence.txt):"
+    grep -E '^(== AppArmor evidence|summary:|virt-aa-helper-lists-|the-314-rule|kernel-policy-is|log-sock-)' \
+        "$STATE/apparmor-evidence.txt" || :
+}
+
+# --- 3. the Base Build ----------------------------------------------------------------------
+
+base_build_state_into() {    # base_build_state_into <variable>: "<running> <newest> <status> <current>", none for nothing
+    local _var=$1 _json _line _rc=0
+    _json=$(agentbox images --json) || _rc=$?
+    [ "$_rc" = 0 ] || fail "agentbox images --json failed (exit $_rc)"
+    _line=$(printf '%s' "$_json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+img = next(i for i in d["images"] if i["name"] == "base")
+running = img.get("running")
+newest = img["builds"][0] if img.get("builds") else {}
+print(running["build"] if running else "none", newest.get("build") or "none",
+      newest.get("status") or "none", img.get("current") or "none")
+') || fail "agentbox images --json has no Image base, or not the expected JSON: $(printf '%s' "$_json" | head -c 1000)"
+    printf -v "$_var" '%s' "$_line"
+}
+
+look_for_build_vms() {    # the evidence of each running build VM, once its QEMU is there
+    local domains domain
+    domains=$(virsh list --name --state-running 2>&1) || { log "virsh list failed, looking again: $domains"; return 0; }
+    while read -r domain; do
+        case $domain in agentbox-buildvm-*) ;; *) continue ;; esac
+        grep -qxF "$domain" "$STATE/seen-build-vms" && continue
+        if collect_apparmor_evidence "$domain"; then
+            echo "$domain" >> "$STATE/seen-build-vms"
+        else
+            log "build VM $domain runs; its QEMU or profile is not there yet, looking again"
+        fi
+    done <<< "$domains"
+}
+
+unit_running() {    # unit_running <unit>: active, or on its way there
+    case $(systemctl is-active "$1" 2>/dev/null || :) in
+        active|activating|reloading|refreshing) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+wait_for_base_build() {    # wait_for_base_build <newest Build before>: until a new one is current
+    local before=$1 started line running newest status current idle=0
+    started=$(date +%s)
+    while :; do
+        if systemctl is-failed --quiet "$UNIT"; then
+            journalctl -u "$UNIT" --no-pager -n 200 || :
+            fail "$UNIT failed (its journal is above)"
+        fi
+        base_build_state_into line
+        read -r running newest status current <<< "$line"
+        log "poll: running=$running newest=$newest status=$status current=$current"
+        if [ "$running" != none ]; then
+            look_for_build_vms
+            if unit_running "$UNIT"; then
+                idle=0
+            else
+                idle=$((idle + 1))
+                [ "$idle" -lt 6 ] || fail "the Build $running is still recorded as running, but $UNIT is not active"
+            fi
+        elif [ "$newest" != none ] && [ "$newest" != "$before" ]; then
+            case $status in
+                ok|migrated)
+                    assert_eq "the new Base Build is current" "$newest" "$current"
+                    return 0
+                    ;;
+                failed|rejected|missing)
+                    journalctl -u "$UNIT" --no-pager -n 200 || :
+                    fail "the Base Build $newest is $status (its journal is above)"
+                    ;;
+                *) log "the Base Build $newest has status '$status', looking again" ;;
+            esac
+        elif [ $(($(date +%s) - started)) -gt 90 ] && ! unit_running "$UNIT"; then
+            journalctl -u "$UNIT" --no-pager -n 200 || :
+            fail "$UNIT ended without a new Build record (its journal is above)"
+        fi
+        [ $(($(date +%s) - started)) -lt "$BUILD_LIMIT" ] || fail "the Base Build did not finish in $((BUILD_LIMIT / 60)) minutes"
+        sleep "$POLL"
+    done
+}
+
 step_build_base() {
-    log "== 3. a Base Build in build VMs (about 30 minutes)"
-    local free_kib mem_kib
+    step_begin 3 "a Base Build in build VMs (about 30 minutes)"
+    record_apparmor_setup
+    local free_kib mem_kib line before started
     free_kib=$(df -Pk /var/lib/agentbox | awk 'NR==2 {print $4}')
     mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
     log "free on /var/lib/agentbox: $((free_kib / 1024 / 1024)) GiB; memory: $((mem_kib / 1024 / 1024)) GiB"
     if [ "$free_kib" -lt $((172 * 1024 * 1024)) ]; then
         log "WARNING: less than 172 GiB free: ADR 0025's free-space rule may stop the Build"
     fi
-    local line
-    line=$(base_build_state)
+    base_build_state_into line
     read -r _ before _ _ <<< "$line"
-    log "newest Base Build before: ${before:-none}"
-    run agentbox build base
+    log "newest Base Build before: $before"
     : > "$STATE/seen-build-vms"
-    local started now running newest status current
     started=$(date +%s)
-    while :; do
-        if systemctl is-failed --quiet agentbox-build@base.service; then
-            journalctl -u agentbox-build@base.service --no-pager -n 200 || :
-            fail "agentbox-build@base.service failed"
-        fi
-        line=$(base_build_state)
-        read -r running newest status current <<< "$line"
-        log "poll: running=${running} newest=${newest} status=${status} current=${current}"
-        if [ -n "$running" ]; then
-            local domain
-            while read -r domain; do
-                [ -n "$domain" ] || continue
-                if ! grep -qx "$domain" "$STATE/seen-build-vms"; then
-                    echo "$domain" >> "$STATE/seen-build-vms"
-                    collect_apparmor_evidence "$domain"
-                fi
-            done < <(virsh list --all --name | grep '^agentbox-buildvm-' || :)
-        elif [ -n "$newest" ] && [ "$newest" != "$before" ]; then
-            case $status in
-                ok|migrated)
-                    assert_eq "the new Base Build is current" "$newest" "$current"
-                    break
-                    ;;
-                failed|rejected)
-                    journalctl -u agentbox-build@base.service --no-pager -n 200 || :
-                    fail "the Base Build $newest is $status"
-                    ;;
-            esac
-        else
-            now=$(date +%s)
-            if [ $((now - started)) -gt 90 ] && ! systemctl is-active --quiet agentbox-build@base.service; then
-                journalctl -u agentbox-build@base.service --no-pager -n 200 || :
-                fail "agentbox-build@base.service ended without a Build record"
-            fi
-        fi
-        [ $(($(date +%s) - started)) -lt 7200 ] || fail "the Base Build did not finish in 2 hours"
-        sleep 15
-    done
-    journalctl -u agentbox-build@base.service --no-pager > "$STATE/build-base.log" || :
-    local build_vm_id
-    build_vm_id=$(agentbox images --json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-img = next(i for i in d["images"] if i["name"] == "base")
-print(img["builds"][0]["build_vm"] or "")
-') || fail "agentbox images --json failed"
-    [ -n "$build_vm_id" ] || fail "the Base Build record names no build VM: the Build did not run in one"
-    log "ok: the Build ran in build VM $build_vm_id"
-    refused "a build VM still runs" bash -c 'virsh list --all --name | grep -q "^agentbox-buildvm-"'
-    local evidence=""
-    [ -f "$STATE/apparmor-evidence.txt" ] && evidence=$(cat "$STATE/apparmor-evidence.txt")
-    assert_contains "a build VM was seen while it ran" "$evidence" "== AppArmor evidence for agentbox-buildvm-"
-    assert_contains "the build VM's QEMU was confined by a libvirt AppArmor profile" "$evidence" " (enforce)"
-    assert_contains "the loaded profile holds the #314 rule for /run/agentbox/build-vm" "$evidence" "loaded-profile-has-the-rule: yes"
-    log "the AppArmor .files entries and the log.sock question are recorded in $STATE/apparmor-evidence.txt"
+    printf '%s\n' "$started" > "$STATE/build-started"
+    run agentbox build base
+    wait_for_base_build "$before"
+    journalctl -u "$UNIT" --no-pager > "$STATE/build-base.log" || :
+    log "the Build's journal is in $STATE/build-base.log"
+    local json in_vm
+    capture_quiet json agentbox images --json
+    in_vm=$(json_field 'next(i for i in d["images"] if i["name"] == "base")["builds"][0]["build_vm"]' "$json")
+    assert_eq "the Base Build record says it ran in build VMs (its build_vm Setting)" True "$in_vm"
+    local domains
+    capture domains virsh list --all --name
+    if grep -q '^agentbox-buildvm-' <<< "$domains"; then
+        fail "a build VM is still defined after the Build: $(grep '^agentbox-buildvm-' <<< "$domains" | tr '\n' ' ')"
+    fi
+    log "ok: no build VM is left"
+    local seen denials
+    seen=$(cat "$STATE/seen-build-vms")
+    log "build VMs seen while they ran: ${seen:-none}"
+    assert "the build pass's VM was seen while it ran" grep -qE '^agentbox-buildvm-base-.*-build$' "$STATE/seen-build-vms"
+    grep -qE '^agentbox-buildvm-base-.*-disk$' "$STATE/seen-build-vms" || \
+        log "NOTE: the disk pass's build VM was not seen running (it may have been shorter than ${POLL}s between looks)"
+    local domain
+    while read -r domain; do
+        assert "$domain's QEMU was confined by its own libvirt profile" \
+            grep -qxF "summary: $domain confined=yes rule=yes" "$STATE/apparmor-evidence.txt"
+    done < "$STATE/seen-build-vms"
+    kernel_denials_into denials "$started"
+    {
+        echo
+        echo "== AppArmor DENIED lines in the kernel log since the Build started:"
+        printf '%s\n' "${denials:-  (none)}"
+        if grep -q 'log\.sock' <<< "$denials"; then echo "log-sock-denied: yes"; else echo "log-sock-denied: no"; fi
+    } | tee -a "$STATE/apparmor-evidence.txt"
+    assert_not_contains "AppArmor denied no build VM its virtiofsd socket" "$denials" "virtiofs.sock"
+    step_end 3 "a Base Build in build VMs, AppArmor evidence recorded"
 }
+
+# --- 4. a VM --------------------------------------------------------------------------------
 
 SSH_OPTS=()
 ssh_port=
+
 ssh_ready() {
     ssh "${SSH_OPTS[@]}" -p "$ssh_port" agent@127.0.0.1 true 2>/dev/null
 }
@@ -546,40 +708,90 @@ load_ssh() {
 
 wait_ssh() {
     local waited=0
-    while ! ssh_ready; do
-        [ "$waited" -lt 900 ] || fail "SSH into $VM did not answer in 15 minutes (agentbox logs $VM)"
+    until ssh_ready; do
+        [ "$waited" -lt 900 ] || fail "SSH into $VM on port $ssh_port did not answer in 15 minutes (agentbox logs $VM)"
         sleep 10
         waited=$((waited + 10))
     done
     log "ok: SSH into $VM answers"
 }
 
-vm_run() {    # vm_run <what> <shell script>: in a login shell, so the VM variables are set
-    local what=$1
-    log "check (in $VM): $what"
-    if ! ssh "${SSH_OPTS[@]}" -p "$ssh_port" agent@127.0.0.1 "bash -lc $(printf %q "$2")"; then
-        fail "check in $VM failed: $what"
-    fi
-    log "ok: $what"
+vm_exec() {    # vm_exec <shell script>: in a login shell in the VM, so the VM variables are set
+    ssh "${SSH_OPTS[@]}" -p "$ssh_port" agent@127.0.0.1 "bash -lc $(printf %q "$1")"
 }
 
-vm_capture() {    # vm_capture <variable> <shell script>, in a login shell
+vm_capture() {    # vm_capture <variable> <shell script>: what the script prints, logged
     # Only what the script prints comes back, between markers: a login shell may print its own
     # lines (motd, profile scripts) first.
-    local var=$1 out script
+    local _var=$1 _out _rc=0
     log "+ in $VM: $2"
-    script="printf '<<<begin>>>\\n'; $2; printf '<<<end>>>\\n'"
-    if ! out=$(ssh "${SSH_OPTS[@]}" -p "$ssh_port" agent@127.0.0.1 "bash -lc $(printf %q "$script")"); then
-        printf '%s\n' "$out"
-        fail "the command in $VM failed: $2"
+    _out=$(vm_exec "printf '<<<begin>>>\\n'; $2; printf '<<<end>>>\\n'") || _rc=$?
+    if [ "$_rc" != 0 ]; then
+        printf '%s\n' "$_out"
+        fail "the command in $VM failed (exit $_rc): $2"
     fi
-    out=$(printf '%s\n' "$out" | sed -n '/^<<<begin>>>$/,/^<<<end>>>$/p' | sed '1d;$d')
-    printf '%s\n' "$out"
-    printf -v "$var" '%s' "$out"
+    _out=$(printf '%s\n' "$_out" | sed -n '/^<<<begin>>>$/,/^<<<end>>>$/p' | sed '1d;$d')
+    printf '%s\n' "$_out"
+    printf -v "$_var" '%s' "$_out"
+}
+
+vm_expect_exit() {    # vm_expect_exit <what> <exit codes> <shell script>
+    local what=$1 allowed=$2 rc=0
+    log "check in $VM (expecting exit $allowed): $what: $3"
+    vm_exec "$3" || rc=$?
+    case ",$allowed," in
+        *",$rc,"*) log "ok: $what (exit $rc)" ;;
+        *) fail "check in $VM failed: $what: exit $rc, expected $allowed" ;;
+    esac
+}
+
+vm_bridge_into() {    # vm_bridge_into <bridge variable> <address variable>: the VM network's bridge and the Host's address on it
+    local _xml _br _addr
+    _xml=$(virsh net-dumpxml "agentbox-$VM") || fail "virsh net-dumpxml agentbox-$VM failed"
+    _br=$(printf '%s' "$_xml" | python3 -c 'import sys, xml.etree.ElementTree as E; print(E.fromstring(sys.stdin.read()).find("bridge").get("name"))') \
+        || fail "the network agentbox-$VM names no bridge"
+    _addr=$(ip -4 -o addr show dev "$_br" | awk '{split($4, a, "/"); print a[1]; exit}')
+    [ -n "$_addr" ] || fail "the bridge $_br has no IPv4 address"
+    printf -v "$1" '%s' "$_br"
+    printf -v "$2" '%s' "$_addr"
+}
+
+vm_check_apparmor() {    # the VM's QEMU confined, and virt-aa-helper listing its disks and fw_cfg files
+    local domain=agentbox-$VM uuid paths path tries=0
+    until collect_apparmor_evidence "$domain"; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 10 ] || fail "no QEMU process or AppArmor profile for $domain"
+        sleep 3
+    done
+    assert "$domain's QEMU is confined by its own libvirt profile" \
+        bash -c "tail -n 1 \"\$1\" | grep -qE '^summary: $domain confined=yes '" _ "$STATE/apparmor-evidence.txt"
+    uuid=$(virsh domuuid "$domain" | tr -d '[:space:]')
+    paths=$(virsh dumpxml "$domain" | python3 -c '
+import sys, xml.etree.ElementTree as E
+d = E.fromstring(sys.stdin.read())
+for e in d.iter("entry"):
+    if e.get("file"):
+        print(e.get("file"))
+for s in d.iter("source"):
+    if s.get("file"):
+        print(s.get("file"))
+') || fail "virsh dumpxml $domain failed"
+    {
+        echo "--- the files $domain names (fw_cfg files and disks), and whether virt-aa-helper lists them:"
+        while read -r path; do
+            [ -n "$path" ] || continue
+            if grep -qF "\"$path\"" "/etc/apparmor.d/libvirt/libvirt-$uuid.files"; then
+                echo "virt-aa-helper-lists: yes $path"
+            else
+                echo "virt-aa-helper-lists: no $path"
+            fi
+        done <<< "$paths"
+    } | tee -a "$STATE/apparmor-evidence.txt"
+    assert_contains "the domain names fw_cfg files under /var/lib/agentbox" "$paths" "/var/lib/agentbox/vm-"
 }
 
 step_create_vm() {
-    log "== 4. create and start a VM"
+    step_begin 4 "create and start a VM"
     run agentbox create "$VM" --memory-mib 4096 --data-disk-gib 20
     [ -f "$STATE/sshkey" ] || run ssh-keygen -q -t ed25519 -N '' -C "Agent Box host test" -f "$STATE/sshkey"
     run agentbox add-ssh-key "$VM" "$STATE/sshkey.pub"
@@ -587,270 +799,607 @@ step_create_vm() {
     run agentbox start "$VM"
     load_ssh
     wait_ssh
-    local domain uuid
-    domain=agentbox-$VM
-    capture uuid virsh domuuid "$domain"
-    collect_apparmor_evidence "$domain"
-    local evidence
-    evidence=$(cat "$STATE/apparmor-evidence.txt")
-    assert_contains "the VM's QEMU is confined by its libvirt profile" "$evidence" "libvirt-$uuid (enforce)"
-    assert_contains "the VM's profile names its fw_cfg files under /var/lib/agentbox" "$evidence" "agentbox/vm-"
+    vm_check_apparmor
+    step_end 4 "a VM starts, confined, and SSH answers"
+}
+
+# --- 5.-7. from inside the VM, Activity, Control Room, import -------------------------------
+
+vm_network_checks() {    # the resolver, the proxy and the direct-IP refusal
+    local gw nameserver resolved name blocked br hostaddr via table
+    vm_bridge_into br hostaddr
+    log "the VM network: bridge $br, the Host's address $hostaddr"
+    vm_capture gw 'ip route show default | awk "{print \$3; exit}"'
+    assert_eq "the VM's default gateway is the Host on its bridge" "$hostaddr" "$gw"
+    vm_capture nameserver 'awk "/^nameserver/ {print \$2; exit}" /etc/resolv.conf'
+    assert_eq "the VM's resolver is the Host" "$hostaddr" "$nameserver"
+    name=host-test-$(openssl rand -hex 6).com
+    vm_capture resolved "getent hosts $name | awk '{print \$1; exit}'"
+    assert_eq "DNS answers every name with the Host ($name)" "$hostaddr" "$resolved"
+    vm_expect_exit "the proxy lets github.com through" 0 'curl -sS --max-time 60 -o /dev/null https://github.com'
+    # the proxy refuses with a TLS alert (exit 35) or holds the name past the timeout (28)
+    vm_expect_exit "the proxy does not let example.net through" 28,35 'curl -sS --max-time 15 -o /dev/null https://example.net'
+    capture blocked agentbox blocked "$VM" --json
+    assert "agentbox blocked lists example.net (held or refused by the proxy)" \
+        python3 -c 'import json, sys; sys.exit(0 if any(r.get("domain") == "example.net" for r in json.loads(sys.argv[1])) else 1)' "$blocked"
+    # a direct IP: the Host itself reaches it, the VM's packets to it are dropped
+    expect_exit "the Host reaches $DIRECT_IP on 443 (else the VM's refusal proves nothing)" 0 \
+        curl -ksS --max-time 15 -o /dev/null "https://$DIRECT_IP/"
+    vm_capture via "ip route get $DIRECT_IP | sed -n 's/.* via \\([^ ]*\\) .*/\\1/p'"
+    assert_eq "a direct IP leaves the VM through the Host" "$hostaddr" "$via"
+    capture_quiet table nft list table inet agentbox_vm
+    assert_contains "the kernel's agentbox_vm drops what $br sends to other addresses than the Host" \
+        "$table" "iifname \"$br\" ip daddr != $hostaddr drop"
+    vm_expect_exit "a direct IP is dropped (a timeout, not a refusal from elsewhere)" 28 \
+        "curl -ksS --connect-timeout 10 --max-time 15 -o /dev/null https://$DIRECT_IP/"
+}
+
+control_room_answers() {    # control_room_answers [ip netns exec NS] <url>: agentbox-web answers there
+    local headers
+    headers=$("$@" 2>/dev/null) || return 1
+    grep -qiE '^server: agentbox-web' <<< "$headers"
+}
+
+check_listeners() {    # check_listeners <port> <address>: only agentbox-web listens on the port, only there
+    local port=$1 addr=$2 out line local_addr pid
+    capture out ss -ltnpH "sport = :$port"
+    [ -n "$out" ] || fail "nothing listens on TCP $port"
+    while read -r line; do
+        local_addr=$(awk '{print $4}' <<< "$line")
+        [ "$local_addr" = "$addr:$port" ] || fail "TCP $port listens on $local_addr; only $addr:$port is expected"
+        pid=$(grep -oE 'pid=[0-9]+' <<< "$line" | head -1 | cut -d= -f2 || :)
+        [ -n "$pid" ] || fail "ss names no process for $local_addr"
+        grep -q 'agentbox-web\.service' "$PROC/$pid/cgroup" || \
+            fail "the listener on $local_addr (pid $pid) is not agentbox-web.service: $(cat "$PROC/$pid/cgroup" 2>&1)"
+    done <<< "$out"
+    log "ok: only agentbox-web.service listens on TCP $port, only on $addr"
+}
+
+host_addresses() {    # this VM's global IPv4 addresses
+    ip -4 -o addr show scope global | awk '{split($4, a, "/"); print a[1]}'
+}
+
+check_vm_secret() {    # a VM secret arrives in a login shell; its value never reaches the log
+    log "--- a VM secret"
+    local secret got envout want
+    secret=$(openssl rand -hex 16)
+    (umask 077; printf '%s\n' "$secret" > "$STATE/secret")
+    run_stdin "$STATE/secret" agentbox set-secret "$VM" HOST_TEST_SECRET
+    rm -f "$STATE/secret"
+    run agentbox restart "$VM"
+    wait_ssh
+    # only its hash comes back, so the value never reaches the log
+    vm_capture got 'printf %s "$HOST_TEST_SECRET" | sha256sum | cut -d" " -f1'
+    want=$(printf %s "$secret" | sha256sum | cut -d' ' -f1)
+    assert_eq "the VM secret arrives in a login shell (its sha256)" "$want" "$got"
+    capture_quiet envout agentbox env "$VM"
+    case $envout in
+        *"$secret"*) fail "agentbox env shows the secret's value (its output is not logged for that reason)" ;;
+    esac
+    log "ok: agentbox env never shows the secret's value"
+    printf '%s\n' "$envout"
+    assert_contains "agentbox env names the secret" "$envout" "HOST_TEST_SECRET"
 }
 
 step_vm_checks() {
-    log "== 5. the VM's network, secrets, Activity, Control Room and import"
-    local gw nameserver resolved
-    vm_capture gw 'ip route show default | awk "{print \$3; exit}"'
-    [ -n "$gw" ] || fail "the VM has no default gateway"
-    vm_capture nameserver 'awk "/^nameserver/ {print \$2; exit}" /etc/resolv.conf'
-    assert_eq "the VM's resolver is the Host" "$gw" "$nameserver"
-    vm_capture resolved 'getent hosts a-name-that-does-not-exist.invalid | awk "{print \$1; exit}"'
-    assert_eq "DNS answers every name with the Host" "$gw" "$resolved"
-    vm_run "the proxy lets github.com through" 'curl -fsS --max-time 60 -o /dev/null https://github.com'
-    vm_run "another name is not let through" '! curl -fsS --max-time 10 -o /dev/null https://example.net'
-    local blocked
-    capture blocked agentbox blocked "$VM"
-    assert_contains "the proxy holds or refused example.net" "$blocked" "example.net"
-    vm_capture resolved 'ip route get 1.1.1.1 | sed -n "s/.* via \([^ ]*\) .*/\1/p"'
-    assert_eq "a direct IP leaves the VM through the Host" "$gw" "$resolved"
-    vm_run "a direct IP is refused" '! curl -fsS --max-time 10 -k -o /dev/null https://1.1.1.1'
+    step_begin 5 "from inside the VM: DNS, the proxy, a direct IP, a VM secret; Activity"
+    vm_network_checks
 
-    log "--- a VM secret"
-    local secret got envout
-    secret=$(openssl rand -hex 16)
-    umask 077
-    printf '%s\n' "$secret" > "$STATE/secret"
-    run_stdin "$STATE/secret" agentbox set-secret "$VM" HOST_TEST_SECRET
-    run agentbox restart "$VM"
-    wait_ssh
-    vm_capture got 'printf %s "$HOST_TEST_SECRET"'
-    if [ "$got" != "$secret" ]; then
-        fail "the VM secret did not arrive in the VM (read ${#got} characters, expected ${#secret})"
-    fi
-    log "ok: the VM secret arrives in a login shell"
-    capture envout agentbox env "$VM"
-    assert_contains "agentbox env names the secret" "$envout" "HOST_TEST_SECRET"
-    assert_not_contains "agentbox env never shows its value" "$envout" "$secret"
+    check_vm_secret
 
     log "--- Activity in its journald namespace"
     log "+ journalctl --namespace=agentbox > $STATE/activity.txt"
-    journalctl --namespace=agentbox --no-pager -o cat > "$STATE/activity.txt" || fail "no Activity journal"
+    journalctl --namespace=agentbox --no-pager -o cat > "$STATE/activity.txt" || fail "no Activity journal (journalctl --namespace=agentbox failed)"
+    tail -n 20 "$STATE/activity.txt"
     assert "Activity has entries" test -s "$STATE/activity.txt"
     assert "Activity records the VM" grep -qF "$VM" "$STATE/activity.txt"
     assert "Activity records the secret by name" grep -qF "HOST_TEST_SECRET" "$STATE/activity.txt"
+    step_end 5 "the VM's resolver, proxy, direct-IP drop and secret; Activity"
 
-    log "--- the Control Room on loopback"
-    local port
-    port=$(python3 -c 'import json,sys; print(json.load(open("/etc/agentbox/host.json"))["web_port"])')
-    run curl -kfsS --max-time 20 -o /dev/null "https://127.0.0.1:$port/"
-    assert "the Control Room listens on loopback only" bash -c "ss -ltnH 'sport = :$port' | grep -q '127.0.0.1:$port'"
+    step_begin 6 "the Control Room on loopback, and on loopback only"
+    local port addr
+    port=$(web_port)
+    wait_until "agentbox-web answers on https://127.0.0.1:$port/" 60 \
+        control_room_answers curl -ksS --max-time 10 -o /dev/null -D - "https://127.0.0.1:$port/"
+    check_listeners "$port" 127.0.0.1
+    for addr in $(host_addresses); do
+        expect_exit "the Control Room is refused on this VM's address $addr" 7 \
+            curl -ksS --max-time 10 -o /dev/null "https://$addr:$port/"
+    done
+    step_end 6 "the Control Room on loopback only"
 
-    log "--- agentbox import"
+    step_begin 7 "agentbox import"
     mkdir -p "$STATE/import-src"
     printf 'hello from the Host test\n' > "$STATE/import-src/hello.txt"
     run agentbox import "$VM" "$STATE/import-src"
-    local read_back
+    local read_back denials
     vm_capture read_back 'cat ~/code/import-src/hello.txt'
     assert_eq "the imported file is in the VM" "hello from the Host test" "$read_back"
+    vm_check_apparmor
+    kernel_denials_into denials "$(cat "$STATE/build-started")"
+    {
+        echo
+        echo "== AppArmor DENIED lines since the Build until after the import:"
+        printf '%s\n' "${denials:-  (none)}"
+    } | tee -a "$STATE/apparmor-evidence.txt"
+    assert_not_contains "AppArmor denied QEMU nothing under /var/lib/agentbox" "$denials" "/var/lib/agentbox/"
+    step_end 7 "agentbox import, its disk allowed by virt-aa-helper's listing"
+}
+
+# --- QEMU's files group, units, the nftables.service drop-in ------------------------------------
+
+check_qemu_group_members() {    # libvirt-qemu alone, as a member and by primary group
+    local line members gid others
+    line=$(getent group agentbox-qemu) || fail "no group agentbox-qemu: the .deb's sysusers file did not run"
+    log "group: $line"
+    members=$(cut -d: -f4 <<< "$line")
+    gid=$(cut -d: -f3 <<< "$line")
+    assert_eq "agentbox-qemu has no member but libvirt-qemu" "libvirt-qemu" "$members"
+    others=$(getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}' | tr '\n' ' ')
+    others=${others% }
+    assert_eq "no user has agentbox-qemu as primary group (getent group does not list those)" "" "$others"
 }
 
 step_qemu_files_group() {
-    log "== QEMU's files group"
-    local members
-    members=$(getent group agentbox-qemu | cut -d: -f4) || fail "no group agentbox-qemu: the .deb's sysusers file did not run"
-    assert_eq "agentbox-qemu has no member but libvirt-qemu" "libvirt-qemu" "${members:-}"
-    local primary
+    step_begin qemu-group "QEMU's files group agentbox-qemu"
+    local primary warnings
+    check_qemu_group_members
     primary=$(id -gn libvirt-qemu) || fail "no user libvirt-qemu: the libvirt package makes it"
     assert_eq "libvirt-qemu's primary group is kvm" "kvm" "$primary"
+    host_warnings_into warnings
+    assert_not_contains "agentbox status sees the group unshared" "$warnings" "qemu_files_group_shared"
     local file=/var/lib/agentbox/host-test-readable
     install -m 0640 -o root -g agentbox-qemu /dev/null "$file"
     printf 'readable by agentbox-qemu\n' > "$file"
     assert_eq "QEMU's user reads a 0640 file of agentbox-qemu" "readable by agentbox-qemu" \
         "$(runuser -u libvirt-qemu -- cat "$file")"
     chmod 0600 "$file"
-    refused "QEMU's user reads a 0600 file" runuser -u libvirt-qemu -- cat "$file"
+    expect_exit "QEMU's user is refused a 0600 file (cat exits 1)" 1 runuser -u libvirt-qemu -- cat "$file"
     rm -f "$file"
+    step_end qemu-group "agentbox-qemu holds libvirt-qemu only"
 }
 
 step_units_ordering() {
-    log "== libvirt-guests, nftables.service and sockets.target"
+    step_begin units "libvirt-guests, nftables.service and sockets.target"
     local enabled
     enabled=$(systemctl is-enabled libvirt-guests.service 2>&1) || :
-    log "libvirt-guests.service is: ${enabled:-unknown}"
     assert_eq "libvirt-guests.service is enabled" "enabled" "$enabled"
-    local guests_default
-    guests_default=$(cat /etc/default/libvirt-guests 2>/dev/null) || guests_default=
     log "--- /etc/default/libvirt-guests (the libvirt package's, which setup leaves alone)"
-    printf '%s\n' "$guests_default"
-    assert "the Ubuntu package ships the nftables.service drop-in" \
-        test -f /usr/lib/systemd/system/nftables.service.d/agentbox.conf
+    cat /etc/default/libvirt-guests 2>/dev/null || echo "  (no such file)"
     log "--- systemd-analyze critical-chain nftables.service"
     systemd-analyze critical-chain nftables.service || :
-    log "--- systemctl show nftables.service"
+    log "--- systemctl show nftables.service, sockets.target, agentbox-ports.service"
     systemctl show nftables.service -p After -p Before -p WantedBy -p RequiredBy -p DropInPaths || :
-    log "--- systemctl show sockets.target"
     systemctl show sockets.target -p After -p Before || :
-    log "--- systemctl show agentbox-ports.service"
     systemctl show agentbox-ports.service -p After -p Before || :
+    assert "nftables.service has the .deb's drop-in" \
+        bash -c 'systemctl show -p DropInPaths --value nftables.service | grep -q /usr/lib/systemd/system/nftables.service.d/agentbox.conf'
     assert "agentbox-ports.service is ordered before sockets.target" \
-        bash -c "systemctl show agentbox-ports.service -p Before | grep -q sockets.target"
+        bash -c 'systemctl show -p Before --value agentbox-ports.service | grep -qw sockets.target'
     log "--- this boot's start times (monotonic)"
     journalctl -b --no-pager -o short-monotonic -u nftables.service -u sockets.target \
         -u agentbox-ports.service -u agentbox-vmnet.service || :
+    step_end units "libvirt-guests enabled, the drop-in and the ordering in place"
+}
+
+nft_table_matches_file() {    # nft_table_matches_file <what> <table> <file>: the kernel has exactly what the file loads
+    # The file is loaded into an empty network namespace of its own, with the same nft and
+    # kernel, and the two listings must be the same text.
+    local what=$1 table=$2 file=$3 ns=hostcmp-$RUNID kernel expected rc=0
+    [ -f "$file" ] || fail "$what: $file is missing"
+    log "check: $what (inet $table in the kernel against $file)"
+    kernel=$(nft list table inet "$table" 2>&1) || fail "$what: inet $table is not loaded in the kernel: $kernel"
+    if ip netns list | awk '{print $1}' | grep -qxF "$ns"; then ip netns del "$ns"; fi
+    ip netns add "$ns" || fail "$what: cannot make the network namespace $ns to compare in"
+    expected=$(ip netns exec "$ns" sh -c 'nft -f "$1" && nft list table inet "$2"' sh "$file" "$table" 2>&1) || rc=$?
+    ip netns del "$ns" || :
+    [ "$rc" = 0 ] || fail "$what: $file does not load in an empty network namespace: $expected"
+    if [ "$kernel" != "$expected" ]; then
+        log "--- inet $table as $file loads it (in an empty network namespace):"
+        printf '%s\n' "$expected"
+        log "--- inet $table in the kernel:"
+        printf '%s\n' "$kernel"
+        log "--- the difference (file, then kernel):"
+        diff <(printf '%s\n' "$expected") <(printf '%s\n' "$kernel") || :
+        fail "$what: the kernel's inet $table is not what $file loads"
+    fi
+    log "ok: $what"
+}
+
+own_tables_loaded() {    # own_tables_loaded <when>
+    nft_table_matches_file "inet agentbox_vm is loaded as the file says $1" agentbox_vm /etc/agentbox/vm-input.nft
+    nft_table_matches_file "inet agentbox_ports is loaded as the file says $1" agentbox_ports /etc/agentbox/ports.nft
+}
+
+step_nftables_dropin() {
+    step_begin nftables "the nftables.service drop-in brings both own tables back after a flush"
+    local mark=hosttest_$RUNID op flushed
+    log "nftables.service is $(systemctl is-enabled nftables.service 2>&1 || :) and $(systemctl is-active nftables.service 2>&1 || :)"
+    log "--- /etc/nftables.conf, its first lines:"
+    head -n 5 /etc/nftables.conf || :
+    own_tables_loaded "before nftables.service is touched"
+    # A table of this run's own shows whether the operation flushed the ruleset; the second
+    # restart and the stop flush it whatever the configuration (nftables.service's ExecStop),
+    # so the check cannot pass with nothing flushed.
+    for op in restart restart reload stop; do
+        run nft add table inet "$mark"
+        run systemctl "$op" nftables.service
+        if nft list table inet "$mark" >/dev/null 2>&1; then flushed=no; else flushed=yes; fi
+        log "systemctl $op nftables.service flushed the ruleset: $flushed"
+        own_tables_loaded "after systemctl $op nftables.service"
+        nft delete table inet "$mark" 2>/dev/null || :
+        case $op in
+            stop) assert_eq "the stop flushed the ruleset (so the drop-in was needed)" yes "$flushed" ;;
+        esac
+    done
+    log "the flush took ufw's and libvirt's own rules too; ufw is enabled again to make its rules again"
+    if ufw status | head -1 | grep -q 'Status: active'; then
+        run ufw --force disable
+        run ufw --force enable
+        assert "ufw's rules are in the kernel again" bash -c 'iptables -S ufw-user-input >/dev/null'
+    fi
+    log "libvirt's network rules come back with the next boot (nothing before it needs them)"
+    step_end nftables "both own tables back after restart, reload and stop of nftables.service"
+}
+
+# --- 8./9. reboot and poweroff ------------------------------------------------------------------
+
+write_resume_unit() {    # the one-shot unit that runs this script again at the next boot
+    # STATE holds only plain characters (check_state_dir), so nothing needs quoting. It runs
+    # after the services the checks need, and is not ordered after multi-user.target, which
+    # it is wanted by (that would be an ordering cycle).
+    cat > "$UNIT_DIR/$RESUME_UNIT" <<UNIT
+[Unit]
+Description=Agent Box host test: continue after the reboot or poweroff
+Wants=network-online.target
+After=network-online.target libvirtd.service libvirt-guests.service agentbox-vmnet.service agentbox-ports.service agentbox-web.service
+ConditionPathExists=$STATE/phase
+
+[Service]
+Type=oneshot
+ExecStart=$SELF --resume --state $STATE
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    log "--- $UNIT_DIR/$RESUME_UNIT"
+    cat "$UNIT_DIR/$RESUME_UNIT"
+    run systemctl daemon-reload
+    run systemctl enable "$RESUME_UNIT"
+}
+
+forget_resume_unit() {
+    systemctl disable "$RESUME_UNIT" >/dev/null 2>&1 || :
+    rm -f "$UNIT_DIR/$RESUME_UNIT"
+    systemctl daemon-reload >/dev/null 2>&1 || :
+}
+
+set_phase() {
+    printf '%s\n' "$1" > "$STATE/phase"
+    log "phase: $1"
+}
+
+vm_runs_unsaved() {    # before the Host goes down: the VM runs and has no managed save
+    local json state info
+    capture_quiet json agentbox status --json
+    state=$(json_field "d.get('$VM', {}).get('state', 'missing')" "$json")
+    assert_eq "$VM runs before the Host goes down" running "$state"
+    capture info virsh dominfo "agentbox-$VM"
+    assert "$VM has no managed save before the Host goes down" grep -qE '^Managed save:[[:space:]]+no' <<< "$info"
+    log "libvirt-guests' settings that decide what happens to it:"
+    grep -E '^[[:space:]]*(ON_BOOT|ON_SHUTDOWN|SHUTDOWN_TIMEOUT|PARALLEL_SHUTDOWN|URIS)=' /etc/default/libvirt-guests 2>/dev/null \
+        || log "  (none set in /etc/default/libvirt-guests: libvirt-guests' defaults apply)"
+    if ! grep -qE '^[[:space:]]*ON_SHUTDOWN=shutdown' /etc/default/libvirt-guests 2>/dev/null; then
+        log "WARNING: ON_SHUTDOWN=shutdown is not set: if libvirt-guests suspends the VM instead, the next check fails"
+    fi
+}
+
+judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests itself logged in the boot that ended>
+    # Only the lines of its own processes (_SYSTEMD_UNIT): systemd's own lines about the unit
+    # carry its description, "Suspend/Resume Running libvirt Guests" on Ubuntu.
+    local domain=$1 text=$2
+    log "--- what libvirt-guests.service's processes logged in the boot that ended:"
+    printf '%s\n' "${text:-  (nothing)}"
+    [ -n "$text" ] || fail "libvirt-guests logged nothing in the boot that ended: it did not shut $domain down"
+    if grep -qiE 'suspend|managed ?save|saving' <<< "$text"; then
+        fail "libvirt-guests saved $domain instead of shutting it down (ON_SHUTDOWN=suspend?): the journal is above"
+    fi
+    if grep -qiE 'timed out|timeout|fail|forc|destroy|kill' <<< "$text"; then
+        fail "libvirt-guests reported a timeout, a failure or a forced stop: the journal is above"
+    fi
+    grep -F "$domain" <<< "$text" | grep -qiE 'complete' || \
+        fail "libvirt-guests logged no completed shutdown of $domain (a line naming it and 'complete'): the journal is above"
+    log "ok: libvirt-guests shut $domain down, without a save, a timeout or a forced stop"
+}
+
+vm_shut_down_cleanly() {    # after the boot: the VM is off, not saved, its disks clean
+    local when=$1 json state info bootlog
+    capture_quiet json agentbox status --json
+    state=$(json_field "d.get('$VM', {}).get('state', 'missing')" "$json")
+    assert_eq "$VM is shut off after the $when (agentbox status)" "shut off" "$state"
+    capture info virsh dominfo "agentbox-$VM"
+    assert "$VM has no managed save after the $when" grep -qE '^Managed save:[[:space:]]+no' <<< "$info"
+    virsh domstate --reason "agentbox-$VM" || :
+    assert "the journal kept the boot that ended" bash -c 'journalctl --list-boots --no-pager | grep -qE "^[[:space:]]*-1[[:space:]]"'
+    log "--- libvirt-guests.service in the boot that ended, systemd's lines included:"
+    journalctl -b -1 -u libvirt-guests.service --no-pager -o short-iso || :
+    bootlog=$(journalctl -b -1 _SYSTEMD_UNIT=libvirt-guests.service --no-pager -o cat) || bootlog=
+    judge_guests_journal "agentbox-$VM" "$bootlog"
+    run qemu-img check "/var/lib/agentbox/vms/$VM-system.qcow2"
+    run qemu-img check "/var/lib/agentbox/vms/$VM-data.qcow2"
 }
 
 step_reboot() {
-    log "== 8. reboot the Host"
+    step_begin 8 "reboot the Host"
     run agentbox status
+    vm_runs_unsaved
     set_phase after-reboot
     write_resume_unit
+    STOPPING_FOR=reboot
     run systemctl reboot --no-block
     sleep 600
+    STOPPING_FOR=
     fail "the Host did not reboot (systemctl reboot --no-block returned, it is still up)"
 }
 
-run_after_reboot() {
-    log "== 8. after the reboot: the VM network rules and agentbox status"
+after_boot_common() {
     forget_resume_unit
-    local state
-    state=$(systemctl is-system-running 2>/dev/null) || :
-    log "system state: ${state:-unknown}"
+    log "system state: $(systemctl is-system-running 2>/dev/null || :)"
     wait_unit agentbox-ports.service 120
     wait_unit agentbox-vmnet.service 120
-    run nft list table inet agentbox_vm
+    wait_unit agentbox-web.service 120
+}
+
+run_after_reboot() {
+    step_begin 8 "after the reboot: libvirt-guests, the VM network rules and agentbox status"
+    after_boot_common
+    own_tables_loaded "after the reboot"
     run agentbox status
-    local json vmstate
-    capture json agentbox status --json
-    vmstate=$(json_field 'd.get("'"$VM"'", {}).get("state", "missing")' "$json")
-    log "state of $VM after the reboot: $vmstate"
-    case $vmstate in
-        "shut off"|paused) log "ok: libvirt-guests stopped $VM for the reboot ($vmstate)" ;;
-        *) fail "$VM is '$vmstate' after the reboot: libvirt-guests did not shut it down" ;;
-    esac
-    run qemu-img check "/var/lib/agentbox/vms/$VM-data.qcow2"
+    local warnings
+    host_warnings_into warnings
+    assert_not_contains "no Host-firewall warning after the reboot" "$warnings" "host_firewall"
+    vm_shut_down_cleanly reboot
     run agentbox start "$VM"
     load_ssh
     wait_ssh
+    vm_network_checks
+    step_end 8 "a reboot: VM shut down by libvirt-guests, rules back, the VM's network refuses again"
 }
 
 step_shutdown() {
-    log "== 9. power off the Host"
-    run agentbox start "$VM"
-    load_ssh
-    wait_ssh
+    step_begin 9 "power off the Host"
+    vm_runs_unsaved
     set_phase after-shutdown
     write_resume_unit
+    STOPPING_FOR=poweroff
     run systemctl poweroff --no-block
     sleep 600
+    STOPPING_FOR=
     fail "the Host did not power off (systemctl poweroff --no-block returned, it is still up)"
 }
 
 run_after_shutdown() {
-    log "== 9. after the poweroff: libvirt-guests shut the VM down cleanly"
-    forget_resume_unit
-    local state json vmstate bootlog
-    state=$(systemctl is-system-running 2>/dev/null) || :
-    log "system state: ${state:-unknown}"
-    capture json agentbox status --json
-    vmstate=$(json_field 'd.get("'"$VM"'", {}).get("state", "missing")' "$json")
-    log "state of $VM after the poweroff: $vmstate"
-    case $vmstate in
-        "shut off"|paused) log "ok: $VM is $vmstate" ;;
-        *) fail "$VM is '$vmstate' after the poweroff" ;;
-    esac
-    run qemu-img check "/var/lib/agentbox/vms/$VM-data.qcow2"
-    assert "the journal kept the previous boot" bash -c 'journalctl --list-boots | grep -qE "^-1( |$)"'
-    bootlog=$(journalctl -b -1 -u libvirt-guests.service --no-pager -o cat) || bootlog=
-    printf '%s\n' "$bootlog"
-    assert "libvirt-guests logged its shutdown of the guests" test -n "$bootlog"
-    if printf '%s\n' "$bootlog" | grep -qiE "timed out|timeout|failed|force"; then
-        fail "libvirt-guests reported a timeout, a failure or a forced shutdown (above)"
-    fi
-    log "ok: libvirt-guests shut the VM down without a timeout or failure"
+    step_begin 9 "after the poweroff: libvirt-guests shut the VM down cleanly"
+    after_boot_common
+    own_tables_loaded "after the poweroff"
+    vm_shut_down_cleanly poweroff
+    step_end 9 "a poweroff: VM shut down by libvirt-guests, disks clean"
 }
 
-netns_cleanup() {
-    ip netns del aboxhome 2>/dev/null || :
-    ip netns del aboxoutside 2>/dev/null || :
-    ip link del aboxhome0 2>/dev/null || :
-    ip link del aboxout0 2>/dev/null || :
+# --- 10. Network mode ---------------------------------------------------------------------------
+
+# Names of this run's own, so nothing that was there before is touched: never "abox-*", which
+# Agent Box's rules treat as a VM bridge.
+netns_names() {
+    NS_HOME=hthome-$RUNID
+    NS_OUT=htout-$RUNID
+    LINK_HOME=hth$RUNID
+    LINK_OUT=hto$RUNID
+}
+
+make_netns() {    # make_netns <name>: refuses one that exists
+    if ip netns list | awk '{print $1}' | grep -qxF "$1"; then
+        fail "a network namespace $1 exists already: not this run's, so it is left alone"
+    fi
+    run ip netns add "$1"
+    echo "$1" >> "$STATE/netns-made"
+}
+
+make_veth() {    # make_veth <host side> <namespace>: the peer is <host side>p in the namespace
+    if ip link show "$1" >/dev/null 2>&1; then
+        fail "a link $1 exists already: not this run's, so it is left alone"
+    fi
+    run ip link add "$1" type veth peer name "${1}p"
+    run ip link set "${1}p" netns "$2"
+}
+
+netns_cleanup() {    # only the namespaces this run made; their veth pairs go with them
+    local ns
+    [ -f "$STATE/netns-made" ] || return 0
+    while read -r ns; do
+        [ -n "$ns" ] || continue
+        log "+ ip netns del $ns"
+        ip netns del "$ns" 2>/dev/null || :
+    done < "$STATE/netns-made"
+    rm -f "$STATE/netns-made"
+}
+
+start_probe() {    # start_probe <address> <port>: a plain HTTP listener, the outside's positive control
+    mkdir -p "$STATE/probe"
+    python3 -m http.server --bind "$1" --directory "$STATE/probe" "$2" >/dev/null 2>&1 &
+    PROBE_PID=$!
+    wait_until "the probe listener on $1:$2" 30 curl -sS --max-time 3 -o /dev/null "http://$1:$2/"
+}
+
+stop_probe() {
+    [ -z "$PROBE_PID" ] || kill "$PROBE_PID" 2>/dev/null || :
+    PROBE_PID=
 }
 
 step_network_mode() {
-    log "== 10. Network mode: a port reachable from the home network and refused from elsewhere"
-    log "The home network and the outside are two network namespaces on this same VM (aboxhome, aboxoutside), not two machines."
-    netns_cleanup
-    local home_client outside_client outside_host port prefix
+    step_begin 10 "Network mode: the Control Room reachable from the home network and refused from elsewhere"
+    netns_names
+    log "The home network and the outside are two network namespaces on this same VM ($NS_HOME, $NS_OUT), not two machines."
+    local prefix home_client port outside_host=198.51.100.1 outside_client=198.51.100.20 probe=18081 table warnings
     prefix=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).prefixlen)' "$HOME_NETWORK")
     home_client=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 20)' "$HOME_NETWORK")
-    outside_host=198.51.100.1
-    outside_client=198.51.100.20
-    run ip netns add aboxhome
-    run ip netns add aboxoutside
-    run ip link add aboxhome0 type veth peer name aboxhome1
-    run ip link set aboxhome1 netns aboxhome
-    run ip addr add "$BIND/$prefix" dev aboxhome0
-    run ip link set aboxhome0 up
-    run ip -n aboxhome addr add "$home_client/$prefix" dev aboxhome1
-    run ip -n aboxhome link set aboxhome1 up
-    run ip -n aboxhome link set lo up
-    run ip link add aboxout0 type veth peer name aboxout1
-    run ip link set aboxout1 netns aboxoutside
-    run ip addr add "$outside_host/24" dev aboxout0
-    run ip link set aboxout0 up
-    run ip -n aboxoutside addr add "$outside_client/24" dev aboxout1
-    run ip -n aboxoutside link set aboxout1 up
-    run ip -n aboxoutside link set lo up
-    run ip -n aboxoutside route add "$BIND" via "$outside_host"
-    port=$(python3 -c 'import json; print(json.load(open("/etc/agentbox/host.json"))["web_port"])')
-    run agentbox setup --owner-user "$(owner_user)" --mode network --bind "$BIND" \
-        --home-network "$HOME_NETWORK" --force
-    wait_url "the Control Room on $BIND" curl -kfsS --max-time 5 -o /dev/null "https://$BIND:$port/"
-    wait_url "the home network reaches the Control Room" \
-        ip netns exec aboxhome curl -kfsS --max-time 5 -o /dev/null "https://$BIND:$port/"
-    refused "another network reaches the Control Room" \
-        ip netns exec aboxoutside curl -kfsS --max-time 10 -o /dev/null "https://$BIND:$port/"
-    log "--- the Own table in Network mode"
-    nft list table inet agentbox_ports || :
+    port=$(web_port)
+    make_netns "$NS_HOME"
+    make_netns "$NS_OUT"
+    make_veth "$LINK_HOME" "$NS_HOME"
+    make_veth "$LINK_OUT" "$NS_OUT"
+    run ip addr add "$BIND/$prefix" dev "$LINK_HOME"
+    run ip link set "$LINK_HOME" up
+    run ip -n "$NS_HOME" addr add "$home_client/$prefix" dev "${LINK_HOME}p"
+    run ip -n "$NS_HOME" link set "${LINK_HOME}p" up
+    run ip -n "$NS_HOME" link set lo up
+    run ip addr add "$outside_host/24" dev "$LINK_OUT"
+    run ip link set "$LINK_OUT" up
+    run ip -n "$NS_OUT" addr add "$outside_client/24" dev "${LINK_OUT}p"
+    run ip -n "$NS_OUT" link set "${LINK_OUT}p" up
+    run ip -n "$NS_OUT" link set lo up
+    run ip -n "$NS_OUT" route add "$BIND" via "$outside_host"
+    local curl_home=(ip netns exec "$NS_HOME" curl -ksS --connect-timeout 10 --max-time 15 -o /dev/null)
+    local curl_out=(ip netns exec "$NS_OUT" curl -ksS --connect-timeout 10 --max-time 15 -o /dev/null)
+
+    run agentbox setup --mode network --bind "$BIND" --home-network "$HOME_NETWORK" \
+        --web-port "$port" --owner-user "$OWNER" --force
+    wait_until "agentbox-web answers on https://$BIND:$port/" 60 \
+        control_room_answers curl -ksS --max-time 5 -o /dev/null -D - "https://$BIND:$port/"
+    check_listeners "$port" "$BIND"
+    nft_table_matches_file "the Own table is loaded as ports.nft says, in Network mode" agentbox_ports /etc/agentbox/ports.nft
+    capture table nft list table inet agentbox_ports
+    assert_contains "the Own table lets the home network in" "$table" "ip saddr $HOME_NETWORK"
+    host_warnings_into warnings
+    assert_not_contains "agentbox status finds the Own table loaded" "$warnings" "port_rules_not_loaded"
+    assert_not_contains "the Adapter told ufw the home network's openings" "$warnings" "host_firewall"
     log "--- ufw in Network mode"
     ufw status verbose || :
+
+    log "--- with ufw active, as a Host runs"
+    wait_until "the home network reaches the Control Room (ufw active)" 30 \
+        control_room_answers ip netns exec "$NS_HOME" curl -ksS --max-time 5 -o /dev/null -D - "https://$BIND:$port/"
+    expect_exit "the outside does not reach the Control Room (ufw active: refused or dropped)" 7,28 \
+        "${curl_out[@]}" "https://$BIND:$port/"
+
+    log "--- the Own table alone: ufw off for a moment"
+    UFW_OFF_BY_US=1
+    run ufw --force disable
+    start_probe "$BIND" "$probe"
+    expect_exit "positive control: the outside reaches $BIND at all (the probe listener on $probe)" 0 \
+        ip netns exec "$NS_OUT" curl -sS --connect-timeout 10 --max-time 15 -o /dev/null "http://$BIND:$probe/"
+    stop_probe
+    expect_exit "the home network reaches the Control Room (Own table alone)" 0 "${curl_home[@]}" "https://$BIND:$port/"
+    expect_exit "the Own table alone refuses the outside (exit 7: its reject)" 7 "${curl_out[@]}" "https://$BIND:$port/"
+    run ufw --force enable
+    UFW_OFF_BY_US=0
+    assert_eq "ufw is active again" "Status: active" "$(ufw status | head -1)"
+
     log "--- back to Local-only"
-    run agentbox setup --owner-user "$(owner_user)" --force
-    wait_url "the Control Room on loopback again" curl -kfsS --max-time 5 -o /dev/null "https://127.0.0.1:$port/"
+    run agentbox setup --mode local --web-port "$port" --owner-user "$OWNER" --force
+    wait_until "agentbox-web answers on https://127.0.0.1:$port/ again" 60 \
+        control_room_answers curl -ksS --max-time 5 -o /dev/null -D - "https://127.0.0.1:$port/"
+    check_listeners "$port" 127.0.0.1
+    expect_exit "the home network no longer reaches the Control Room" 7,28 "${curl_home[@]}" "https://$BIND:$port/"
+    nft_table_matches_file "the Own table is loaded as ports.nft says, in Local-only" agentbox_ports /etc/agentbox/ports.nft
     netns_cleanup
+    step_end 10 "Network mode: home network in, outside refused, with ufw and by the Own table alone"
 }
 
 # --- the run --------------------------------------------------------------------------------
 
-case $phase in
-    "")
-        step_install
-        step_setup_ufw_inactive
-        step_setup_ufw_active
-        step_build_base
-        step_create_vm
-        step_vm_checks
-        step_qemu_files_group
-        step_units_ordering
-        if [ "$NO_REBOOT" = 1 ]; then
-            log "--no-reboot: the reboot and shutdown checks are left out"
-        else
-            step_reboot
+main() {
+    parse_args "$@"
+    guards
+    if [ "$RESUME" = 0 ]; then
+        [ -n "$DEB" ] || { usage >&2; fail "no .deb given"; }
+        [ -f "$DEB" ] || fail "no such file: $DEB"
+        [ ! -f /etc/agentbox/host.json ] || \
+            fail "this is no fresh Host (/etc/agentbox/host.json exists): run it on a fresh Ubuntu 26.04 VM, or a snapshot of one"
+    fi
+    check_state_dir
+    local phase=
+    [ -f "$STATE/phase" ] && phase=$(cat "$STATE/phase")
+    if [ "$RESUME" = 1 ]; then
+        [ -n "$phase" ] || fail "--resume, but $STATE holds no run to continue"
+        [ -f "$STATE/config" ] || fail "--resume, but $STATE has no config"
+        # shellcheck disable=SC1091
+        . "$STATE/config"
+    else
+        [ -z "$phase" ] || fail "$STATE holds a run at phase '$phase': continue it with --resume, or give a new --state"
+        resolve_owner
+        if [ -z "$BIND" ]; then
+            BIND=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1]).network_address + 10)' "$HOME_NETWORK") \
+                || fail "--home-network: not a network: $HOME_NETWORK"
         fi
-        ;;
-    after-reboot)
-        run_after_reboot
-        step_shutdown
-        ;;
-    after-shutdown)
-        run_after_shutdown
-        step_network_mode
-        ;;
-    *)
-        fail "unknown phase: $phase"
-        ;;
-esac
+        RUNID=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+        {
+            printf 'VM=%q\nHOME_NETWORK=%q\nBIND=%q\nOWNER=%q\n' "$VM" "$HOME_NETWORK" "$BIND" "$OWNER"
+            printf 'DIRECT_IP=%q\nNO_REBOOT=%q\nRUNID=%q\n' "$DIRECT_IP" "$NO_REBOOT" "$RUNID"
+        } > "$STATE/config"
+        : > "$STATE/host-test.log"
+        : > "$STATE/steps"
+        rm -f "$STATE/result" "$STATE/apparmor-evidence.txt"
+    fi
+    LOG=$STATE/host-test.log
 
-rm -f "$PHASE_FILE"
-printf 'passed\n' > "$STATE/result"
-log "host-test: PASSED; the log is $LOG"
+    # Everything below goes to the log as well as to the terminal.
+    exec > >(tee -a "$LOG") 2>&1
+    TEEING=1
+    trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
+    trap 'on_exit $?' EXIT
+
+    log "host-test: $(grep -h '^PRETTY_NAME=' /etc/os-release) on $(uname -m), $(systemd-detect-virt) with KVM"
+    log "state and log: $STATE; run $RUNID; VM $VM; owner $OWNER; home network $HOME_NETWORK, bind $BIND; direct IP $DIRECT_IP; no-reboot $NO_REBOOT"
+
+    if [ "$RESUME" = 0 ]; then
+        install -m 0755 "$(readlink -f "$0")" "$STATE/host-test.sh"
+        install -m 0644 "$DEB" "$STATE/$(basename "$DEB")"
+        printf '%s\n' "$(basename "$DEB")" > "$STATE/deb-name"
+    else
+        systemctl disable "$RESUME_UNIT" >/dev/null 2>&1 || :
+        log "resuming the run at phase: $phase"
+    fi
+    SELF=$STATE/host-test.sh
+    DEB_FILE=$STATE/$(cat "$STATE/deb-name")
+
+    case $phase in
+        "")
+            step_install
+            step_setup_ufw_inactive
+            step_setup_ufw_active
+            step_build_base
+            step_create_vm
+            step_vm_checks
+            step_qemu_files_group
+            step_units_ordering
+            step_nftables_dropin
+            if [ "$NO_REBOOT" = 1 ]; then
+                step_skipped 8 "the Host reboot (--no-reboot)"
+                step_skipped 9 "the Host poweroff and libvirt-guests (--no-reboot)"
+                step_network_mode
+                finish
+            fi
+            step_reboot
+            ;;
+        after-reboot)
+            run_after_reboot
+            step_shutdown
+            ;;
+        after-shutdown)
+            run_after_shutdown
+            step_network_mode
+            finish
+            ;;
+        *)
+            fail "unknown phase: $phase"
+            ;;
+    esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main "$@"
+fi
