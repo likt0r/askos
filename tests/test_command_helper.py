@@ -378,6 +378,14 @@ class OutputTest(HelperTest):
         # nothing is left on the state disk
         self.assertEqual(os.listdir(os.path.join(self.root, "var/lib/agentbox/command-output")), [])
 
+    def test_a_writer_faster_than_the_reads_does_not_grow_it(self):
+        """32 MiB in pieces of 1 MiB, 5 ms apart: faster than reading 1 MiB per poll would keep
+        up with, so the helper reads what is there at each poll and leaves out what came meanwhile."""
+        self.start(stdout_bytes=64 * 1024)
+        lines = self.request("allow", "grow", str(32 * 1024 * 1024), str(1024 * 1024), "5")
+        self.assertEqual(lines[-1], {"error": "output_too_large", "exit": 0})
+        self.assertLess(int(self.file("largest")), 20 * 1024 * 1024)
+
     def test_a_read_past_the_ceiling_is_killed_and_a_change_is_not(self):
         self.start(ceiling_seconds=1)
         started = time.monotonic()

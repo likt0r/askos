@@ -20,8 +20,8 @@ by it); <what> says what to do:
   group             start a child in its process group, note both PIDs in <dir>/group, wait
   stubborn          start a child in its process group that ignores TERM, note both PIDs in
                     <dir>/group, wait (TERM ends only this one)
-  grow N            write N bytes on stdout in pieces, noting the largest size its stdout file had
-                    in <dir>/largest
+  grow N [P [MS]]   write N bytes on stdout in pieces of P bytes (16 KiB) MS milliseconds apart
+                    (1), noting the largest size its stdout file had in <dir>/largest
   tmp               a temporary file through tempfile, its path on stdout
   watch             (as watch) print an event, then read stdin until it ends
   flood             write lines on stdout without end
@@ -91,11 +91,13 @@ def main(dir):
         note(dir, "group", json.dumps([os.getpid(), child.pid]))
         child.wait()
     elif what == "grow":
-        largest, piece = 0, b"g" * 16384
+        piece = b"g" * (int(args[1]) if len(args) > 1 else 16384)
+        pause = (int(args[2]) if len(args) > 2 else 1) / 1000
+        largest = 0
         for _ in range(int(args[0]) // len(piece)):
             os.write(1, piece)
             largest = max(largest, os.fstat(1).st_size)
-            time.sleep(0.001)
+            time.sleep(pause)
         note(dir, "largest", str(largest))
     elif what == "tmp":
         fd, path = tempfile.mkstemp()

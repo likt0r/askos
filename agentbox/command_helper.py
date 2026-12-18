@@ -159,6 +159,8 @@ WRITE_SECONDS = paths.tunable("AGENTBOX_COMMAND_WRITE_SECONDS", 10)             
 STDOUT_BYTES = paths.tunable("AGENTBOX_COMMAND_STDOUT_BYTES", 16 * 1024 * 1024)
 STDERR_HEAD_BYTES = paths.tunable("AGENTBOX_COMMAND_STDERR_HEAD_BYTES", 16 * 1024)
 STDERR_TAIL_BYTES = paths.tunable("AGENTBOX_COMMAND_STDERR_TAIL_BYTES", 48 * 1024)
+# a mutating command's stderr file: read this much, it starts again (OutputFile)
+STDERR_FILE_BYTES = paths.tunable("AGENTBOX_COMMAND_STDERR_FILE_BYTES", 16 * 1024 * 1024)
 CHILDREN = paths.tunable("AGENTBOX_COMMAND_CHILDREN", 16)       # running children, streams aside
 CHANGES = paths.tunable("AGENTBOX_COMMAND_CHANGES", 4)          # of them mutating ones
 STREAMS = paths.tunable("AGENTBOX_COMMAND_STREAMS", 2)
@@ -322,6 +324,11 @@ class Forward:
     def end(self):
         self.send(self.decoder.decode(b"", final=True))
 
+    def skip(self, n):
+        """n bytes it never got (OutputFile.read): past a cap, they count as too large."""
+        if n and self.left is not None:
+            self.too_large = True
+
     def send(self, text):
         if text:
             self.run.send({self.key: text})
@@ -351,6 +358,12 @@ class HeadAndTail:
         self.left_out += cut
         self.tail = data[cut:].decode("utf-8")
 
+    def skip(self, n):
+        """n bytes it never got (OutputFile.read): the tail so far goes with them, left out."""
+        self.head_left = 0
+        self.left_out += len(self.tail.encode("utf-8")) + n
+        self.tail, self.decoder = "", decoder()
+
     def end(self):
         self.add(self.decoder.decode(b"", final=True))
         gap = f"\n[agentbox-command: {self.left_out} bytes of stderr left out]\n" if self.left_out else ""
@@ -360,11 +373,15 @@ class HeadAndTail:
 class OutputFile:
     """A file a mutating child writes its stdout or stderr into (O_APPEND), unlinked once open:
     its writes succeed whether or not the helper still runs. The helper reads what it wrote and
-    truncates the file once it has read STDOUT_BYTES and fstat shows nothing it has not read
-    yet; the child's next write lands at the start again. Not RLIMIT_FSIZE: the child's own
-    children, which write VM disks, would inherit it."""
+    truncates the file once it has read `bytes` of it; the child's next write lands at the start
+    again. With lossless (stderr, whose tail counts), only when it has read all there is, or
+    once the file holds twice `bytes`; else (stdout, past its cap then) at once. What the child
+    wrote that the helper has not read then is left out. So a writer faster than the reads does not grow
+    the file without end either. Not RLIMIT_FSIZE: the child's own children, which write VM
+    disks, would inherit it."""
 
-    def __init__(self):
+    def __init__(self, bytes, lossless):
+        self.bytes, self.lossless = bytes, lossless
         path = os.path.join(paths.COMMAND_OUTPUT, secrets.token_hex(16))
         self.child = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW
                              | os.O_CLOEXEC, 0o600)
@@ -374,21 +391,24 @@ class OutputFile:
             os.unlink(path)
         self.read_bytes = 0
 
-    def read(self, sink, most=1024 * 1024):
-        """What was written since, at most `most` bytes, into sink."""
-        while most > 0:
-            data = os.read(self.fd, min(65536, most))
+    def read(self, sink):
+        """What was written since, as far as the file reached when it looked, into sink."""
+        left = os.fstat(self.fd).st_size - self.read_bytes
+        while left > 0:
+            data = os.read(self.fd, min(65536, left))
             if not data:
                 break
             self.read_bytes += len(data)
-            most -= len(data)
+            left -= len(data)
             sink.feed(data)
-        else:
-            return
-        if self.read_bytes >= STDOUT_BYTES and os.fstat(self.fd).st_size == self.read_bytes:
+        if self.read_bytes >= self.bytes:
+            unread = max(0, os.fstat(self.fd).st_size - self.read_bytes)
+            if self.lossless and unread and self.read_bytes + unread <= 2 * self.bytes:
+                return
             os.ftruncate(self.fd, 0)
             os.lseek(self.fd, 0, os.SEEK_SET)
             self.read_bytes = 0
+            sink.skip(unread)
 
     def close(self):
         for fd in (self.child, self.fd):
@@ -473,8 +493,8 @@ class Run:
             stdin = stdin_fd = stdin_file(self.stdin.encode("utf-8"))
         try:
             if self.kind == CHANGE:
-                for _ in range(2):
-                    files.append(OutputFile())
+                for bytes, lossless in ((STDOUT_BYTES, False), (STDERR_FILE_BYTES, True)):
+                    files.append(OutputFile(bytes, lossless))
                 out, err = files[0].child, files[1].child
             else:
                 out = err = subprocess.PIPE
@@ -566,8 +586,8 @@ class Run:
             files[0].read(out)
             files[1].read(err)
             if exited:
-                files[0].read(out, most=float("inf"))
-                files[1].read(err, most=float("inf"))
+                files[0].read(out)
+                files[1].read(err)
                 out.end()
                 return
 
