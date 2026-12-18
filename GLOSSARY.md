@@ -103,7 +103,7 @@ _Avoid_: prune, garbage collection, image cache
 ## Delivery
 
 **Release**:
-A numbered version of Agent Box itself, named by semantic versioning (`vMAJOR.MINOR.PATCH`), delivered as one package that contains the CLI, the Control Room and the Image definitions. Not a Build, which is a version of an Image.
+A numbered version of Agent Box itself, named by semantic versioning (`vMAJOR.MINOR.PATCH`), delivered as a package (an RPM on Fedora, a `.deb` on Ubuntu 26.04 LTS) that contains the CLI, the Control Room and the Image definitions. Not a Build, which is a version of an Image.
 _Avoid_: version, package, build
 
 **Host setup**:

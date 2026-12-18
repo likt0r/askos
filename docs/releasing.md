@@ -3,7 +3,7 @@
 A **Release** is a numbered version of Agent Box, `vMAJOR.MINOR.PATCH` (ADR 0009). The version
 lives in one place, the file `VERSION` at the repository root. `agentbox version`, the Control
 Room's `GET /api/v1/version` (field `release`) and the sidebar of the Control Room all report it;
-the RPM installs the file beside the code.
+the packages install the file beside the code.
 
 release-it computes the next version from the Conventional Commits on `main` since the last tag
 (`fix` is the next PATCH, `feat` the next MINOR, `feat!` or a `BREAKING CHANGE:` footer the next
@@ -19,7 +19,7 @@ runs only in CI or on a maintainer's machine, never on a Host (ADR 0003). The fi
 On GitHub: *Actions → Release → Run workflow*, branch `main`. It asks for two things:
 
 - **Dry run** (on by default): release-it shows the next version and its changelog in the log of
-  the `release` job and changes nothing; no RPM is built. Start every Release with one.
+  the `release` job and changes nothing; no package is built. Start every Release with one.
 - **Increment**: `auto` takes the version from the commits as above; `patch`, `minor` or `major`
   override them (`major` is the only way to 1.0.0).
 
@@ -34,15 +34,19 @@ workflow's token starts no other workflow:
    with `rpm/build.sh`, for the current and the previous Fedora release, as CI does on every
    push to `main` and every pull request that changes more than documentation. Then it installs the RPM in a fresh Fedora container and checks it with
    `rpm/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
-3. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`) and a `SHA256SUMS`
-   file to the draft release. It refuses a release that is no longer a draft.
+3. `deb` checks out the tag, builds the same UI and the `.deb` with `deb/build.sh` in an Ubuntu
+   26.04 container, as `deb.yml` does on every pull request, and checks it with
+   `deb/install-test.sh`, which also requires the installed `agentbox version` to report the tag.
+4. `attach` attaches the RPMs (`agentbox-X.Y.Z-1.fc44.noarch.rpm`, `…fc45…`), the `.deb`
+   (`agentbox_X.Y.Z_amd64.deb`) and a `SHA256SUMS` file to the draft release. It refuses a
+   release that is no longer a draft.
 
-Only `release` and `attach` may write to the repository; `rpm`, which installs the UI's npm
-packages, only reads. Nothing in the workflow uses an npm cache, and every action is pinned to a
+Only `release` and `attach` may write to the repository; `rpm` and `deb`, which install the UI's
+npm packages, only read. Nothing in the workflow uses an npm cache, and every action is pinned to a
 commit (Dependabot proposes updates as `ci:` pull requests).
 
-When `rpm` or `attach` fails for a transient reason (a download, a runner), *Re-run failed jobs*
-builds the same tag again. *Re-run all jobs* never helps: it starts with `release` on the commit
+When `rpm`, `deb` or `attach` fails for a transient reason (a download, a runner), *Re-run failed
+jobs* builds the same tag again. *Re-run all jobs* never helps: it starts with `release` on the commit
 before `chore: release X.Y.Z`, and release-it stops because the tag exists. A Release whose RPM
 cannot be built is never published, and neither is one whose run GitHub cannot re-run (a run that
 ended in an internal error, with a job that was never created): delete its draft
@@ -56,7 +60,7 @@ publishing.
 ## Publishing the draft
 
 CI never publishes a Release. A maintainer reads the draft under *Releases*: its notes, the two
-RPMs and `SHA256SUMS`. Then *Publish release* on GitHub, or:
+RPMs, the `.deb` and `SHA256SUMS`. Then *Publish release* on GitHub, or:
 
 ```
 gh release edit vX.Y.Z --draft=false
@@ -64,9 +68,11 @@ gh release edit vX.Y.Z --draft=false
 
 ## Installing a Release on a Host
 
-A Release is delivered only as the RPM attached to its GitHub release, unsigned, checked by its
-SHA256 (ADR 0009); anyone can download it. On the Host, with `gh` logged in as any GitHub account
-(or on another machine, copying the files to the Host afterwards):
+A Release is delivered only as the RPM or `.deb` attached to its GitHub release, unsigned,
+checked by its SHA256 (ADR 0009, ADR 0031); anyone can download it. On the Host, with `gh` logged
+in as any GitHub account (or on another machine, copying the files to the Host afterwards).
+
+On Fedora:
 
 ```
 gh release download vX.Y.Z -R likt0r/askos -p '*.rpm' -p SHA256SUMS
@@ -74,19 +80,30 @@ sha256sum -c SHA256SUMS                                   # every file: OK
 sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
 ```
 
-`rpm -E %fedora` is the Host's Fedora release, so dnf gets the RPM built for it. A new Host
-is set up afterwards with `sudo agentbox setup`.
+`rpm -E %fedora` is the Host's Fedora release, so dnf gets the RPM built for it.
+
+On Ubuntu 26.04 LTS:
+
+```
+gh release download vX.Y.Z -R likt0r/askos -p '*.deb' -p SHA256SUMS
+sha256sum -c SHA256SUMS                                   # every file: OK
+sudo apt install ./agentbox_X.Y.Z_amd64.deb
+```
+
+A new Host is set up afterwards with `sudo agentbox setup`.
 
 ## Updating a Host
 
 A newer Release is downloaded and checked the same way and installed over the old one:
 
 ```
-sudo dnf upgrade ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
+sudo dnf upgrade ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm   # Fedora
+sudo apt install ./agentbox_X.Y.Z_amd64.deb                          # Ubuntu 26.04 LTS
 agentbox version                                          # agentbox X.Y.Z
 ```
 
-An update replaces the package's files under `/usr` and nothing of the Host's (ADR 0009). The
+An update replaces the package's files under `/usr` and nothing of the Host's (ADR 0009,
+ADR 0031). The
 Host setup, Settings, the VM registry, the Allowlist, Watchlist and Legitimate domains, the
 Control Room's password and certificate, the GitHub App, Images, Builds and disks in
 `/etc/agentbox` and `/var/lib/agentbox` stay byte for byte; no unit is enabled or disabled,
@@ -118,8 +135,9 @@ and no `agentbox` command runs.
   restart has no network until its next Restart, and `regenerate` names it. A socket whose
   unit changed is restarted on its new address, a VM's proxy stopped first.
 
-`rpm/upgrade-test.sh` checks the rest of this in CI: it updates an older Release on a Host in use to
-the RPM of the pull request, reinstalls it and removes it.
+`rpm/upgrade-test.sh` and `deb/upgrade-test.sh` check the rest of this in CI: each updates an
+older Release on a Host in use to the package of the pull request, reinstalls it, removes it
+and (for the `.deb`) purges it.
 
 ### Updating to the Release with the Own table and the command helper
 
@@ -200,9 +218,10 @@ they are.
 ### Automatic updates
 
 They are off, and nothing can turn them on yet. A Release exists only as a file attached to its
-GitHub release: there is no repository for dnf to update
-from, so neither dnf nor `dnf5-automatic` (which applies Fedora's updates on the Host) ever
-updates Agent Box, and every update is the `dnf upgrade` above, run by the owner. Once
+GitHub release: there is no repository for dnf or apt to update
+from, so neither dnf nor `dnf5-automatic` (which applies Fedora's updates on the Host) nor apt
+ever updates Agent Box, and every update is the `dnf upgrade` or `apt install` above, run by the
+owner. Once
 Releases are published through COPR (#5), a Host that enables that repository gets them
 like any other package, and `dnf5-automatic` could install them too. Whether it does stays
 the owner's choice (ADR 0009): the package runs as root on the Host.
@@ -210,7 +229,8 @@ the owner's choice (ADR 0009): the package runs as root on the Host.
 ## Removing Agent Box
 
 ```
-sudo dnf remove agentbox
+sudo dnf remove agentbox       # Fedora
+sudo apt remove agentbox       # Ubuntu 26.04 LTS
 ```
 
 Removal stops and disables the Control Room, the command helper and its socket, the Alert
@@ -237,6 +257,10 @@ What stays:
   configuration on Fedora (on Ubuntu `/etc/default/libvirt-guests` stays the libvirt
   package's, which Agent Box never edits), the owner's groups; and the service users and groups, and Activity
   (`journalctl --namespace=agentbox`).
+
+The `.deb`'s AppArmor rule (`/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox`, #314) is a
+conffile, a package file and not the Host's: `apt remove` keeps it, so a later install does not
+lose it, and `apt purge agentbox` removes it. Everything above stays with either.
 
 After installing a Release again, `sudo agentbox setup` keeps the Host setup and the password
 and does the Host steps again: it writes and enables the units of the VMs, the Maintenance
