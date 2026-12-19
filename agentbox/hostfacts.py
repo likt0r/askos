@@ -14,8 +14,9 @@ MACHINE = "q35"             # virt-install --machine of a VM and a build VM
 FEATURES = "acpi=on,apic=on"    # virt-install --features of a VM and a build VM
 
 # qemu_user: the user libvirt runs QEMU as, which owns a VM's disks and reads its fw_cfg files.
-# qemu_group: QEMU's own group, the user's primary group, which libvirt's dynamic ownership gives
-# the disks (kvm on Ubuntu, where people join it for /dev/kvm, so not for the files below).
+# qemu_group: the group libvirt runs QEMU with (qemu.conf's `group`) and its dynamic ownership
+# gives the disks: kvm on Ubuntu, where the user's primary group is libvirt-qemu and people join
+# kvm for /dev/kvm, so not for the files below.
 # qemu_files_group: the group that reads QEMU's files (fw_cfg files, the SSH host key, a build
 # VM's run directory and virtiofsd's socket); it must have no member but QEMU's user.
 # reboot_check: the command that compares installed packages with the boot, None where the Host

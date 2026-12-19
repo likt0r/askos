@@ -1013,10 +1013,13 @@ check_qemu_group_members() {    # libvirt-qemu alone, as a member and by primary
 
 step_qemu_files_group() {
     step_begin qemu-group "QEMU's files group agentbox-qemu"
-    local primary warnings
+    local owner warnings
     check_qemu_group_members
-    primary=$(id -gn libvirt-qemu) || fail "no user libvirt-qemu: the libvirt package makes it"
-    assert_eq "libvirt-qemu's primary group is kvm" "kvm" "$primary"
+    # libvirt's dynamic ownership gives a running VM's disks QEMU's user and qemu.conf's group,
+    # kvm (the user's primary group is libvirt-qemu); hostfacts' qemu_group must be that group
+    owner=$(stat -c %U:%G "/var/lib/agentbox/vms/$VM-system.qcow2") || fail "no System disk of $VM"
+    assert_eq "libvirt gives $VM's System disk libvirt-qemu:kvm, hostfacts' qemu_user and qemu_group" \
+        "libvirt-qemu:kvm" "$owner"
     host_warnings_into warnings
     assert_not_contains "agentbox status sees the group unshared" "$warnings" "qemu_files_group_shared"
     local file=/var/lib/agentbox/host-test-readable
