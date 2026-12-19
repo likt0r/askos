@@ -636,7 +636,8 @@ flowchart LR
   the proxy there takes the real destination from the TLS handshake.
   A connection to any other port of the Host's address is refused at once (a TCP reset, ICMP
   port unreachable for UDP), so a program fails without waiting for a timeout; packets to
-  other addresses and IPv6 are dropped.
+  other addresses and IPv6 are dropped. Nothing is forwarded from or to a VM network: Agent
+  Box's forward chain drops it before libvirt's own rules and any Host firewall's see it.
 - The build VMs' network `agentbox-build` (bridge `aboxbuild`, `10.77.0.0/24`, NAT, IPv4 only)
   gives a build VM open egress, without the proxy or an Allowlist
   ([ADR 0025](docs/adr/0025-builds-run-in-a-throwaway-build-vm.md)): the VM network rules let it
