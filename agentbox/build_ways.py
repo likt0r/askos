@@ -35,12 +35,18 @@ from .build_record import Failed
 from .errors import Fail, die
 from .sanitize import clean
 
-DISK_CONFIG = """\
-# room for container images, node_modules, build caches (all disposable)
+def disk_config(system_disk_gib):
+    """bootc-image-builder's config.toml: the root filesystem at least the Setting
+    system_disk_gib. The System disk holds the OS, the agent's home until the next Reset and
+    /var; repositories, Container images, build caches and the agent's Podman storage are on
+    the Data disk (ADR 0017)."""
+    return f"""\
 [[customizations.filesystem]]
 mountpoint = "/"
-minsize = "80 GiB"
+minsize = "{system_disk_gib} GiB"
 """
+
+
 STORAGE = archive_import.STORAGE
 CHECK_UPDATE_SECONDS = paths.tunable("AGENTBOX_CHECK_UPDATE_SECONDS", 5 * 60)
 # the version check as systemctl and journalctl take it
@@ -111,7 +117,7 @@ class HostWay:
             raise Failed(why)
         say(f"== {image}: all Safeguards present. Creating the disk ({builder}, buildroot {buildroot})")
         with open(os.path.join(out, "config.toml"), "w") as f:
-            f.write(DISK_CONFIG)
+            f.write(disk_config(rec["system_disk_gib"]))
         build_podman.run("run", "--rm", "--privileged", "--pull=missing", "--security-opt", "label=type:unconfined_t",
                          "-v", f"{out}:/output", "-v", f"{os.path.join(out, 'config.toml')}:/config.toml:ro",
                          "-v", f"{STORAGE}:{STORAGE}", builder, "--type", "qcow2", "--rootfs", "xfs",
@@ -201,7 +207,8 @@ class BuildVmWay:
         job = {"tag": tag, "build_args": [[k, str(v)] for k, v in [base, *build_args]],
                "containerfile": containerfile}
         try:
-            build_vm_run.build_image(image, rec["build"], job, context, hand_in, src, say, seen, take)
+            build_vm_run.build_image(image, rec["build"], job, context, hand_in, src, say, seen, take,
+                                     rec["system_disk_gib"])
         except build_vm_run.Failed as f:
             raise self._failed(f) from None
 
@@ -219,11 +226,13 @@ class BuildVmWay:
             raise Failed(why)
         say(f"== {image}: all Safeguards present. Creating the disk in a build VM ({builder}, buildroot {buildroot})")
         local_builder, local_root = build_vm_run.BUILDER.format(build), build_vm_run.FEDORA_BOOTC.format(build)
-        job = {"tag": tag, "builder": local_builder, "buildroot": local_root, "config": DISK_CONFIG}
+        job = {"tag": tag, "builder": local_builder, "buildroot": local_root,
+               "config": disk_config(rec["system_disk_gib"])}
         hand_in = [(tag, tag), (builder, local_builder), (buildroot, local_root)]
         try:
             build_vm_run.make_disk(image, build, job, hand_in, src, say,
-                                   lambda disk: disk_take.take(image, build, disk, out, say))
+                                   lambda disk: disk_take.take(image, build, disk, out, say, rec["system_disk_gib"]),
+                                   rec["system_disk_gib"])
         except build_vm_run.Failed as f:
             raise self._failed(f) from None
 

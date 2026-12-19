@@ -167,3 +167,15 @@ _Amended by [ADR 0031](0031-ubuntu-26-04-becomes-a-host-before-the-mac.md) (2026
 4. **The signed release image** of Fedora Cloud, renewed when the Fedora release of `fedora-bootc` changes.
 5. **`build_vm=false` only on the CLI, as root**; the Control Room can turn it on, not off.
 6. **Sizes fixed in the code** first, tuned after measuring.
+
+## Amendment (2026-12-19, #320): the System disk size is a Setting, and the build VMs' caps follow it
+
+Decided by the owner on 2026-12-19. It replaces the fixed sizes of this record's output filesystems and caps (66 and 162 GiB, the archive at 64 GiB, the disk at 160 GiB, and the 80 GiB root filesystem of `config.toml`).
+
+Measured in the Ubuntu whole-Host run (Base Build, 2026-12-19): the Build's `disk.qcow2` had 7.3 GiB written and a virtual size of 81.5 GiB (the 80 GiB `minsize` of the root filesystem plus /boot), and the image archive's layers were about 3.5 GB. With the caps fixed at 64 GiB and 160 GiB, the disk pass needed 172 GiB free before its build VM started, though a Build writes a few GiB. The comment on the 80 GiB ("room for container images, node_modules, build caches") was out of date: under [ADR 0017](0017-containers-live-on-the-data-disk.md) those live on the Data disk.
+
+- **`system_disk_gib`** is a Setting: the size of a VM's System disk, 30 GiB by default, a whole number from 10 to 500. A Build run reads it once at its start and its Builds record it; a VM gets the new size at its next Reset. The Control Room may change it.
+- **The Build's root filesystem** is `minsize = "<system_disk_gib> GiB"` on both ways, on the Host and in the build VM. The System disk holds the OS, the agent's home until the next Reset and `/var`.
+- **The archive cap** is `system_disk_gib` GiB: an image larger than its root filesystem cannot become a disk.
+- **The disk cap** is `system_disk_gib + 4` GiB, as a file and as a virtual size (/boot and qcow2 metadata). A larger disk is refused with a reason that names the Setting.
+- **Each output filesystem** is its cap plus 2 GiB, and a build VM starts only with room for all of it plus 10 GiB (`MIN_FREE`), as this record promises: at the default 30 GiB that is 42 GiB for the first build VM and 46 GiB for the second.

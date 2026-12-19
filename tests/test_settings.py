@@ -20,7 +20,8 @@ DEFAULTS = {"reset_age_days": 7, "maintenance_time": "02:00", "rebuild_day": "su
             "builds_kept": 3, "default_memory_mib": 26624, "default_data_disk_gib": 300, "default_image": "base",
             "default_container_image_cleanup": True, "default_container_image_cleanup_days": 7,
             "open_web_max_minutes": 240, "hold_seconds": 30, "alert_action": "pause", "temporary_entry_default": "1h", "young_domain_days": 14,
-            "feed_interval_hours": 12, "package_min_age_days": 2, "build_vm": True, "auto_update": True,
+            "feed_interval_hours": 12, "package_min_age_days": 2, "build_vm": True, "system_disk_gib": 30,
+            "auto_update": True,
             "orca_version": "",
             "playwright_version": "", "activity_retention_days": 90, "session_hours": 12, "default_language": "browser"}
 INVALID = {
@@ -33,6 +34,7 @@ INVALID = {
     "alert_action": ["", "Pause", "off", "kill", "false"],
     "temporary_entry_default": ["30m", "2h", "1d", "15"], "young_domain_days": ["0", "10", "42", "14.0"],
     "feed_interval_hours": ["0", "169"], "package_min_age_days": ["0", "31"],
+    "system_disk_gib": ["0", "9", "501", "-1", "30.0", "abc", ""],
     "auto_update": ["", "on", "True", "1", "yes", "false "], "build_vm": ["", "off", "False", "0", "no"],
     "orca_version": ["1.4", "v1.4.250", "1.4.250-rc.0", "01.4.250", "1.4.250 ", " ", "latest", "1.4.250;true",
                      "1.4.1234567890"],
@@ -235,6 +237,19 @@ class BuildVmTest(SettingsTest):
         self.assertTrue(self.settings()["build_vm"])
 
 
+class SystemDiskTest(SettingsTest):
+    """system_disk_gib (#320): the size of a VM's System disk, which the caps of the build VMs
+    follow; each Build run reads it once, and a VM gets the new size at its next Reset."""
+
+    def test_thirty_by_default_from_ten_to_five_hundred_from_the_next_build(self):
+        info = json.loads(self.ok("settings", "--json"))["settings"]["system_disk_gib"]
+        self.assertEqual((info["value"], info["default"], info["allowed"], info["applies_later"]),
+                         (30, 30, "whole number from 10 to 500", "from the next Build"))
+        self.assertIn("system_disk_gib: 30 -> 40 (applies from the next Build)",
+                      self.ok("set-settings", "system_disk_gib=40"))
+        self.assertEqual(self.stored(), {"system_disk_gib": 40})
+
+
 class SetTest(SettingsTest):
     def test_saves_and_shows_the_values(self):
         out = self.ok("set-settings", "reset_age_days=10", "default_language=de")
@@ -256,7 +271,8 @@ class SetTest(SettingsTest):
                  "default_image": "rust-2", "default_container_image_cleanup": "false",
                  "default_container_image_cleanup_days": "365", "open_web_max_minutes": "1440", "hold_seconds": "120", "alert_action": "none", "temporary_entry_default": "7d",
                  "young_domain_days": "35", "feed_interval_hours": "168", "package_min_age_days": "30",
-                 "build_vm": "false", "auto_update": "false", "orca_version": "1.4.250", "playwright_version": "1.65.1",
+                 "build_vm": "false", "system_disk_gib": "500", "auto_update": "false",
+                 "orca_version": "1.4.250", "playwright_version": "1.65.1",
                  "activity_retention_days": "3650",
                  "session_hours": "168", "default_language": "de"}
         self.ok("set-settings", *[f"{k}={v}" for k, v in valid.items()])

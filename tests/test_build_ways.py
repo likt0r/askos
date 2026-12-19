@@ -33,7 +33,7 @@ from agentbox import disk_take, images, programs  # noqa: E402
 from agentbox.errors import Fail  # noqa: E402
 
 REC = {"image": "dms", "build": "20261204-1200", "builder_digest": "sha256:" + "b" * 64,
-       "fedora_bootc_digest": "sha256:" + "f" * 64}
+       "fedora_bootc_digest": "sha256:" + "f" * 64, "system_disk_gib": 30}
 TAG = "localhost/agentbox/dms:20261204-1200"
 BASE_TAG = "localhost/agentbox/base:20261201-0900"
 
@@ -171,6 +171,7 @@ class StepOutcomes:
         self.assertEqual((new["status"], new["current"], new["release"], new["commit"]), ("ok", True, RELEASE, None))
         self.assertEqual((rec["status"], rec["step"], rec["build_vm"], rec["container"]),
                          ("ok", "done", self.SETTING, True))
+        self.assertEqual(rec["system_disk_gib"], 30)
         # its container image in the Host's storage under the Build's name: the Base image keeps it
         self.assertTrue(os.path.isdir(self.image_store(tag)))
         # its disk, the Image's current Build
@@ -285,6 +286,13 @@ class HostWayTest(StepOutcomes, BuildVmTest):
     def setUp(self):
         super().setUp()
         self.ok("set-settings", "build_vm=false")
+
+    def test_the_roots_filesystem_follows_the_system_disk_setting(self):
+        self.assertEqual(build_ways.disk_config(30),
+                         '[[customizations.filesystem]]\nmountpoint = "/"\nminsize = "30 GiB"\n')
+        self.ok("set-settings", "system_disk_gib=40")
+        self.built()
+        self.assertEqual(self.build_record()["system_disk_gib"], 40)
 
     def fail_at(self, step):
         verb, error = {"build": ("build", "podman build failed (exit 1)"),

@@ -24,19 +24,29 @@ DISK_RESERVE = paths.tunable("AGENTBOX_BUILD_DISK_RESERVE_BYTES", 10 << 30)     
 # 2 GiB once its thread pool grows, qemu-img 10.2) and a file no larger than the disk's virtual
 # size and its metadata, nor than the room under images/ less DISK_RESERVE
 CONVERT_AS = 4 << 30
-CONVERT_MARGIN = 1 << 30         # qcow2 metadata beyond the guest's blocks: 20 MiB at 160 GiB
+CONVERT_MARGIN = 1 << 30         # qcow2 metadata beyond the guest's blocks: some MiB at a disk's cap
 
 
-def take(image, build, disk, out, say):
+def _refusal(problem, system_disk_gib):
+    """The reason a disk is refused, naming the Setting when its size is the problem."""
+    if problem.startswith("the qcow2's virtual size"):
+        return (f"{problem} (system_disk_gib is {system_disk_gib}: the disk may be at most "
+                f"{system_disk_gib + build_vm_run.BOOT_GIB} GiB)")
+    return problem
+
+
+def take(image, build, disk, out, say, system_disk_gib):
     """A build VM's disk.qcow2 as the Build's disk: its header read with the format named, never
     guessed (build_vm.qcow2_check: a qcow2 naming no backing file and no external data file,
-    not encrypted, of at most build_vm_run.MAX_DISK), then rewritten into a new qcow2 in `out`
-    (rewrite), which moves into place in one rename. Only with room under images/ for as much
-    as the VM's file and DISK_RESERVE besides; the new file may grow to the disk's virtual size
-    (and CONVERT_MARGIN), never beyond the room there less DISK_RESERVE."""
-    problem, virtual = build_vm.qcow2_check(disk, build_vm_run.MAX_DISK)
+    not encrypted, of at most the disk cap of the Build's system_disk_gib,
+    build_vm_run.caps), then rewritten into a new qcow2 in `out` (rewrite), which moves into
+    place in one rename. Only with room under images/ for as much as the VM's file and
+    DISK_RESERVE besides; the new file may grow to the disk's virtual size (and
+    CONVERT_MARGIN), never beyond the room there less DISK_RESERVE."""
+    cap = build_vm_run.caps(system_disk_gib)[1]
+    problem, virtual = build_vm.qcow2_check(disk, cap)
     if problem:
-        raise Failed(f"the build VM's disk is refused: {problem}")
+        raise Failed(f"the build VM's disk is refused: {_refusal(problem, system_disk_gib)}")
     room_for("to write the Build's disk", [(paths.IMAGES, os.stat(disk).st_size)], DISK_RESERVE)
     say(f"== {image}: the disk's header is checked; writing the Build's disk from it")
     part = os.path.join(out, "disk.qcow2.part")
@@ -48,9 +58,9 @@ def take(image, build, disk, out, say):
         os.chown(part, 0, 0)
     os.chmod(part, 0o600)
     # what that qemu-img wrote is checked as the VM's disk was before it becomes the Build's
-    problem = build_vm.qcow2_problem(part, build_vm_run.MAX_DISK)
+    problem = build_vm.qcow2_problem(part, cap)
     if problem:
-        raise Failed(f"the rewritten disk is refused: {problem}")
+        raise Failed(f"the rewritten disk is refused: {_refusal(problem, system_disk_gib)}")
     os.chmod(part, 0o644)
     os.replace(part, build_record.build_file(image, build))
 

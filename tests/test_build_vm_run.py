@@ -418,8 +418,8 @@ class BuildInVmTest(BuildVmTest):
         for call, step, size in zip(mkfs, ("build", "disk"), (1 << 30, 2 << 30)):
             ident = self.ident(step=step)
             image, out = self.out(ident) + ".img", self.out(ident)
-            # one inode per MiB and a 64 MiB journal: 65.86 GiB of 66 GiB and 161.83 GiB of
-            # 162 GiB free, so the archive's 64 GiB and the disk's 160 GiB fit
+            # one inode per MiB and a 64 MiB journal leave almost 2 GiB of the cap's 2 GiB extra
+            # free, so the archive and the disk fit up to their caps
             self.assertEqual(call["argv"], ["-q", "-F", "-m", "0", "-i", "1048576", "-J", "size=64",
                                             "-E", f"root_owner={uid}:{gid}", image])
             self.assertEqual((call["file"]["size"], call["file"]["mode"]), (size, 0o600))
@@ -429,8 +429,9 @@ class BuildInVmTest(BuildVmTest):
                                       ["-o", "remount,ro,nosuid,nodev,noexec", out]])
             self.assertIn([out], [c["argv"] for c in self.calls("umount")])
             self.assertEqual(self.leftover(ident), [])
-        self.assertEqual(build_vm_run.OUT_BYTES, (64 << 30) + (2 << 30))
-        self.assertEqual(build_vm_run.DISK_OUT_BYTES, (160 << 30) + (2 << 30))
+        # the one inode per MiB and 64 MiB journal leave most of each extra 2 GiB free
+        self.assertEqual(build_vm_run.limits("build", 30)["out_bytes"], 32 << 30)
+        self.assertEqual(build_vm_run.limits("disk", 30)["out_bytes"], 36 << 30)
         # the read-only mount comes once virtiofsd's units were stopped and found inactive
         calls = self.calls()
         stop = next(i for i, c in enumerate(calls) if c["cmd"] == "systemctl" and c["argv"][0] == "stop")
@@ -439,6 +440,21 @@ class BuildInVmTest(BuildVmTest):
         remount = next(i for i, c in enumerate(calls) if c["cmd"] == "mount" and "remount" in c["argv"][1])
         self.assertLess(stop, checked)
         self.assertLess(checked, remount)
+
+    def test_the_caps_and_the_room_a_build_vm_needs_follow_the_system_disk_setting(self):
+        """#320: the archive cap is system_disk_gib, the disk cap that plus 4 GiB, each output
+        filesystem 2 GiB more, and a build VM starts only with MIN_FREE besides: 42 GiB for the
+        first and 46 GiB for the second at the default 30."""
+        self.assertEqual(build_vm_run.MIN_FREE, 10 << 30)
+        for gib in (10, 30, 500):
+            with self.subTest(system_disk_gib=gib):
+                self.assertEqual(build_vm_run.caps(gib), (gib << 30, (gib + 4) << 30))
+                self.assertEqual(build_vm_run.limits("build", gib)["out_bytes"] + build_vm_run.MIN_FREE,
+                                 (gib + 2 + 10) << 30)
+                self.assertEqual(build_vm_run.limits("disk", gib)["out_bytes"] + build_vm_run.MIN_FREE,
+                                 (gib + 4 + 2 + 10) << 30)
+        self.assertEqual(build_vm_run.limits("build", 30)["out_bytes"] + build_vm_run.MIN_FREE, 42 << 30)
+        self.assertEqual(build_vm_run.limits("disk", 30)["out_bytes"] + build_vm_run.MIN_FREE, 46 << 30)
 
     def test_without_room_for_the_output_filesystem_no_build_vm_starts(self):
         self.env["AGENTBOX_BUILD_VM_OUT_BYTES"] = str(1 << 60)
@@ -1248,7 +1264,7 @@ class DiskVmTest(BuildVmTest):
         self.assertEqual(sorted(disk), ["images/0.oci.tar", "images/1.oci.tar", "images/2.oci.tar", "job.json"])
         self.assertEqual(json.loads(disk["job.json"]), {
             "job": "disk", "image": "base", "build": build, "tag": tag, "builder": builder, "buildroot": root,
-            "config": build_ways.DISK_CONFIG,
+            "config": build_ways.disk_config(30),
             "images": [{"archive": f"images/{n}.oci.tar", "name": name} for n, name in enumerate((tag, builder, root))]})
         # the image the Host imported and checked, not the first VM's archive; the pinned images
         # by their platform images, from the Host's storage
@@ -1269,6 +1285,21 @@ class DiskVmTest(BuildVmTest):
         with open(os.path.join(self.guest(step="disk"), "driver.exit")) as f:
             self.assertEqual(f.read(), "0")
 
+    def test_a_build_uses_the_system_disk_setting_and_records_it(self):
+        """#320: read once at the run's start; the root filesystem's minsize and the caps follow
+        it, and the record keeps it."""
+        self.ok("set-settings", "system_disk_gib=10")
+        del self.env["AGENTBOX_BUILD_VM_OUT_BYTES"]
+        del self.env["AGENTBOX_BUILD_VM_DISK_OUT_BYTES"]
+        self.env["AGENTBOX_BUILD_VM_MIN_FREE_BYTES"] = "0"
+        new, _ = self.ok_in_vm()
+        self.assertEqual((new["system_disk_gib"], self.build_record()["system_disk_gib"]), (10, 10))
+        # the archive's cap is 10 GiB, the disk's 14, each output filesystem 2 GiB more
+        self.assertEqual([c["file"]["size"] for c in self.calls("mkfs.ext4")], [12 << 30, 16 << 30])
+        job = json.loads(self.input_disk(step="disk")["job.json"])
+        self.assertEqual(job["config"], build_ways.disk_config(10))
+        self.assertIn('minsize = "10 GiB"', job["config"])
+
     def test_a_rejected_build_stops_before_the_disk_vm(self):
         os.remove(os.path.join(self.source, "vm/files/usr/lib/agentbox/hooks/pre-push"))
         new, out = self.in_vm()
@@ -1288,13 +1319,17 @@ class DiskVmTest(BuildVmTest):
         for meta, said in (({"backing-filename": "/etc/shadow"}, "the qcow2 names a backing file"),
                            ({"data-file": "/dev/sda"}, "the qcow2 names an external data file"),
                            ({"encrypted": True}, "the qcow2 is encrypted"),
-                           ({"virtual-size": (160 << 30) + 1}, "the qcow2's virtual size is not between")):
+                           ({"virtual-size": (34 << 30) + 1}, "the qcow2's virtual size is not between"),
+                           ({"virtual-size": 160 << 30}, "the qcow2's virtual size is not between")):
             with self.subTest(meta=meta):
                 self.forget_calls()
                 self.scenario(disk_vm={"disk_meta": meta})
                 new, _ = self.in_vm()
                 self.assertEqual((new["status"], new["step"]), ("failed", "disk"))
                 self.assertTrue(new["error"].startswith(f"the build VM's disk is refused: {said}"), new["error"])
+                if "virtual-size" in meta:
+                    # the cap follows the Setting, and the reason names it
+                    self.assertIn("system_disk_gib is 30: the disk may be at most 34 GiB", new["error"])
                 # read with the format named, bounded; never converted
                 info = [c for c in self.calls("qemu-img") if c["argv"][0] == "info"]
                 self.assertEqual(info[0]["argv"][:4], ["info", "-f", "qcow2", "--output=json"])
@@ -1412,7 +1447,8 @@ class DiskVmTest(BuildVmTest):
         self.scenario(disk_vm={"tamper": "symlink"})
         new, _ = self.in_vm()
         self.assertTrue(new["error"].startswith("the build VM handed out no disk (disk.qcow2: a regular file of "
-                                                "agentbox-buildvm with one link, at most 160 GiB)"), new["error"])
+                                                "agentbox-buildvm with one link, at most 34 GiB (the Setting "
+                                                "system_disk_gib plus 4 GiB))"), new["error"])
         self.assertEqual([c for c in self.calls("qemu-img") if c["argv"][0] in ("info", "convert")
                           and "disk.qcow2" in c["argv"][-1]], [])
 

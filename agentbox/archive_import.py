@@ -33,7 +33,8 @@ IMPORT_FACTOR = 3
 IMPORT_RESERVE = paths.tunable("AGENTBOX_BUILD_IMPORT_RESERVE_BYTES", 10 << 30)
 # a build VM's image archive, which root checks and takes the image's files out of (_unpack):
 # its tar's entries, the NUL bytes after its end, the size of index.json, its manifest and its
-# config, its layers; in a child process under these limits (copying 64 GiB costs CPU time)
+# config, its layers; in a child process under these limits (copying an archive at its cap,
+# system_disk_gib, costs CPU time)
 ARCHIVE_ENTRIES = 10000
 ARCHIVE_TRAIL = 1 << 20
 ARCHIVE_JSON = 4 << 20
