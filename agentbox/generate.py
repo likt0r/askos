@@ -33,7 +33,7 @@ from .commands import Result, declare
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
-MAX_VCPUS = 24      # a VM gets as many vCPUs as the Host has, but at most these
+MAX_VCPUS = 24      # a VM gets as many vCPUs as the Host has, but at most this many
 VM_RULES = os.path.join(paths.CONF, "vm-input.nft")     # host_units.VMNET loads them (enabled by agentbox setup)
 PORT_RULES = os.path.join(paths.CONF, "ports.nft")      # host_units.PORTS loads them before any port socket
 # More for the Anthropic route's unit: its process holds every VM's Claude token (ADR 0023), and

@@ -727,9 +727,13 @@ def virtiofsd_argv(vm, ids):
             "--translate-uid=squash-guest:0:0:4294967295", "--translate-gid=squash-guest:0:0:4294967295"]
 
 
+def vcpus():
+    return domain_args.vcpus(MAX_VCPUS)
+
+
 def virt_install_args(vm):
     return [
-        *domain_args.base(vm["domain"], MEMORY_MIB, domain_args.vcpus(MAX_VCPUS), console_none=True),
+        *domain_args.base(vm["domain"], MEMORY_MIB, vcpus(), console_none=True),
         "--memorybacking", "source.type=memfd,access.mode=shared",
         "--disk", domain_args.disk(vm["system"], "vda"),
         "--disk", domain_args.disk(vm["scratch"], "vdb") + f",serial={SCRATCH_SERIAL}",
@@ -755,7 +759,7 @@ def _start(vm, ids, say):
         virsh.create_transient(vm["name"], path)
     except Fail as f:
         raise Failed(f.message)
-    say(f"== Build VM {vm['domain']} started ({MEMORY_MIB >> 10} GiB, {domain_args.vcpus(MAX_VCPUS)} vCPUs, "
+    say(f"== Build VM {vm['domain']} started ({MEMORY_MIB >> 10} GiB, {vcpus()} vCPUs, "
         + (f"network {NETWORK})" if vm["online"] else "no network device)"))
 
 

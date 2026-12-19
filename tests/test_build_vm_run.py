@@ -38,7 +38,7 @@ from test_recipes import RecipeTest, archive, file  # noqa: E402
 from real_cli import AGENTBOX, REPO, fake  # noqa: E402
 
 sys.path.insert(0, REPO)
-from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_take, domain_args, generate, images, virsh  # noqa: E402
+from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_take, generate, images, virsh  # noqa: E402
 
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
@@ -457,7 +457,7 @@ class BuildInVmTest(BuildVmTest):
         args = self.vm_args("build")
         self.assertEqual(args[args.index("--name") + 1], f"agentbox-buildvm-{ident}")
         self.assertEqual(args[args.index("--memory") + 1], "8192")
-        self.assertEqual(args[args.index("--vcpus") + 1], str(min(os.cpu_count(), 8)))
+        self.assertEqual(args[args.index("--vcpus") + 1], str(build_vm_run.vcpus()))
         self.assertEqual(self.options(args, "--cpu"), ["host-passthrough"])
         self.assertEqual(self.options(args, "--machine"), ["q35"])
         self.assertEqual(self.options(args, "--features"), ["acpi=on,apic=on"])
@@ -1229,7 +1229,7 @@ class DiskVmTest(BuildVmTest):
         self.assertEqual(self.options(args, "--channel"), [
             f"unix,mode=bind,path={self.path(RUN)}/{self.ident(step='disk')}/log.sock,target.type=virtio,"
             "target.name=org.agentbox.build-log"])
-        self.assertIn(f"== Build VM agentbox-buildvm-{self.ident(step='disk')} started (8 GiB, {domain_args.vcpus(build_vm_run.MAX_VCPUS)} "
+        self.assertIn(f"== Build VM agentbox-buildvm-{self.ident(step='disk')} started (8 GiB, {build_vm_run.vcpus()} "
                       "vCPUs, no network device)", out)
         # the build network is neither checked nor started for it: nft and net-start ran for the
         # first build VM only
