@@ -335,7 +335,9 @@ check_state_dir() {
     elif [ "$RESUME" = 1 ]; then
         fail "--resume: there is no $STATE to continue from"
     else
-        mkdir -m 0700 -- "$STATE"
+        # 0711: the owner reaches sshkey.pub and import-src by name, as agentbox reads a FILE
+        # given through sudo with the rights of the user who ran sudo; the secrets in it are 0600
+        mkdir -m 0711 -- "$STATE"
         : > "$STATE/$MARKER"
     fi
 }

@@ -302,10 +302,10 @@ class StateDirTest(Driven):
     def check(self, path, resume=0):
         return self.drive(f"STATE={path}\nRESUME={resume}\ncheck_state_dir\necho RESULT=ok\n", setup=False)
 
-    def test_a_new_path_is_made_0700_with_the_marker(self):
+    def test_a_new_path_is_made_0711_with_the_marker(self):
         path = os.path.join(self.tmp, "newstate")
         self.assertPassed(self.check(path))
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o711)
         self.assertTrue(os.path.exists(os.path.join(path, ".agentbox-host-test")))
 
     def test_an_earlier_state_directory_is_taken(self):
