@@ -185,7 +185,7 @@ describe('settings (units)', () => {
 describe('Settings page', () => {
   useFreshApp()
 
-  it('shows all 23 settings with label, current value and default, and when a change applies', async () => {
+  it('shows all 24 settings with label, current value and default, and when a change applies', async () => {
     const { wrapper } = await openPage('/settings', {
       'GET /settings': ok(settingsBody({ reset_age_days: 14, rebuild_day: 'fri', temporary_entry_default: '8h', young_domain_days: 28, default_language: 'en' })),
     })
@@ -200,7 +200,7 @@ describe('Settings page', () => {
       shownKeys.push(...rows.map(r => r.attributes('data-key')!))
     }
     expect(new Set(shownKeys)).toEqual(new Set(Object.keys(DEFAULTS)))
-    expect(shownKeys).toHaveLength(23)
+    expect(shownKeys).toHaveLength(24)
     expect(wrapper.find('[data-testid="settings-load-error"]').exists()).toBe(false)
 
     await show(wrapper, 'reset_age_days')
