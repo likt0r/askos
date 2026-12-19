@@ -152,9 +152,10 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    `host-test: FAIL:` and what was expected and found (exit 1); a failed run removes the
    resume unit and its network namespaces, and its last lines say what it left (ufw's rules
    after the drop-in check, Network mode). After a failure, start again from the snapshot.
-7. Attach the log, `/var/lib/agentbox-host-test/host-test.log`, and the AppArmor evidence,
-   `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md names
-   Ubuntu 26.04 LTS as a Host on the strength of such a recorded run.
+7. Record the result in the pull request: the summary of the steps, the versions of Ubuntu,
+   libvirt, QEMU and AppArmor, and what the AppArmor evidence
+   (`/var/lib/agentbox-host-test/apparmor-evidence.txt`) answers. The log and the evidence stay
+   on the VM. README.md names Ubuntu 26.04 LTS as a Host on the strength of such a recorded run.
 
 The state directory (`--state`, default `/var/lib/agentbox-host-test`) must be an absolute path
 that does not exist yet, or one an earlier run of the script made: the script never changes the
