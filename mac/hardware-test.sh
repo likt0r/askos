@@ -6,10 +6,12 @@
 #
 #   mac/hardware-test.sh [options]
 #   mac/hardware-test.sh --resume [--state DIR]
+#   mac/hardware-test.sh --cleanup [--state DIR]
 #
 # It is written for macOS's /bin/bash 3.2 and BSD tools. It runs as a normal admin user; sudo
 # is used where it must be (mac/README.md lists them: pfctl, pmset, launchctl of system jobs,
-# a test user, and QEMU when macOS's vmnet needs root).
+# a test user, listeners on ports below 1024, and QEMU when macOS's vmnet needs root). The
+# sudo password is asked for once per part; a background `sudo -n -v` keeps it valid.
 #
 # It is a test that answers questions, not a feature: a failed check is recorded and the next
 # independent one runs; only a missing prerequisite stops a group, whose later checks are then
@@ -32,17 +34,24 @@ MIRROR=https://download.fedoraproject.org/pub/fedora/linux/releases
 FEDORA_GPG=https://fedoraproject.org/fedora.gpg
 STATE=${HOME}/agentbox-mac-hardware-test
 RESUME=0
+CLEANUP=0
 NO_REBOOT=0
 NO_SLEEP=0
 MEMORY_MIB=4096
 VM1_PORT=22022
 VM2_PORT=22023
 PF_ANCHOR=agentbox-hwtest
+PF_APPLE_ANCHOR=com.apple/agentbox-hwtest   # under Apple's anchor "com.apple/*" (C4, another pf change)
+PF_CONF=/etc/pf.conf
+LAUNCHD_DIR=/Library/LaunchDaemons
 PF_IN_PORTS="2443 2222 7443"         # stand-ins for a VM's Orca port, its SSH port and the Control Room
 SLEEP_SECONDS=150                    # how long the Mac sleeps in the sleep/wake check
 DOWNLOAD_BYTES=104857600             # 100 MiB of the Fedora image, for the throughput
 PROXY_PORT=18443                    # the forwarding proxy on the Host
 PROXY2_PORT=18444                   # the forwarding proxy in the second Linux VM
+TLS_ADDR=1.1.1.1                    # a public address for a TLS handshake (C2, D3)
+TLS_NAME=one.one.one.one
+SPECIAL_RANGES="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4"
 
 # Every question of #303, in its order. The summary lists all of them, also those no check
 # reached (a prerequisite stopped that group).
@@ -62,6 +71,15 @@ HADDR=                     # the Host's IPv4 address on it
 VNET=                      # e.g. 192.168.105.0/24
 VMADDR=                    # VM1's address on it
 VM2ADDR=                   # VM2's address on it
+VMIF=                      # VM1's interface on it, inside VM1
+VMNET_KIND=vmnet-host      # the netdev of the next VM started (C2 tries vmnet-shared)
+VMNET_OPTS=                # extra options of that netdev (B3 tries isolated=on and net-uuid)
+B3_SEPARATES=
+B3_SUDO=
+QMP_ANSWER=
+SHARED_OUT=
+CLOCK_BEFORE=
+CLOCK_AFTER=
 LAN_IF=
 LAN_ADDR=
 LAN_NET=
@@ -74,13 +92,14 @@ DONE=0
 LAUNCHD_KEEP=0              # 1 across the reboot handoff: the LaunchDaemons stay loaded
 LAUNCHD_USER=agentbox-hwtest
 LISTENER_PIDS=
+LISTENER_SUDO_PIDS=         # listeners started with sudo (ports below 1024): stopped with sudo
 IMAGE=
 IMAGE_NAME=
-DNSMASQ_PID=
-PROXY_PID=
-PROXY2_PID=
-HOOK_PID=
-TDUMP_PID=
+DNSMASQ_PID=                # sudo's pid: dnsmasq binds port 53 as root
+PROXY_PIDS=
+TDUMP_PID=                  # sudo's pid
+SUDO_KEEPALIVE_PID=
+AWAKE_PID=
 
 # --- text, arguments and the console ---------------------------------------------------------
 
@@ -109,11 +128,15 @@ timers, and measures throughput. It leaves the Mac as it found it apart from ins
 packages and its state directory.
 
 It runs as a normal admin user; sudo is used for pfctl, pmset, launchctl of system jobs,
-the test user, and QEMU when macOS's vmnet needs root.
+the test user, listeners on ports below 1024, and QEMU when macOS's vmnet needs root. It
+asks for the sudo password at the start of each part and keeps it valid in the background.
+Run it under screen: the first part ends by rebooting the Mac itself.
 
 Options:
   --state DIR        where the record and the VMs go (default ~/agentbox-mac-hardware-test)
   --resume           continue after the reboot (run the command the run printed)
+  --cleanup          remove what an unfinished run left: the test LaunchDaemons, the test
+                     user, the pf anchors, the VMs (the record stays)
   --no-reboot        leave out the reboot, the sleep and the checks after them
   --no-sleep         leave out the sleep/wake check
   --memory-mib N     memory of each test VM (default 4096)
@@ -130,6 +153,7 @@ parse_args() {
         case $1 in
             --state) [ $# -ge 2 ] || { say "--state needs a directory"; return 2; }; STATE=$2; shift ;;
             --resume) RESUME=1 ;;
+            --cleanup) CLEANUP=1 ;;
             --no-reboot) NO_REBOOT=1; NO_SLEEP=1 ;;
             --no-sleep) NO_SLEEP=1 ;;
             --memory-mib) [ $# -ge 2 ] || { say "--memory-mib needs a number"; return 2; }; MEMORY_MIB=$2; shift ;;
@@ -265,14 +289,19 @@ wait_for() {    # wait_for <what> <seconds> <command...>: quiet until it exits 0
     return 0
 }
 
-summary() {
-    local id
+summary() {    # every question, and a setup row when the setup recorded something
+    local id file
     [ -n "$LOG_DIR" ] || return 0
     {
         printf '== summary %s\n' "$(ts)"
         printf '%-4s %-9s %-14s %s\n' ID STATUS LOG NOTE
-        for id in $QUESTIONS; do
-            awk -F '\t' -v id="$id" -v file="logs/$id.log" '
+        for id in setup $QUESTIONS; do
+            file=logs/$id.log
+            if [ "$id" = setup ]; then
+                awk -F '\t' '$1 == "setup"' "$LOG_DIR/answers.tsv" | grep -q . || continue
+                file=logs/machine.log
+            fi
+            awk -F '\t' -v id="$id" -v file="$file" '
                 BEGIN { p["MANUAL"] = 1; p["PASS"] = 2; p["ANSWERED"] = 3; p["SKIPPED"] = 4; p["FAIL"] = 5 }
                 $1 == id {
                     seen = 1
@@ -353,7 +382,7 @@ phase_set() {
 # --- cleanup, also on interrupt ---------------------------------------------------------------
 
 on_signal() {
-    trap - INT TERM EXIT
+    trap - INT TERM HUP EXIT
     say ""
     say "stopping on signal $1: the pf state is put back, the VMs and listeners are stopped"
     cleanup
@@ -371,6 +400,13 @@ on_exit() {
     exit $rc
 }
 
+set_traps() {
+    trap on_exit EXIT
+    trap 'on_signal 130' INT
+    trap 'on_signal 143' TERM
+    trap 'on_signal 129' HUP     # a dropped SSH session outside screen
+}
+
 cleanup() {
     local line name port pid dir use_sudo
     pf_restore
@@ -381,15 +417,51 @@ cleanup() {
         done < "$STATE/running.tsv"
         : > "$STATE/running.tsv"
     fi
-    if [ -n "$LISTENER_PIDS" ]; then
-        kill $LISTENER_PIDS 2>/dev/null || :
-        LISTENER_PIDS=
-    fi
-    if [ -n "$DNSMASQ_PID" ]; then kill "$DNSMASQ_PID" 2>/dev/null || :; DNSMASQ_PID=; fi
-    if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || :; PROXY_PID=; fi
-    if [ -n "$PROXY2_PID" ]; then kill "$PROXY2_PID" 2>/dev/null || :; PROXY2_PID=; fi
-    if [ -n "$HOOK_PID" ]; then kill "$HOOK_PID" 2>/dev/null || :; HOOK_PID=; fi
+    stop_listeners
+    if [ -n "$DNSMASQ_PID" ]; then sudo -n kill "$DNSMASQ_PID" 2>/dev/null || :; DNSMASQ_PID=; fi
+    if [ -n "$TDUMP_PID" ]; then sudo -n kill "$TDUMP_PID" 2>/dev/null || :; TDUMP_PID=; fi
+    if [ -n "$PROXY_PIDS" ]; then kill $PROXY_PIDS 2>/dev/null || :; PROXY_PIDS=; fi
+    keep_awake_stop
     launchd_cleanup
+    sudo_keepalive_stop
+}
+
+alive() { ps -p "$1" >/dev/null 2>&1; }    # also a root process, which kill -0 cannot see as a user
+
+# --- sudo for two hours, and the Mac awake -----------------------------------------------------
+
+sudo_ready() {    # the password once; then sudo -n must work for the rest of the part
+    if ! sudo -v; then
+        say "sudo is needed (pfctl, pmset, launchctl of system jobs, the test user, ports below 1024, QEMU for vmnet)"
+        return 1
+    fi
+    if ! sudo -n true 2>/dev/null; then
+        say "sudo -n does not work after sudo -v (timestamp_timeout=0 in sudoers?): the run needs sudo for"
+        say "about two hours without asking again; allow a cached sudo for this user, then run it again"
+        return 1
+    fi
+    return 0
+}
+
+sudo_keepalive_start() {    # the sudo timestamp refreshed every 50 s while the run lives
+    local parent=$$
+    ( while kill -0 "$parent" 2>/dev/null; do sudo -n -v 2>/dev/null || exit 0; sleep 50; done ) &
+    SUDO_KEEPALIVE_PID=$!
+}
+
+sudo_keepalive_stop() {
+    if [ -n "$SUDO_KEEPALIVE_PID" ]; then kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || :; SUDO_KEEPALIVE_PID=; fi
+}
+
+keep_awake_start() {    # no idle sleep during the checks; the sleep check stops it first
+    [ -z "$AWAKE_PID" ] || return 0
+    have caffeinate || return 0
+    caffeinate -i -w $$ &
+    AWAKE_PID=$!
+}
+
+keep_awake_stop() {
+    if [ -n "$AWAKE_PID" ]; then kill "$AWAKE_PID" 2>/dev/null || :; AWAKE_PID=; fi
 }
 
 # --- machine facts ---------------------------------------------------------------------------
@@ -458,10 +530,7 @@ prereqs() {
     for p in python3 ssh ssh-keygen curl hdiutil; do
         have "$p" || { say "$p is missing (python3 and ssh come with the Xcode command line tools: xcode-select --install)"; missing=1; }
     done
-    if ! sudo -v; then
-        say "sudo is needed (pfctl, pmset, launchctl of system jobs, the test user, QEMU for vmnet)"
-        missing=1
-    fi
+    sudo_ready || missing=1
     [ "$missing" = 0 ]
 }
 
@@ -662,21 +731,42 @@ EOF
     run hdiutil makehybrid -o "$dir/seed.iso" -iso -joliet -default-volume-name cidata "$dir"
 }
 
-vmnet_works_as_user() {    # 0 when QEMU can use vmnet without root on this Mac
-    local bin probe=$STATE/vmnet-as-user.log pid
-    bin=$(qemu_bin)
-    "$bin" -nodefaults -display none -machine "$(qemu_machine)" -S -monitor none \
-        -netdev vmnet-host,id=n0 -device virtio-net-pci,netdev=n0 > "$probe" 2>&1 &
+qemu_starts() {    # qemu_starts <log> <command...>: 0 when it still runs after 3 s (then it is stopped)
+    local log=$1 pid
+    shift
+    logcmd "$@"
+    "$@" > "$log" 2>&1 &
     pid=$!
     sleep 3
     if kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
-        printf 'QEMU used vmnet as the user %s\n' "$(id -un)" >> "$probe"
+        cat "$log" >> "$LOG_FILE"
+        printf '[still running after 3 s: it starts]\n' >> "$LOG_FILE"
         return 0
     fi
-    printf 'QEMU could not use vmnet as the user %s; it is tried as root\n' "$(id -un)" >> "$probe"
+    wait "$pid" 2>/dev/null
+    cat "$log" >> "$LOG_FILE"
+    printf '[ended within 3 s: it does not start]\n' >> "$LOG_FILE"
     return 1
+}
+
+vmnet_works_as_user() {    # 0 when QEMU can use vmnet without root on this Mac
+    local probe=$STATE/vmnet-as-user.log
+    # -cpu host as the VMs have it: on Apple silicon HVF refuses the default CPU model
+    if qemu_starts "$probe" "$(qemu_bin)" -nodefaults -display none -machine "$(qemu_machine)" -cpu host \
+            -S -monitor none -netdev vmnet-host,id=n0 -device virtio-net-pci,netdev=n0; then
+        note "QEMU used vmnet as the user $(id -un)"
+        return 0
+    fi
+    note "QEMU could not use vmnet as the user $(id -un); it is tried as root"
+    return 1
+}
+
+vm_mac() {    # vm_mac <name> <nic number>: a MAC of its own per VM and NIC (QEMU's default is the same in every VM)
+    local id=09
+    case $1 in vm1) id=01 ;; vm2) id=02 ;; esac
+    printf '52:54:00:ab:%s:%02d\n' "$id" "$2"
 }
 
 vm_args() {    # vm_args <name> <port> <vmnet>: ARGS, the QEMU arguments before the extras
@@ -692,9 +782,11 @@ vm_args() {    # vm_args <name> <port> <vmnet>: ARGS, the QEMU arguments before 
     ARGS+=(-device virtio-blk-pci,drive=sys,bootindex=1)
     ARGS+=(-drive "if=none,id=seed,file=$dir/seed.iso,format=raw,readonly=on")
     ARGS+=(-device virtio-blk-pci,drive=seed)
-    ARGS+=(-netdev "user,id=user0,hostfwd=tcp:127.0.0.1:$port-:22" -device virtio-net-pci,netdev=user0)
+    # a PCIe root port for A5's hot-plug: the root bus pcie.0 of q35 and virt takes none
+    ARGS+=(-device pcie-root-port,id=hotplug0,chassis=1)
+    ARGS+=(-netdev "user,id=user0,hostfwd=tcp:127.0.0.1:$port-:22" -device "virtio-net-pci,netdev=user0,mac=$(vm_mac "$name" 1)")
     if [ "$vmnet" = 1 ]; then
-        ARGS+=(-netdev vmnet-host,id=vmnet0 -device virtio-net-pci,netdev=vmnet0)
+        ARGS+=(-netdev "$VMNET_KIND,id=vmnet0$VMNET_OPTS" -device "virtio-net-pci,netdev=vmnet0,mac=$(vm_mac "$name" 2)")
     fi
     ARGS+=(-chardev "socket,id=ga,path=$dir/guest-agent.sock,server=on,wait=off")
     ARGS+=(-device virtio-serial-pci -device virtserialport,chardev=ga,name=org.qemu.guest_agent.0)
@@ -736,6 +828,10 @@ vm_sudo_of() {
     awk -F '\t' -v n="$1" '$1 == n { print $5 }' "$STATE/running.tsv"
 }
 
+vm_vmnet_of() {    # 1 when the VM was started with the vmnet network
+    cat "$(vm_dir "$1")/vmnet" 2>/dev/null || echo 0
+}
+
 start_vm() {    # start_vm <name> <port> <vmnet 0/1>: the VM in the background, SSH waits for boot
     local name=$1 port=$2 vmnet=$3 dir use_sudo=
     dir=$(vm_dir "$name")
@@ -757,12 +853,14 @@ start_vm() {    # start_vm <name> <port> <vmnet 0/1>: the VM in the background, 
     if ! vm_launch "$name" "$port" "$use_sudo"; then
         if [ "$vmnet" = 1 ]; then
             note "the VM did not start with the vmnet network: trying once without it"
+            vmnet=0
             vm_args "$name" "$port" 0
             vm_launch "$name" "$port" "" || return 1
         else
             return 1
         fi
     fi
+    printf '%s\n' "$vmnet" > "$dir/vmnet"
     if wait_for "SSH into $name on port $port" 600 vm_ready "$port"; then
         ok "the VM boots and SSH answers on port $port"
     else
@@ -810,14 +908,16 @@ PY
 }
 
 vmnet_address() {    # vmnet_address <name> <port>: the VM's address and interface on the vmnet network
-    local name=$1 port=$2 prefix addr nic
+    local name=$1 port=$2 prefix addr nic static
     [ -n "$HADDR" ] || return 0
     prefix=$(printf '%s' "$HADDR" | cut -d. -f1-3).
     addr=$(vm_ssh "$port" "ip -4 -o addr show | awk -v p=$prefix '\$4 ~ (\"^\" p) { split(\$4, a, \"/\"); print a[1]; exit }'" 2>/dev/null || :)
     if [ -z "$addr" ]; then
         nic=$(vm_ssh "$port" "ip -o link show | awk -F': ' -v s=\$(ip -4 -o addr show | awk '\$4 ~ /^10\\.0\\.2\\./ { print \$2; exit }') '\$2 != \"lo\" && \$2 != s { print \$2; exit }'" 2>/dev/null || :)
-        note "the VM got no address on $VNET from macOS's DHCP: trying a static one on $nic"
-        vm_exec "$port" "sudo ip addr add ${prefix}10/24 dev $nic" >> "$LOG_FILE" 2>&1 || :
+        # a static address of its own per VM
+        case $name in vm1) static=201 ;; vm2) static=202 ;; *) static=209 ;; esac
+        note "the VM got no address on $VNET from macOS's DHCP: trying the static ${prefix}$static on $nic"
+        vm_exec "$port" "sudo ip link set $nic up; sudo ip addr add ${prefix}$static/24 dev $nic" >> "$LOG_FILE" 2>&1 || :
         addr=$(vm_ssh "$port" "ip -4 -o addr show | awk -v p=$prefix '\$4 ~ (\"^\" p) { split(\$4, a, \"/\"); print a[1]; exit }'" 2>/dev/null || :)
     fi
     case $name in
@@ -834,10 +934,15 @@ vmnet_address() {    # vmnet_address <name> <port>: the VM's address and interfa
 stop_vm_by() {    # stop_vm_by <name> <pid> <sudo or empty>
     local name=$1 pid=$2 use_sudo=$3
     [ -n "$pid" ] || return 0
-    if kill -0 "$pid" 2>/dev/null; then
+    # after a reboot the pid may be another process's: only a QEMU is stopped
+    if ! ps -p "$pid" -o command= 2>/dev/null | grep -q qemu-system; then
+        note "$name (pid $pid) is not running"
+        return 0
+    fi
+    if alive "$pid"; then
         $use_sudo kill "$pid" 2>/dev/null || :
         sleep 2
-        if kill -0 "$pid" 2>/dev/null; then $use_sudo kill -9 "$pid" 2>/dev/null || :; fi
+        if alive "$pid"; then $use_sudo kill -9 "$pid" 2>/dev/null || :; fi
     fi
     note "stopped $name (pid $pid)"
 }
@@ -855,6 +960,38 @@ stop_vm() {    # stop_vm <name>
     fi
 }
 
+vmnet_recheck() {    # after VM1 started again: the Host's vmnet interface may have been made anew
+    local cur
+    [ "$HAVE_VMNET" = 1 ] || return 0
+    cur=$(ifconfig -a | awk -v a="$HADDR" '/^[a-z]/ { i = $1; sub(":", "", i) } $1 == "inet" && $2 == a { print i; exit }')
+    [ "$cur" != "$VIF" ] || return 0
+    note "the vmnet interface changed: it was $VIF with $HADDR, now '${cur:-none}' has that address"
+    if [ -n "$cur" ]; then
+        VIF=$cur
+        return 0
+    fi
+    VIF=; HADDR=; VNET=; HAVE_VMNET=0
+    vmnet_interface
+    vmnet_address vm1 "$VM1_PORT"
+}
+
+vm1_cold_boot() {    # vm1_cold_boot <why>: VM1 started again from its disk; HAVE_VM1=0 if it does not come back
+    local use_sudo vmnet
+    use_sudo=$(vm_sudo_of vm1)
+    vmnet=$(vm_vmnet_of vm1)
+    note "VM1 is started again from its disk ($1)"
+    stop_vm vm1
+    vm_args vm1 "$VM1_PORT" "$vmnet"
+    if vm_launch vm1 "$VM1_PORT" "$use_sudo" && wait_for "SSH into vm1 after a cold boot" 600 vm_ready "$VM1_PORT"; then
+        note "VM1 is back after a cold boot"
+        vmnet_recheck
+        return 0
+    fi
+    HAVE_VM1=0
+    bad "VM1 does not come back after a cold boot ($1): the later checks that need it are skipped"
+    return 1
+}
+
 # --- the helper files it writes into its state directory --------------------------------------
 
 helpers_write() {
@@ -864,13 +1001,14 @@ helpers_write() {
 
   probe.py tcp <host> <port> [seconds]      connect; connected/refused/no answer, with seconds
   probe.py udp <host> <port> [seconds]      send; reply/refused/no answer
+  probe.py tls <host> <port> <server name>   a TLS handshake; the certificate checked
   probe.py dns <server> <name> [A|AAAA]      one UDP DNS query; the rcode and answers
   probe.py download <url> <bytes> [address]  the first <bytes> of a URL; MiB/s
-  probe.py disk <dir> <mib>                  write with fsync, read back; MiB/s each
+  probe.py disk <dir> <mib>                  write with fsync (F_FULLFSYNC on macOS), read back; MiB/s each
 
 Exit: 0 when the probe got what it asked for, 1 when refused or failed, 2 on no answer.
 """
-import os, socket, ssl, struct, sys, time, urllib.parse
+import fcntl, os, socket, ssl, struct, sys, time, urllib.parse
 
 
 def tcp(host, port, seconds=5):
@@ -898,12 +1036,15 @@ def tcp(host, port, seconds=5):
 
 def udp(host, port, seconds=5):
     start = time.time()
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    s = socket.socket(family, socket.SOCK_DGRAM)
     s.settimeout(float(seconds))
     try:
-        s.sendto(b"agentbox hardware test\n", (host, int(port)))
-        data, peer = s.recvfrom(200)
-        print("reply after %.2fs from %s: %r" % (time.time() - start, peer[0], data[:80]))
+        # connected: an ICMP port unreachable comes back as ECONNREFUSED
+        s.connect((host, int(port)))
+        s.send(b"agentbox hardware test\n")
+        data = s.recv(200)
+        print("reply after %.2fs from %s: %r" % (time.time() - start, host, data[:80]))
         return 0
     except ConnectionRefusedError:
         print("refused after %.2fs" % (time.time() - start))
@@ -914,6 +1055,25 @@ def udp(host, port, seconds=5):
     except OSError as e:
         print("error after %.2fs: %s" % (time.time() - start, e))
         return 1
+
+
+def tls(host, port, name, seconds=10):
+    start = time.time()
+    try:
+        raw = socket.create_connection((host, int(port)), float(seconds))
+        conn = ssl.create_default_context().wrap_socket(raw, server_hostname=name)
+    except socket.timeout:
+        print("no answer after %.2fs" % (time.time() - start))
+        return 2
+    except ConnectionRefusedError:
+        print("refused after %.2fs" % (time.time() - start))
+        return 1
+    except (OSError, ssl.SSLError) as e:
+        print("error after %.2fs: %s" % (time.time() - start, e))
+        return 1
+    print("TLS handshake with %s (%s) after %.2fs: %s" % (name, host, time.time() - start, conn.version()))
+    conn.close()
+    return 0
 
 
 def query(server, name, qtype):
@@ -987,6 +1147,9 @@ def disk(directory, mib):
             f.write(block)
         f.flush()
         os.fsync(f.fileno())
+        if hasattr(fcntl, "F_FULLFSYNC"):
+            # macOS: fsync leaves the drive's cache; F_FULLFSYNC flushes it, as a Linux fsync does
+            fcntl.fcntl(f.fileno(), fcntl.F_FULLFSYNC)
     written = time.time() - start
     start = time.time()
     total = 0
@@ -998,8 +1161,9 @@ def disk(directory, mib):
             total += len(chunk)
     read = time.time() - start
     os.unlink(path)
-    print("write MiB/s=%.2f (%d MiB, fsync) read MiB/s=%.2f (%d MiB)"
-          % (mib / written if written else 0, mib, total / 1048576 / read if read else 0, total // 1048576))
+    how = "fsync+F_FULLFSYNC" if hasattr(fcntl, "F_FULLFSYNC") else "fsync"
+    print("write MiB/s=%.2f (%d MiB, %s) read MiB/s=%.2f (%d MiB)"
+          % (mib / written if written else 0, mib, how, total / 1048576 / read if read else 0, total // 1048576))
     return 0
 
 
@@ -1009,6 +1173,8 @@ def main(argv):
         return tcp(argv[2], argv[3], *argv[4:5])
     if what == "udp":
         return udp(argv[2], argv[3], *argv[4:5])
+    if what == "tls":
+        return tls(argv[2], argv[3], argv[4])
     if what == "dns":
         return query(argv[2], argv[3], argv[4] if len(argv) > 4 else "A")
     if what == "download":
@@ -1140,8 +1306,11 @@ import sys, time
 with open(sys.argv[1], "a") as f:
     f.write("ran %s epoch=%d\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), int(time.time())))
 PY
+    # everything allowed but the network: without (allow default) a profile denies all,
+    # and the check would pass because python3 cannot even start
     cat > "$STATE/bin/deny-network.sb" <<'SB'
 (version 1)
+(allow default)
 (deny network*)
 SB
     chmod 755 "$STATE/bin/probe.py" "$STATE/bin/forward.py" "$STATE/bin/socket_handler.py" "$STATE/bin/calendar_job.py"
@@ -1220,7 +1389,7 @@ PY
 }
 
 check_pause() {
-    local sock dir waited
+    local sock dir waited status use_sudo vmnet pid
     question A4 "Pause (libvirt's managed save) and waking from it"
     need_vm1 || { runner_fact qemu-hvf pause "not checked"; return; }
     sock=$(vm_dir vm1)/qmp.sock
@@ -1234,38 +1403,73 @@ check_pause() {
     qmp "$sock" '{"execute":"cont"}'
     qmp "$sock" '{"execute":"query-status"}'
     expect_contains "QMP cont resumes it" "$QMP_ANSWER" running
-    # the managed save: the RAM to a file, quit, start again from it
+    # the managed save: the RAM to a file, quit, start again from it. VM1 is quit only once
+    # the save completed; a refused or failed save leaves it running.
+    use_sudo=$(vm_sudo_of vm1)
+    vmnet=$(vm_vmnet_of vm1)
+    $use_sudo rm -f "$dir/ram.save" 2>/dev/null || :
     qmp "$sock" "{\"execute\":\"migrate\",\"arguments\":{\"uri\":\"exec:cat > $dir/ram.save\"}}"
+    case $QMP_ANSWER in
+        *'"error"'*|'')
+            bad "QEMU refuses the migration to a file (the managed save): ${QMP_ANSWER:-no answer}"
+            runner_fact qemu-hvf pause "partial: QMP stop/cont; the save to a file is refused"
+            return
+            ;;
+    esac
+    status=
     waited=0
-    while :; do
+    while [ $waited -lt 300 ]; do
         qmp "$sock" '{"execute":"query-migrate"}'
         case $QMP_ANSWER in
-            *'"completed"'*|*'"failed"'*) break ;;
+            *'"completed"'*) status=completed; break ;;
+            *'"failed"'*|*'"cancelled"'*|*'"error"'*) status=failed; break ;;
+            *'"status"'*) ;;
+            *) status="not started (query-migrate shows no migration)"; break ;;
         esac
         sleep 2
         waited=$((waited + 2))
-        [ $waited -lt 300 ] || break
     done
-    expect_contains "the RAM is saved to disk" "$QMP_ANSWER" '"completed"'
-    qmp "$sock" '{"execute":"quit"}'
-    sleep 3
-    vm_args vm1 "$VM1_PORT" 1
-    if vm_launch vm1 "$VM1_PORT" "$(vm_sudo_of vm1)" -incoming "exec:cat $dir/ram.save"; then
-        if wait_for "SSH after waking from the save" 300 vm_ready "$VM1_PORT"; then
-            vm_check "$VM1_PORT" "the marker from the RAM survived the Pause and wake" "test -f /home/agent/before-pause"
-            runner_fact qemu-hvf pause "yes: QMP stop/cont, and migration to a file and back"
+    if [ "$status" != completed ]; then
+        bad "the RAM is not saved (${status:-still running after 300 s}): $QMP_ANSWER"
+        runner_fact qemu-hvf pause "partial: QMP stop/cont; the save to a file does not complete"
+        qmp "$sock" '{"execute":"migrate_cancel"}'
+        qmp "$sock" '{"execute":"cont"}'
+        if vm_ready "$VM1_PORT"; then
+            note "VM1 runs on after the failed save"
         else
-            bad "the VM does not wake from the saved RAM"
-            runner_fact qemu-hvf pause "partial: the save, not the wake"
+            vm1_cold_boot "it does not answer after the failed save"
         fi
-    else
-        runner_fact qemu-hvf pause "partial: the save, not the restart"
+        return
     fi
-    sudo rm -f "$dir/ram.save" 2>/dev/null || :
+    ok "the RAM is saved to disk ($(ls -l "$dir/ram.save" 2>/dev/null | awk '{print $5}') bytes)"
+    pid=$(awk -F '\t' '$1 == "vm1" { print $3 }' "$STATE/running.tsv")
+    qmp "$sock" '{"execute":"quit"}'
+    waited=0
+    while [ -n "$pid" ] && alive "$pid" && [ $waited -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
+    vm_args vm1 "$VM1_PORT" "$vmnet"
+    if vm_launch vm1 "$VM1_PORT" "$use_sudo" -incoming "exec:cat $dir/ram.save" \
+            && wait_for "SSH after waking from the save" 300 vm_ready "$VM1_PORT"; then
+        vm_check "$VM1_PORT" "the marker from the RAM survived the Pause and wake" "test -f /home/agent/before-pause"
+        vm_run "$VM1_PORT" "uptime"
+        runner_fact qemu-hvf pause "yes: QMP stop/cont, and migration to a file and back"
+        vmnet_recheck
+    else
+        bad "the VM does not wake from the saved RAM"
+        runner_fact qemu-hvf pause "partial: the save, not the wake"
+        vm1_cold_boot "the wake from the saved RAM failed"
+    fi
+    $use_sudo rm -f "$dir/ram.save" 2>/dev/null || :
+}
+
+hmp_failed() {    # 0 when the last HMP command's answer is an error
+    case $QMP_ANSWER in
+        *'"error"'*|*Error*|*error:*|*"does not support"*|*"not found"*) return 0 ;;
+    esac
+    return 1
 }
 
 check_readonly_disk() {
-    local dir sock rc want got
+    local dir sock rc want got attached=0 detached=0
     question A5 "a read-only disk is attached to and detached from a running VM (ADR 0015)"
     need_vm1 || { runner_fact qemu-hvf ro-disk "not checked"; return; }
     dir=$(vm_dir vm1)
@@ -1273,37 +1477,146 @@ check_readonly_disk() {
     dd if=/dev/urandom of="$dir/inbox.tar" bs=1048576 count=4 2>> "$LOG_FILE"
     want=$(openssl dgst -sha256 "$dir/inbox.tar" | awk '{print $NF}')
     hmp "$sock" "drive_add 0 if=none,id=inbox,file=$dir/inbox.tar,format=raw,readonly=on"
-    hmp "$sock" "device_add virtio-blk-pci,id=inboxdev,drive=inbox,serial=agentbox-inbox"
+    if hmp_failed; then bad "drive_add of the read-only file fails: $QMP_ANSWER"; fi
+    # onto the PCIe root port: the root bus takes no hot-plug
+    hmp "$sock" "device_add virtio-blk-pci,id=inboxdev,drive=inbox,serial=agentbox-inbox,bus=hotplug0"
+    if hmp_failed; then bad "device_add onto the root port hotplug0 fails: $QMP_ANSWER"; fi
     vm_run "$VM1_PORT" "for i in \$(seq 1 20); do [ -e /dev/disk/by-id/virtio-agentbox-inbox ] && break; sleep 1; done; ls -l /dev/disk/by-id/virtio-agentbox-inbox"
+    if [ $? = 0 ]; then
+        attached=1
+        ok "the disk appears in the running VM"
+    else
+        bad "the hot-plugged disk does not appear in the VM"
+    fi
     vm_capture got "$VM1_PORT" "sudo openssl dgst -sha256 /dev/disk/by-id/virtio-agentbox-inbox | awk '{print \$NF}'"
     expect_eq "the VM reads exactly the Host's file" "$want" "$got"
     vm_run "$VM1_PORT" "sudo dd if=/dev/zero of=/dev/disk/by-id/virtio-agentbox-inbox bs=512 count=1 conv=notrunc 2>&1"
     rc=$?
     if [ $rc != 0 ]; then ok "a write to it fails (read-only)"; else bad "a write to the read-only disk succeeded"; fi
     hmp "$sock" "device_del inboxdev"
-    sleep 2
-    hmp "$sock" "drive_del inbox"
-    vm_run "$VM1_PORT" "for i in \$(seq 1 10); do [ -e /dev/disk/by-id/virtio-agentbox-inbox ] || break; sleep 1; done; ls /dev/disk/by-id/virtio-agentbox-inbox 2>&1"
+    if hmp_failed; then bad "device_del fails: $QMP_ANSWER"; fi
+    vm_run "$VM1_PORT" "for i in \$(seq 1 15); do [ -e /dev/disk/by-id/virtio-agentbox-inbox ] || break; sleep 1; done; ls /dev/disk/by-id/virtio-agentbox-inbox 2>&1"
     rc=$?
-    if [ $rc != 0 ]; then ok "the device is gone after the detach"; else bad "the device is still there after the detach"; fi
-    runner_fact qemu-hvf ro-disk "yes: HMP drive_add/device_add and device_del/drive_del"
+    if [ $rc != 0 ] && [ "$attached" = 1 ]; then
+        detached=1
+        ok "the device is gone after the detach"
+    elif [ "$attached" = 1 ]; then
+        bad "the device is still there after the detach"
+    fi
+    hmp "$sock" "drive_del inbox"
+    hmp "$sock" "info block"
+    if [ "$attached" = 1 ] && [ "$detached" = 1 ]; then
+        runner_fact qemu-hvf ro-disk "yes: drive_add/device_add on a pcie-root-port, device_del/drive_del"
+    elif [ "$attached" = 1 ]; then
+        runner_fact qemu-hvf ro-disk "partial: attach yes, detach no"
+    else
+        runner_fact qemu-hvf ro-disk "no: the hot-plug fails (see A5.log)"
+    fi
+}
+
+test_user_ensure() {    # the test user (A6, D1); deleted at the end, also by --cleanup
+    id "$LAUNCHD_USER" >/dev/null 2>&1 && return 0
+    # marked first, so an interrupted run's cleanup knows the user is the script's
+    : > "$STATE/launchd/user-created"
+    # a random password nobody knows (none would leave a login without one), kept out of the log
+    logcmd sudo sysadminctl -addUser "$LAUNCHD_USER" -fullName "Agent Box hardware test" -password '(random)' -shell /usr/bin/false -home /var/empty
+    sudo sysadminctl -addUser "$LAUNCHD_USER" -fullName "Agent Box hardware test" -password "$(openssl rand -hex 24)" \
+        -shell /usr/bin/false -home /var/empty >> "$LOG_FILE" 2>&1
+    printf '[exit %s]\n' "$?" >> "$LOG_FILE"
+    id "$LAUNCHD_USER" >/dev/null 2>&1
 }
 
 check_confinement() {
-    local pid user qemu
+    local pid user qemu qimg dir other own disk1 prof out rc same other_user sb_read sb_qemu sb_own
     question A6 "what confines each VM's QEMU process; what keeps one VM's QEMU from another VM's disks and the Host's files"
     qemu=$(command -v "$(qemu_bin)")
+    qimg=$(command -v qemu-img)
     run codesign -dv --entitlements - "$qemu"
     run ps -Ao pid,user,command | grep -E '[q]emu-system' || :
     if [ "$HAVE_VM1" = 1 ]; then
         pid=$(awk -F '\t' '$1 == "vm1" { print $3 }' "$STATE/running.tsv")
         user=$(ps -o user= -p "$pid" 2>/dev/null | tr -d ' ')
-        answered "VM1's QEMU (pid $pid) runs as '$user', with no per-VM profile or label"
+        answered "VM1's QEMU (pid $pid) runs as '$user', with no per-VM profile or label (the ps and codesign output above)"
     fi
-    run ls -l "$(vm_dir vm1)/system.qcow2"
-    answered "a Mac has no SELinux/sVirt: QEMU runs as one user and every VM's QEMU of that user can read every VM's disk (and the Host's files that user can); TCC and file permissions are all that is in the way"
-    manual "decide what confines QEMU per VM (a user per VM, a sandbox profile, or Virtualization.framework's per-VM process): read the ps and codesign output above and man sandbox-exec"
-    runner_fact qemu-hvf confinement "no per-VM confinement: one user, no SELinux analogue"
+    if [ "$HAVE_QEMU" = 0 ] || [ -z "$qimg" ]; then
+        skipped "QEMU is not installed, so no confinement is tried"
+        runner_fact qemu-hvf confinement "not checked"
+        return
+    fi
+    # another VM's disk: a stand-in, mode 600, and a disk of the reading QEMU's own
+    dir=$STATE/vms/a6
+    mkdir -p "$dir"
+    dir=$(cd "$dir" && pwd -P)    # sandbox profiles match the real path (/private/var, not /var)
+    other=$dir/other-vm.qcow2
+    own=$dir/own.qcow2
+    run "$qimg" create -f qcow2 "$other" 64M
+    run "$qimg" create -f qcow2 "$own" 64M
+    chmod 600 "$other"
+    disk1=$(vm_dir vm1)/system.qcow2
+    run ls -ld "$HOME" "$STATE" "$STATE/vms" "$dir"
+    run ls -l "$other" "$own" "$disk1"
+
+    # 1. one user for all VMs: a second QEMU process of that user reads VM1's running disk
+    if [ -f "$disk1" ]; then
+        run "$qimg" info -U "$disk1"
+        rc=$?
+        if [ $rc = 0 ]; then same="yes"; else same="no (exit $rc)"; fi
+        answered "a second QEMU process of the same user reads VM1's disk while VM1 runs: $same"
+    fi
+
+    # 2. a user per VM: another user reading this user's mode-600 disk, and VM1's disk as made
+    if test_user_ensure; then
+        capture out sudo -n -u "$LAUNCHD_USER" "$qimg" info -U "$other"
+        rc=$?
+        if [ $rc = 0 ]; then other_user="allowed"; else other_user="denied"; fi
+        answered "a QEMU run as another user (a user per VM) reading a mode-600 disk of this user: $other_user ($(printf '%s' "$out" | tail -1))"
+        if [ -f "$disk1" ]; then
+            capture out sudo -n -u "$LAUNCHD_USER" "$qimg" info -U "$disk1"
+            rc=$?
+            if [ $rc = 0 ]; then
+                answered "another user reads VM1's disk as qemu-img made it ($(ls -l "$disk1" | awk '{print $1}')): a user per VM needs its disks at mode 600"
+            else
+                answered "another user cannot read VM1's disk as qemu-img made it ($(ls -l "$disk1" | awk '{print $1}'))"
+            fi
+        fi
+    else
+        bad "the test user $LAUNCHD_USER could not be made, so a user per VM is not tried"
+    fi
+
+    # 3. a sandbox profile per VM: everything allowed but the other VM's disk
+    if have sandbox-exec; then
+        prof=$dir/deny-other-disk.sb
+        printf '(version 1)\n(allow default)\n(deny file-read* file-write* (literal "%s"))\n' "$other" > "$prof"
+        run cat "$prof"
+        run sandbox-exec -f "$prof" "$qimg" info "$own"
+        rc=$?
+        if [ $rc = 0 ]; then sb_own="yes"; else sb_own="no (exit $rc)"; fi
+        capture out sandbox-exec -f "$prof" "$qimg" info "$other"
+        rc=$?
+        if [ $rc != 0 ]; then sb_read="denied"; else sb_read="allowed"; fi
+        answered "under a sandbox profile denying the other VM's disk: qemu-img reads its own disk: $sb_own; the other VM's disk: $sb_read"
+        # QEMU itself with HVF under the profile: with its own disk, then with the other one
+        if qemu_starts "$dir/sb-own.log" sandbox-exec -f "$prof" "$qemu" -nodefaults -display none \
+                -machine "$(qemu_machine)" -cpu host -S -monitor none \
+                -drive "if=none,id=d0,file=$own,format=qcow2"; then
+            sb_qemu="QEMU with HVF runs under the profile"
+            if qemu_starts "$dir/sb-other.log" sandbox-exec -f "$prof" "$qemu" -nodefaults -display none \
+                    -machine "$(qemu_machine)" -cpu host -S -monitor none \
+                    -drive "if=none,id=d0,file=$other,format=qcow2"; then
+                sb_qemu="$sb_qemu, and it opens the denied disk all the same"
+            else
+                sb_qemu="$sb_qemu, and cannot open the denied disk: $(tail -1 "$dir/sb-other.log")"
+            fi
+        else
+            sb_qemu="QEMU with HVF does not start under the profile: $(tail -1 "$dir/sb-own.log")"
+        fi
+        answered "$sb_qemu"
+        runner_fact qemu-hvf confinement "same user: ${same:-?}; user per VM: ${other_user:-?}; sandbox: ${sb_read:-?}"
+    else
+        answered "sandbox-exec is not on this macOS: no sandbox profile can be tried"
+        runner_fact qemu-hvf confinement "same user: ${same:-?}; user per VM: ${other_user:-?}; no sandbox-exec"
+    fi
+    manual "decide what confines QEMU per VM (a user per VM, a sandbox profile, or Virtualization.framework's per-VM process) from the answers above"
 }
 
 check_virtiofs() {
@@ -1335,6 +1648,7 @@ check_virtiofs() {
 check_network_mode() {
     local out
     question B1 "which network mode gives each VM an isolated network of its own, with an address of the Host on it and no route anywhere else"
+    run "$(qemu_bin)" -netdev help
     need_vm1 || return
     vm_capture out "$VM1_PORT" "ip -4 addr show; ip -4 route show"
     answered "QEMU user mode (slirp): the Host is 10.0.2.2, DHCP and DNS come from slirp, egress is NATed to the internet, the LAN is not reachable"
@@ -1347,13 +1661,21 @@ check_network_mode() {
     if [ $? = 0 ]; then ok "the VM reaches the Host on the vmnet network"; else bad "the VM does not reach the Host on the vmnet network"; fi
     if [ -n "$LAN_GATEWAY" ]; then
         vm_ping_via "$LAN_GATEWAY"
-        if [ $? != 0 ]; then ok "the VM does not reach the LAN's gateway $LAN_GATEWAY over the vmnet network"; else bad "the VM reaches the LAN's gateway $LAN_GATEWAY over the vmnet network"; fi
+        case $? in
+            0) bad "the VM reaches the LAN's gateway $LAN_GATEWAY over the vmnet network" ;;
+            3) bad "the VM has no route to $LAN_GATEWAY via the Host: not tried" ;;
+            *) ok "the VM does not reach the LAN's gateway $LAN_GATEWAY over the vmnet network" ;;
+        esac
     else
         note "no LAN gateway was found, so it is not pinged"
     fi
-    vm_ping_via 1.1.1.1
-    if [ $? != 0 ]; then ok "the VM reaches no internet address over the vmnet network"; else bad "the VM reaches the internet over the vmnet network"; fi
-    answered "vmnet-host: a network with the Host's address and no route anywhere else (the tests above); one network for all VMs on it unless the netdev's net-uuid separates them"
+    vm_ping_via "$TLS_ADDR"
+    case $? in
+        0) bad "the VM reaches the internet ($TLS_ADDR) over the vmnet network" ;;
+        3) bad "the VM has no route to $TLS_ADDR via the Host: not tried" ;;
+        *) ok "the VM reaches no internet address ($TLS_ADDR) over the vmnet network" ;;
+    esac
+    answered "vmnet-host: a network with the Host's address and no route anywhere else (the tests above); whether isolated=on or a net-uuid per VM separates VMs is tried in B3 and answered here then"
 }
 
 check_resolver() {
@@ -1365,18 +1687,30 @@ check_resolver() {
         return
     fi
     have dnsmasq || { bad "dnsmasq is not installed"; return; }
-    dnsmasq --no-daemon --port=53 --listen-address="$HADDR" --bind-interfaces \
+    run sh -c "lsof -nP -iUDP:53 -iTCP:53 2>&1; sudo -n lsof -nP -iUDP:53 -iTCP:53 2>&1" || :
+    # port 53 on one address: root (macOS lets a user bind ports below 1024 on the wildcard only)
+    logcmd sudo -n "$(command -v dnsmasq)" --no-daemon --port=53 --listen-address="$HADDR" --bind-interfaces \
+        --no-resolv --no-hosts --address="/#/$HADDR" --local="/#/" --pid-file="$STATE/dnsmasq.pid"
+    sudo -n "$(command -v dnsmasq)" --no-daemon --port=53 --listen-address="$HADDR" --bind-interfaces \
         --no-resolv --no-hosts --address="/#/$HADDR" --local="/#/" \
         --pid-file="$STATE/dnsmasq.pid" > "$log" 2>&1 &
     DNSMASQ_PID=$!
     sleep 2
-    if ! kill -0 "$DNSMASQ_PID" 2>/dev/null; then
-        bad "dnsmasq cannot bind $HADDR:53 (macOS's own DNS or DHCP may hold it): $(cat "$log" | tr '\n' ' ')"
-        answered "macOS's vmnet DNS holds the Host's address, so a resolver of Agent Box's has no port there"
+    cat "$log" >> "$LOG_FILE"
+    if ! alive "$DNSMASQ_PID"; then
+        case $(bind_error_kind "$log") in
+            "address in use")
+                bad "dnsmasq cannot bind $HADDR:53: the address is in use (by macOS's own DNS or DHCP?): $(tr '\n' ' ' < "$log")"
+                answered "something of macOS holds $HADDR:53, so a resolver of Agent Box's has no port there (lsof above)" ;;
+            "permission denied")
+                bad "dnsmasq cannot bind $HADDR:53 even as root: permission denied: $(tr '\n' ' ' < "$log")" ;;
+            *)
+                bad "dnsmasq does not run: $(tr '\n' ' ' < "$log")" ;;
+        esac
         DNSMASQ_PID=
         return
     fi
-    ok "dnsmasq binds $HADDR:53"
+    ok "dnsmasq binds $HADDR:53 (as root)"
     name=hwtest-$(openssl rand -hex 6).example
     vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py dns $HADDR $name A"
     expect_contains "every A name answers with the Host's address" "$out" "$HADDR"
@@ -1388,8 +1722,49 @@ check_resolver() {
     answered "the VM's DHCP/DNS from macOS is in resolv.conf above; Agent Box's resolver on the Host answers every name with the Host and nothing else"
 }
 
+vm_reach() {    # vm_reach <port> <from address> <to address>: 0 when a ping gets through
+    vm_run "$1" "ping -c 2 -W 2 -I $2 $3"
+}
+
+b3_try() {    # b3_try <label> <vmnet options>: VM2 started again with them; whether VM1 and VM2 reach each other
+    local label=$1 opts=$2 use_sudo=$B3_SUDO rc1 rc2 rch
+    stop_vm vm2
+    VMNET_OPTS=$opts
+    vm_args vm2 "$VM2_PORT" 1
+    VMNET_OPTS=
+    VM2ADDR=
+    if ! vm_launch vm2 "$VM2_PORT" "$use_sudo"; then
+        answered "$label: this QEMU does not start vmnet-host with '$opts' (its error is in the log: an unknown option means this QEMU lacks it)"
+        return 1
+    fi
+    if ! wait_for "SSH into vm2 ($label)" 600 vm_ready "$VM2_PORT"; then
+        answered "$label: VM2 does not boot with it"
+        return 1
+    fi
+    vmnet_address vm2 "$VM2_PORT"
+    if [ -z "$VM2ADDR" ]; then
+        answered "$label: VM2 gets no address on $VNET, not even a static one"
+        return 1
+    fi
+    vm_reach "$VM1_PORT" "$VMADDR" "$VM2ADDR"; rc1=$?
+    vm_reach "$VM2_PORT" "$VM2ADDR" "$VMADDR"; rc2=$?
+    vm_reach "$VM2_PORT" "$VM2ADDR" "$HADDR"; rch=$?
+    if [ $rc1 = 0 ] || [ $rc2 = 0 ]; then
+        answered "$label: the VMs still reach each other ($VMADDR, $VM2ADDR); VM2 reaches the Host: $([ $rch = 0 ] && echo yes || echo no)"
+        return 1
+    fi
+    if [ $rch = 0 ]; then
+        answered "$label: the VMs are separated, and VM2 still reaches the Host at $HADDR"
+        B3_SEPARATES="$B3_SEPARATES; $label"
+        return 0
+    fi
+    answered "$label: the VMs are separated, but VM2 does not reach the Host at $HADDR either"
+    return 1
+}
+
 check_two_vms() {
-    local rc1 rc2
+    local rc1 rc2 uuid
+    B3_SEPARATES=
     question B3 "are two VMs' networks separated from each other"
     if [ "$HAVE_VM1" = 0 ]; then
         skipped "needs VM1, which did not boot"
@@ -1399,26 +1774,48 @@ check_two_vms() {
         skipped "no vmnet interface"
         return
     fi
-    if start_vm vm2 "$VM2_PORT" 1; then
-        HAVE_VM2=1
-        if [ -z "$VM2ADDR" ]; then
-            bad "VM2 has no address on the vmnet network, so the separation is not checked"
-            return
-        fi
-        vm_run "$VM1_PORT" "ping -c 2 -W 2 -I $VMADDR $VM2ADDR"
-        rc1=$?
-        vm_run "$VM2_PORT" "ping -c 2 -W 2 -I $VM2ADDR $VMADDR"
-        rc2=$?
-        if [ $rc1 = 0 ] || [ $rc2 = 0 ]; then
-            bad "the two VMs reach each other on vmnet-host ($VMADDR and $VM2ADDR): their networks are not separated"
-        else
-            ok "the two VMs do not reach each other"
-        fi
-        answered "one vmnet-host network serves both VMs; the QEMU netdev's net-uuid (if this QEMU has it) or separate networks per VM would be needed"
-    else
+    if ! start_vm vm2 "$VM2_PORT" 1; then
         HAVE_VM2=0
         bad "VM2 did not start, so the separation of two VMs is not checked"
+        return
     fi
+    HAVE_VM2=1
+    B3_SUDO=$(vm_sudo_of vm2)    # kept: a trial whose launch fails leaves no entry to read it from
+    if [ -z "$VM2ADDR" ]; then
+        bad "VM2 has no address on the vmnet network, so the separation is not checked"
+        return
+    fi
+    vm_reach "$VM1_PORT" "$VMADDR" "$VM2ADDR"; rc1=$?
+    vm_reach "$VM2_PORT" "$VM2ADDR" "$VMADDR"; rc2=$?
+    if [ $rc1 = 0 ] || [ $rc2 = 0 ]; then
+        answered "plain vmnet-host: the two VMs reach each other ($VMADDR and $VM2ADDR): one network for both"
+    else
+        answered "plain vmnet-host: the two VMs do not reach each other"
+    fi
+    # the options that may separate them; QEMU names them isolated and net-uuid (7.1 and later)
+    b3_try "isolated=on on VM2" ",isolated=on"
+    uuid=$(uuidgen 2>/dev/null || python3 -c 'import uuid; print(uuid.uuid4())')
+    b3_try "a net-uuid of VM2's own" ",net-uuid=$uuid"
+    if [ -n "$B3_SEPARATES" ]; then
+        ok "an option separates two VMs and keeps the Host reachable:${B3_SEPARATES#;}"
+    else
+        bad "no option tried separates two VMs while keeping the Host reachable (plain, isolated=on, net-uuid)"
+    fi
+    # back to the plain network: C1, C5 and E1 need VM2 reachable from VM1
+    if ! b3_try "plain again, for the later checks" ""; then
+        note "VM2 is on the plain network again"
+    fi
+    if [ -z "$VM2ADDR" ] || ! vm_ready "$VM2_PORT"; then
+        HAVE_VM2=0
+        note "VM2 did not come back on the plain network: the later checks run without it"
+    fi
+    question B1 "which network mode gives each VM an isolated network of its own, with an address of the Host on it and no route anywhere else"
+    if [ -n "$B3_SEPARATES" ]; then
+        answered "vmnet-host separates each VM with:${B3_SEPARATES#;} (B3.log)"
+    else
+        answered "vmnet-host separated no two VMs with the options tried (B3.log): one network for all VMs"
+    fi
+    question B3 "are two VMs' networks separated from each other"
 }
 
 # --- pf --------------------------------------------------------------------------------------
@@ -1431,7 +1828,7 @@ pf_save() {
     sudo pfctl -sn > "$STATE/pf/nat.before" 2>&1 || :
     sudo pfctl -s anchors > "$STATE/pf/anchors.before" 2>&1 || :
     sudo pfctl -s References > "$STATE/pf/references.before" 2>&1 || :
-    cp /etc/pf.conf "$STATE/pf/pf.conf.before" 2>/dev/null || :
+    cp "$PF_CONF" "$STATE/pf/pf.conf.before" 2>/dev/null || :
     FWD_SAVED=$(sysctl -n net.inet.ip.forwarding 2>/dev/null || :)
     PF_SAVED=1
 }
@@ -1445,20 +1842,35 @@ pf_enable() {
     note "pf was disabled: enabled for the test, token ${PF_ENABLED_TOKEN:-?}"
 }
 
-pf_load() {    # pf_load <rules file>: the anchor referenced in a test pf.conf, then its rules
+pf_conf_with_anchor() {    # pf_conf_with_anchor <pf.conf> <anchor>: that pf.conf, referencing the anchor
+    # pfctl wants options, scrub, translation (nat, rdr), then filter rules: the nat-anchor goes
+    # before the first rule after the nat section, the anchor before the first filter rule
+    # (on macOS before Apple's anchor "com.apple/*", so the test rules come first).
+    awk -v a="$2" '
+        function nat() { if (!n) { printf "nat-anchor \"%s\"\n", a; n = 1 } }
+        function filt() { nat(); if (!f) { printf "anchor \"%s\"\n", a; f = 1 } }
+        /^[ \t]*(rdr-anchor|rdr[ \t]|no[ \t]+rdr|binat|dummynet-anchor|dummynet[ \t])/ { nat() }
+        /^[ \t]*(anchor[ \t]|load[ \t]+anchor|pass|block|antispoof)/ { filt() }
+        { print }
+        END { filt() }
+    ' "$1"
+}
+
+pf_load() {    # pf_load <rules file>: a test pf.conf referencing the anchor, then the anchor's rules
     local rules=$1
-    { printf 'anchor "%s"\n' "$PF_ANCHOR"; cat /etc/pf.conf; } > "$STATE/pf/pf.conf.test"
+    pf_conf_with_anchor "$PF_CONF" "$PF_ANCHOR" > "$STATE/pf/pf.conf.test"
     # the main ruleset first: loading it flushes every anchor, this one included
-    if ! sudo pfctl -f "$STATE/pf/pf.conf.test"; then
-        bad "pf does not load the test pf.conf"
-        return 1
-    fi
-    if ! sudo pfctl -a "$PF_ANCHOR" -f "$rules"; then
-        bad "pf does not load $rules"
+    if ! run_quiet sudo pfctl -f "$STATE/pf/pf.conf.test"; then
+        bad "pf does not load the test pf.conf (pfctl's answer is in the log)"
         return 1
     fi
     PF_LOADED=1
-    sudo pfctl -a "$PF_ANCHOR" -sr
+    if ! run_quiet sudo pfctl -a "$PF_ANCHOR" -f "$rules"; then
+        bad "pf does not load $rules (pfctl's answer is in the log)"
+        return 1
+    fi
+    run_quiet sudo pfctl -a "$PF_ANCHOR" -sn
+    run_quiet sudo pfctl -a "$PF_ANCHOR" -sr
     ok "the rules are in the anchor $PF_ANCHOR and it is referenced"
 }
 
@@ -1466,10 +1878,11 @@ pf_restore() {
     [ "$PF_SAVED" = 1 ] || return 0
     PF_SAVED=0
     if [ "$PF_LOADED" = 1 ]; then
-        sudo pfctl -a "$PF_ANCHOR" -F rules 2>/dev/null || :
-        sudo pfctl -f /etc/pf.conf 2>/dev/null || :
+        sudo pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || :
+        sudo pfctl -a "$PF_APPLE_ANCHOR" -F all 2>/dev/null || :
+        sudo pfctl -f "$PF_CONF" 2>/dev/null || :
         PF_LOADED=0
-        printf '%s pf: the anchor flushed and /etc/pf.conf loaded again\n' "$(ts)" >> "${LOG_FILE:-/dev/null}"
+        printf '%s pf: the anchors flushed and %s loaded again\n' "$(ts)" "$PF_CONF" >> "${LOG_FILE:-/dev/null}"
     fi
     if [ -n "$FWD_SAVED" ]; then
         sudo sysctl -w "net.inet.ip.forwarding=$FWD_SAVED" >/dev/null 2>&1 || :
@@ -1481,23 +1894,53 @@ pf_restore() {
     fi
 }
 
-pf_blocked() {
-    sudo pfctl -si 2>/dev/null | awk '/^[ ]*Blocked/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) n += $i } END { print n + 0 }'
+# pfctl -vvsr prints a rule's line, then its counters on the lines after it:
+#   @2 pass in quick on bridge100 ... label "abox-hwtest-services"
+#     [ Evaluations: 50        Packets: 7         Bytes: 500         States: 1     ]
+# A rule with a list (port { 443, 9100 }) is one rule per item, each with the label.
+
+pf_parse_rule_packets() {    # stdin pfctl -vvsr; the Packets of the rules labelled $1, added; or unknown
+    awk -v want="$1" '
+        /^@[0-9]+ / {
+            cur = 0
+            if (match($0, /label "[^"]*"/) && substr($0, RSTART + 7, RLENGTH - 8) == want) { cur = 1; seen = 1 }
+            next
+        }
+        cur && /Packets:/ {
+            if (match($0, /Packets: *[0-9]+/)) { v = substr($0, RSTART, RLENGTH); sub(/Packets: */, "", v); n += v }
+            cur = 0
+        }
+        END { if (seen) print n + 0; else print "unknown" }'
 }
 
-pf_rule_packets() {    # the Packets counter of the anchor's rule with label $1
-    sudo pfctl -a "$PF_ANCHOR" -vvsr 2>/dev/null | awk -v want="$1" '
-        /^\[ Evaluations:/ { ev = $0 }
-        /label "/ {
-            if (match($0, /label "[^"]+"/)) {
-                l = substr($0, RSTART + 7, RLENGTH - 8)
-                if (l == want) {
-                    if (match(ev, /Packets: [0-9]+/)) print substr(ev, RSTART + 9, RLENGTH - 9)
-                    else print "unknown"
-                    exit
-                }
-            }
-        }'
+pf_parse_block_packets() {    # stdin pfctl -vvsr; the Packets of every block rule, added
+    awk '
+        /^@[0-9]+ / { cur = ($2 == "block"); next }
+        cur && /Packets:/ {
+            if (match($0, /Packets: *[0-9]+/)) { v = substr($0, RSTART, RLENGTH); sub(/Packets: */, "", v); n += v }
+            cur = 0
+        }
+        END { print n + 0 }'
+}
+
+pf_parse_iface_packets() {    # pf_parse_iface_packets <Pass|Block>; stdin pfctl -vvs Interfaces: In4/Out4/In6/Out6 added
+    awk -v kind="$1" '
+        $1 ~ ("^(In|Out)[46]/" kind ":$") {
+            if (match($0, /Packets: *[0-9]+/)) { v = substr($0, RSTART, RLENGTH); sub(/Packets: */, "", v); n += v }
+        }
+        END { print n + 0 }'
+}
+
+pf_rule_packets() {    # the Packets of the anchor's rules with label $1
+    sudo pfctl -a "$PF_ANCHOR" -vvsr 2>/dev/null | pf_parse_rule_packets "$1"
+}
+
+pf_blocked() {    # the packets the anchor's block rules matched
+    sudo pfctl -a "$PF_ANCHOR" -vvsr 2>/dev/null | pf_parse_block_packets
+}
+
+pf_iface() {    # pf_iface <Pass|Block>: pf's counters of the vmnet interface (all of pf, not only the anchor)
+    sudo pfctl -vvs Interfaces -i "$VIF" 2>/dev/null | pf_parse_iface_packets "$1"
 }
 
 expect_pf_packets() {    # expect_pf_packets <label> <what>: the rule matched at least one packet
@@ -1518,12 +1961,12 @@ pf_rules_vm() {
 block drop in log quick inet6 on $VIF label "abox-hwtest-v6"
 
 # DHCP before the address check
-pass in quick on $VIF proto udp from any to any port 67 label "abox-hwtest-dhcp"
+pass in quick on $VIF proto udp from any to any port 67 keep state label "abox-hwtest-dhcp"
 
 # the Host's address on the VM's network: resolver, proxy, token service
-pass in quick on $VIF proto tcp from any to $HADDR port 53 label "abox-hwtest-dns-tcp"
-pass in quick on $VIF proto udp from any to $HADDR port 53 label "abox-hwtest-dns-udp"
-pass in quick on $VIF proto tcp from any to $HADDR port { 443, 9100, 9101 } label "abox-hwtest-services"
+pass in quick on $VIF proto tcp from any to $HADDR port 53 keep state label "abox-hwtest-dns-tcp"
+pass in quick on $VIF proto udp from any to $HADDR port 53 keep state label "abox-hwtest-dns-udp"
+pass in quick on $VIF proto tcp from any to $HADDR port { 443, 9100, 9101 } keep state label "abox-hwtest-services"
 
 # any other port there: refused at once
 block return-rst in log quick on $VIF proto tcp from any to $HADDR label "abox-hwtest-reject-tcp"
@@ -1538,23 +1981,30 @@ EOF
 
 pf_rules_build() {
     cat > "$STATE/pf/rules-build" <<EOF
-# C2: a build VM's network, as rule_lines holds it on Fedora
+# C2: a build VM's network, as rule_lines holds it on Fedora; the internet through NAT, so
+# no packet with the VMs' private source address leaves the Mac
+nat on $LAN_IF inet from $VNET to any -> ($LAN_IF)
 
 block drop in log quick inet6 on $VIF label "abox-hwtest-v6"
 block drop out log quick inet6 on $VIF label "abox-hwtest-v6-out"
 
 # to the Host only DHCP (the Host's address or broadcast) and DNS
-pass in quick on $VIF proto udp from any to $HADDR port 67 label "abox-hwtest-dhcp"
-pass in quick on $VIF proto udp from any to 255.255.255.255 port 67 label "abox-hwtest-dhcp-bcast"
-pass in quick on $VIF proto tcp from any to $HADDR port 53 label "abox-hwtest-dns-tcp"
-pass in quick on $VIF proto udp from any to $HADDR port 53 label "abox-hwtest-dns-udp"
+pass in quick on $VIF proto udp from any to $HADDR port 67 keep state label "abox-hwtest-dhcp"
+pass in quick on $VIF proto udp from any to 255.255.255.255 port 67 keep state label "abox-hwtest-dhcp-bcast"
+pass in quick on $VIF proto tcp from any to $HADDR port 53 keep state label "abox-hwtest-dns-tcp"
+pass in quick on $VIF proto udp from any to $HADDR port 53 keep state label "abox-hwtest-dns-udp"
 block drop in log quick on $VIF from any to $HADDR label "abox-hwtest-host-other"
+block drop in log quick on $VIF from any to self label "abox-hwtest-host-self"
 
-# forwarding: the internet yes, the special ranges no
-block drop out log quick on $LAN_IF from $VNET to { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } label "abox-hwtest-special"
-pass out quick on $LAN_IF from $VNET to any label "abox-hwtest-egress"
+# forwarding, filtered where it comes in (the filter sees the address before NAT there):
+# the special ranges no, the internet yes
+block drop in log quick on $VIF from any to { $SPECIAL_RANGES } label "abox-hwtest-special"
+pass in quick on $VIF inet from $VNET to any keep state label "abox-hwtest-egress"
 
-# nothing coming in that the build VM did not ask for
+# a safety net: nothing from the VMs' network leaves untranslated (after NAT the source is the Mac's)
+block drop out log quick on $LAN_IF from $VNET to any label "abox-hwtest-no-nat"
+
+# nothing coming in that the build VM did not ask for (its own connections' replies match their state)
 pass out quick on $VIF proto udp from $HADDR port 67 to any label "abox-hwtest-dhcp-reply"
 pass out quick on $VIF proto { tcp, udp } from $HADDR port 53 to any label "abox-hwtest-dns-reply"
 block drop out log quick on $VIF from any to $VMADDR label "abox-hwtest-inbound"
@@ -1571,20 +2021,29 @@ block return-rst in log quick proto tcp from any to any port { $PF_IN_PORTS } la
 EOF
 }
 
-pf_rules_in_network() {
+pf_rules_in_network() {    # pf_rules_in_network <the home network>
     cat > "$STATE/pf/rules-in" <<EOF
-# C3: the same, Network mode: the home network only
+# C3: the same, Network mode: the home network ($1) only
 
 pass in quick on lo0 label "abox-hwtest-local"
-pass in quick inet from $LAN_NET to any port { $PF_IN_PORTS } label "abox-hwtest-in-home"
+pass in quick inet proto tcp from $1 to any port { $PF_IN_PORTS } label "abox-hwtest-in-home"
 block return-rst in log quick proto tcp from any to any port { $PF_IN_PORTS } label "abox-hwtest-in-reject"
 EOF
 }
 
-listen_start() {    # listen_start <address> <port> <tcp|udp>
-    local addr=$1 port=$2 proto=$3 log=$STATE/listen-$2-$3.log
-    if [ "$proto" = tcp ]; then
-        python3 - "$addr" "$port" > "$log" 2>&1 <<'PY' &
+bind_error_kind() {    # bind_error_kind <log>: why a listener did not bind
+    if grep -qi 'permission denied\|errno 13\|EACCES' "$1" 2>/dev/null; then
+        echo "permission denied"
+    elif grep -qi 'address already in use\|errno 48\|errno 98\|EADDRINUSE' "$1" 2>/dev/null; then
+        echo "address in use"
+    else
+        echo "other"
+    fi
+}
+
+listen_spawn() {    # listen_spawn <sudo or empty> <address> <port> <tcp|udp> <log>: the listener's pid in $!
+    if [ "$4" = tcp ]; then
+        $1 python3 - "$2" "$3" > "$5" 2>&1 <<'PY' &
 import socket, sys
 addr = sys.argv[1]
 family = socket.AF_INET6 if ":" in addr else socket.AF_INET
@@ -1601,7 +2060,7 @@ while True:
     c.close()
 PY
     else
-        python3 - "$addr" "$port" > "$log" 2>&1 <<'PY' &
+        $1 python3 - "$2" "$3" > "$5" 2>&1 <<'PY' &
 import socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind((sys.argv[1], int(sys.argv[2])))
@@ -1611,23 +2070,67 @@ while True:
     s.sendto(b"agentbox hardware test\n", peer)
 PY
     fi
+}
+
+listen_wait() {    # listen_wait <pid> <log>: 0 once it listens, 1 when it ended or 10 s passed
+    local i=0
+    while [ $i -lt 50 ]; do
+        grep -q listening "$2" 2>/dev/null && return 0
+        alive "$1" || { grep -q listening "$2" 2>/dev/null; return $?; }
+        sleep 0.2
+        i=$((i + 1))
+    done
+    return 1
+}
+
+listen_start() {    # listen_start <address> <port> <tcp|udp>: 0 when it listens
+    local addr=$1 port=$2 proto=$3 log=$STATE/listen-$2-$3.log kind
+    listen_spawn "" "$addr" "$port" "$proto" "$log"
     LISTENER_PIDS="$LISTENER_PIDS $!"
-    wait_for "the listener on $addr:$port/$proto" 10 grep -q listening "$log"
+    if listen_wait "$!" "$log"; then
+        return 0
+    fi
+    kind=$(bind_error_kind "$log")
+    note "the listener on $addr:$port/$proto as $(id -un): $kind: $(tail -1 "$log")"
+    if [ "$kind" = "permission denied" ] && [ "$port" -lt 1024 ]; then
+        # macOS lets a user bind a port below 1024 on the wildcard address only
+        note "a port below 1024 on one address needs root on this Mac: it is started with sudo"
+        listen_spawn "sudo -n" "$addr" "$port" "$proto" "$log"
+        LISTENER_SUDO_PIDS="$LISTENER_SUDO_PIDS $!"
+        if listen_wait "$!" "$log"; then
+            return 0
+        fi
+        kind=$(bind_error_kind "$log")
+    fi
+    case $kind in
+        "address in use") bad "no listener on $addr:$port/$proto: the address is in use: $(tail -1 "$log")" ;;
+        "permission denied") bad "no listener on $addr:$port/$proto: permission denied, also as root: $(tail -1 "$log")" ;;
+        *) bad "no listener on $addr:$port/$proto: $(tail -1 "$log")" ;;
+    esac
+    return 1
+}
+
+stop_listeners() {
+    if [ -n "$LISTENER_PIDS" ]; then kill $LISTENER_PIDS 2>/dev/null || :; LISTENER_PIDS=; fi
+    if [ -n "$LISTENER_SUDO_PIDS" ]; then sudo -n kill $LISTENER_SUDO_PIDS 2>/dev/null || :; LISTENER_SUDO_PIDS=; fi
 }
 
 probe_via() {    # probe_via <what> <pass|refused|timeout> <address> <port>: routed via the Host
     local what=$1 want=$2 addr=$3 port=$4
-    vm_exec "$VM1_PORT" "sudo ip route add $addr/32 via $HADDR 2>/dev/null; true" >> "$LOG_FILE" 2>&1
+    if ! vm_run "$VM1_PORT" "sudo ip route replace $addr/32 via $HADDR && ip route get $addr" > /dev/null; then
+        bad "$what: the VM has no route to $addr via the Host, so it is not probed"
+        return
+    fi
     probe_vm "$what" "$want" "python3 /home/agent/probe.py tcp $addr $port"
     vm_exec "$VM1_PORT" "sudo ip route del $addr/32 2>/dev/null; true" >> "$LOG_FILE" 2>&1
 }
 
-vm_ping_via() {    # vm_ping_via <address>: pinged through the Host on the vmnet network
+vm_ping_via() {    # vm_ping_via <address>: pinged through the Host on the vmnet network; 3 when no route
     local addr=$1 rc
-    vm_exec "$VM1_PORT" "sudo ip route add $addr via $HADDR 2>/dev/null; true" >> "$LOG_FILE" 2>&1
+    vm_run "$VM1_PORT" "sudo ip route replace $addr/32 via $HADDR && ip route get $addr" > /dev/null || return 3
     vm_run "$VM1_PORT" "ping -c 2 -W 2 $addr"
     rc=$?
-    vm_exec "$VM1_PORT" "sudo ip route del $addr 2>/dev/null; true" >> "$LOG_FILE" 2>&1
+    vm_exec "$VM1_PORT" "sudo ip route del $addr/32 2>/dev/null; true" >> "$LOG_FILE" 2>&1
     return $rc
 }
 
@@ -1659,7 +2162,7 @@ vm_capture() {    # vm_capture <variable> <port> <command string>
 }
 
 check_firewall_vm() {
-    local before after delta probes=0
+    local before after delta ibefore iafter probes=0 out
     question C1 "pf holds what nft_rules holds for a VM network: only UDP 67, and on the Host's address 53 (UDP, TCP), 443, 9100, 9101; other ports refused at once; nothing to the LAN, the internet or another VM; IPv4 and IPv6; from inside the VM"
     if ! need_vm1; then return; fi
     if [ "$HAVE_VMNET" = 0 ]; then
@@ -1668,15 +2171,17 @@ check_firewall_vm() {
     fi
     pf_save
     pf_enable
+    pf_rules_vm
+    pf_load "$STATE/pf/rules-vm" || { pf_restore; return; }
+    # the listeners after the rules: none is open before pf holds the network
     listen_start "$HADDR" 443 tcp
     listen_start "$HADDR" 9100 tcp
     listen_start "$HADDR" 9101 tcp
     listen_start "$HADDR" 9999 tcp
     listen_start "$HADDR" 9999 udp
-    listen_start 0.0.0.0 9998 tcp
-    pf_rules_vm
-    pf_load "$STATE/pf/rules-vm" || { pf_restore; return; }
+    [ -z "$LAN_ADDR" ] || listen_start "$LAN_ADDR" 9998 tcp
     before=$(pf_blocked)
+    ibefore=$(pf_iface Block)
     probe_vm "TCP 53 on the Host (resolver)" pass "python3 /home/agent/probe.py tcp $HADDR 53"
     probe_vm "UDP 53 on the Host (resolver)" pass "python3 /home/agent/probe.py dns $HADDR hwtest.example A"
     probe_vm "TCP 443 on the Host (proxy)" pass "python3 /home/agent/probe.py tcp $HADDR 443"
@@ -1688,13 +2193,16 @@ check_firewall_vm() {
     expect_pf_packets abox-hwtest-services "443, 9100 and 9101 are let through"
     probe_vm "TCP 9999 on the Host (a listener, not allowed)" refused "python3 /home/agent/probe.py tcp $HADDR 9999"; probes=$((probes + 1))
     probe_vm "UDP 9999 on the Host (a listener, not allowed)" refused "python3 /home/agent/probe.py udp $HADDR 9999"; probes=$((probes + 1))
-    probe_via "the Host's LAN address $LAN_ADDR (a listener)" timeout "$LAN_ADDR" 9998; probes=$((probes + 1))
+    if [ -n "$LAN_ADDR" ]; then
+        probe_via "the Host's LAN address $LAN_ADDR (a listener)" timeout "$LAN_ADDR" 9998; probes=$((probes + 1))
+    fi
     if [ -n "$LAN_GATEWAY" ]; then
         probe_via "the LAN's gateway $LAN_GATEWAY" timeout "$LAN_GATEWAY" 443; probes=$((probes + 1))
     fi
-    probe_via "an internet address (1.1.1.1:443)" timeout 1.1.1.1 443; probes=$((probes + 1))
+    probe_via "an internet address ($TLS_ADDR:443)" timeout "$TLS_ADDR" 443; probes=$((probes + 1))
     if [ "$HAVE_VM2" = 1 ] && [ -n "$VM2ADDR" ]; then
-        probe_vm "another VM ($VM2ADDR:22)" timeout "python3 /home/agent/probe.py tcp $VM2ADDR 22"; probes=$((probes + 1))
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py tcp $VM2ADDR 22"
+        note "VM1 to VM2:22 under the C1 rules (it crosses no router; recorded here, C5 answers whether pf sees it): $out"
     fi
     expect_pf_packets abox-hwtest-reject-tcp "an unallowed TCP port on the Host was rejected"
     expect_pf_packets abox-hwtest-reject-udp "an unallowed UDP port on the Host was rejected"
@@ -1702,44 +2210,145 @@ check_firewall_vm() {
     vm_run "$VM1_PORT" "ping -6 -c 3 -W 2 ff02::1%$VMIF 2>&1 || ping6 -c 3 ff02::1 2>&1"
     expect_pf_packets abox-hwtest-v6 "IPv6 from the VM is dropped"
     after=$(pf_blocked)
+    iafter=$(pf_iface Block)
     delta=$((after - before))
+    note "the anchor's block rules matched $delta packets; pf's Block counters of $VIF went from $ibefore to $iafter"
     if [ "$delta" -ge "$probes" ]; then
-        ok "pf dropped the $probes probe(s) it should ($delta packets blocked)"
+        ok "pf's block rules matched the $probes probe(s) that must not pass ($delta packets)"
     else
-        bad "pf blocked $delta packets, fewer than the $probes probes: some VM traffic does not cross pf"
+        bad "pf's block rules matched $delta packets, fewer than the $probes probes: some VM traffic does not cross pf"
     fi
+    stop_listeners
     pf_restore
 }
 
 check_firewall_build() {
-    local out rc
+    local out rc nat
     question C2 "a build VM's network: the internet, but on the Host only DHCP and DNS; nothing over IPv6, to the special ranges, or coming in that it did not ask for"
     if ! need_vm1; then return; fi
     if [ "$HAVE_VMNET" = 0 ]; then
         bad "no vmnet interface"
         return
     fi
+    if [ -z "$LAN_IF" ] || [ -z "$LAN_ADDR" ]; then
+        bad "no LAN interface with an address to NAT to: the build VM's internet is not tried"
+        return
+    fi
     pf_save
     pf_enable
     pf_rules_build
     pf_load "$STATE/pf/rules-build" || { pf_restore; return; }
-    sudo sysctl -w net.inet.ip.forwarding=1 >/dev/null 2>&1 || :
+    listen_start "$HADDR" 9999 tcp
+    run_quiet sudo sysctl -w net.inet.ip.forwarding=1
     probe_vm "DNS to the Host" pass "python3 /home/agent/probe.py dns $HADDR hwtest.example A"
     expect_pf_packets abox-hwtest-dns-udp "DNS to the Host is let through"
     probe_vm "another port on the Host (9999, a listener)" timeout "python3 /home/agent/probe.py tcp $HADDR 9999"
-    vm_run "$VM1_PORT" "sudo ip route add 1.1.1.1/32 via $HADDR dev $VMIF 2>/dev/null || sudo ip route add 1.1.1.1 via $HADDR 2>/dev/null; python3 /home/agent/probe.py tcp 1.1.1.1 443; sudo ip route del 1.1.1.1 2>/dev/null; true"
+    probe_via "the Host's LAN address $LAN_ADDR" timeout "$LAN_ADDR" 22
+    # the internet: a real TLS handshake through pf's NAT, routed via the Host on the vmnet network
+    # (no route there, no handshake: it must not slip out through QEMU's user-mode NAT instead)
+    vm_capture out "$VM1_PORT" "sudo ip route replace $TLS_ADDR/32 via $HADDR${VMIF:+ dev $VMIF} || { echo 'no route via the Host'; exit 9; }; ip route get $TLS_ADDR; python3 /home/agent/probe.py tls $TLS_ADDR 443 $TLS_NAME; rc=\$?; sudo ip route del $TLS_ADDR/32; exit \$rc"
+    rc=$?
+    run_quiet sudo pfctl -s state
+    nat=$(sudo pfctl -s state 2>/dev/null | grep -c "$TLS_ADDR" || :)
+    if [ $rc = 0 ]; then
+        ok "the build VM reaches the internet through pf's NAT: $out"
+    else
+        bad "the build VM does not reach the internet through pf's NAT: $out"
+    fi
     expect_pf_packets abox-hwtest-egress "the internet is forwarded from the build VM"
-    vm_run "$VM1_PORT" "sudo ip route add 10.99.0.0/16 via $HADDR 2>/dev/null; python3 /home/agent/probe.py tcp 10.99.0.1 443; sudo ip route del 10.99.0.0/16 2>/dev/null; true"
-    expect_pf_packets abox-hwtest-special "a special-purpose range is dropped on the way out"
+    note "pf states with $TLS_ADDR: $nat; packets the no-NAT safety net dropped: $(pf_rule_packets abox-hwtest-no-nat)"
+    probe_via "a special-purpose range (10.99.0.1:443)" timeout 10.99.0.1 443
+    expect_pf_packets abox-hwtest-special "a special-purpose range is dropped where it comes in"
     probe_host "an unsolicited connection to the build VM (from the Host)" timeout "$VMADDR" 22
     expect_pf_packets abox-hwtest-inbound "the unsolicited connection to the VM met the inbound block"
     vm_run "$VM1_PORT" "ping -6 -c 3 -W 2 ff02::1%$VMIF 2>&1 || ping6 -c 3 ff02::1 2>&1"
     expect_pf_packets abox-hwtest-v6 "IPv6 from the build VM is dropped"
+    stop_listeners
     pf_restore
+    note "vmnet-shared (macOS's own NAT) is tried after the numbers, with VM2: further down this log"
+}
+
+host_if_for() {    # host_if_for <a.b.c. prefix>: "<interface> <address>" of the Host on that /24
+    ifconfig -a | awk -v p="$1" '/^[a-z]/ { i = $1; sub(":", "", i) } $1 == "inet" && index($2, p) == 1 { print i, $2; exit }'
+}
+
+shared_tls() {    # shared_tls <nic> <gateway>: VM2's TLS handshake routed through vmnet-shared
+    vm_capture SHARED_OUT "$VM2_PORT" "sudo ip route replace $TLS_ADDR/32 via $2 dev $1 || { echo 'no route via vmnet-shared'; exit 9; }; ip route get $TLS_ADDR; python3 /home/agent/probe.py tls $TLS_ADDR 443 $TLS_NAME; rc=\$?; sudo ip route del $TLS_ADDR/32; exit \$rc"
+}
+
+check_vmnet_shared() {    # C2, second part: vmnet-shared's own NAT, and whether pf holds it
+    local use_sudo addr nic gw sif out rc prefix n
+    question C2 "a build VM's network: the internet, but on the Host only DHCP and DNS; nothing over IPv6, to the special ranges, or coming in that it did not ask for"
+    note ""
+    note "== vmnet-shared: macOS's own NAT for a build VM's internet, and whether pf holds it"
+    if [ "$HAVE_VM2" = 0 ] || [ "$HAVE_VMNET" = 0 ]; then
+        note "needs VM2 and the vmnet network: vmnet-shared is not tried"
+        return
+    fi
+    use_sudo=$(vm_sudo_of vm2)
+    stop_vm vm2
+    HAVE_VM2=0
+    VMNET_KIND=vmnet-shared
+    vm_args vm2 "$VM2_PORT" 1
+    VMNET_KIND=vmnet-host
+    if ! vm_launch vm2 "$VM2_PORT" "$use_sudo" || ! wait_for "SSH into vm2 on vmnet-shared" 600 vm_ready "$VM2_PORT"; then
+        answered "vmnet-shared: VM2 does not start or boot on it"
+        return
+    fi
+    vm_capture out "$VM2_PORT" "ip -4 addr show; ip -4 route show"
+    nic=$(vm_ssh "$VM2_PORT" "ip -4 -o addr show | awk '\$2 != \"lo\" && \$4 !~ /^10\\.0\\.2\\./ { print \$2; exit }'" 2>/dev/null || :)
+    [ -z "$nic" ] || addr=$(vm_ssh "$VM2_PORT" "ip -4 -o addr show dev $nic | awk '{ split(\$4, a, \"/\"); print a[1]; exit }'" 2>/dev/null || :)
+    if [ -z "${addr:-}" ]; then
+        answered "vmnet-shared: VM2 got no address from its DHCP"
+        stop_vm vm2
+        return
+    fi
+    prefix=$(printf '%s' "$addr" | cut -d. -f1-3).
+    out=$(host_if_for "$prefix")
+    sif=${out%% *}
+    gw=${out#* }
+    run ifconfig -a
+    run_quiet sudo pfctl -s nat
+    run_quiet sudo pfctl -a com.apple -s Anchors
+    if [ -z "$out" ]; then
+        answered "vmnet-shared gave VM2 $addr on $nic, but no Host interface has an address on $prefix*"
+        stop_vm vm2
+        return
+    fi
+    note "vmnet-shared: VM2 $addr on $nic; the Host $gw on $sif"
+    shared_tls "$nic" "$gw"
+    rc=$?
+    if [ $rc = 0 ]; then
+        answered "vmnet-shared: the VM reaches the internet through macOS's own NAT ($SHARED_OUT)"
+    else
+        answered "vmnet-shared: the VM does not reach the internet through it: $SHARED_OUT"
+        stop_vm vm2
+        return
+    fi
+    pf_save
+    pf_enable
+    cat > "$STATE/pf/rules-shared" <<EOF
+# C2: does pf hold vmnet-shared's traffic? Everything from the VM on it is dropped.
+block drop in log quick on $sif label "abox-hwtest-shared"
+EOF
+    if pf_load "$STATE/pf/rules-shared"; then
+        shared_tls "$nic" "$gw"
+        rc=$?
+        n=$(pf_rule_packets abox-hwtest-shared)
+        if [ $rc != 0 ] && [ "$n" != unknown ] && [ "$n" -gt 0 ]; then
+            answered "vmnet-shared: pf holds it: a block on $sif stops the VM's internet ($n packets dropped)"
+        elif [ $rc = 0 ]; then
+            answered "vmnet-shared: pf does NOT hold it: with a block on $sif the VM still reaches the internet ($n packets matched)"
+        else
+            answered "vmnet-shared: with a block on $sif the VM's internet stops, but the rule counted $n packets: inconclusive"
+        fi
+    fi
+    pf_restore
+    stop_vm vm2
 }
 
 check_firewall_inbound() {
-    local p addr6 out
+    local p addr6 hll out
     question C3 "the inbound ports (Orca, SSH, Control Room) are reachable only where the Host setup allows: the Mac itself in Local-only, the home network in Network mode, everything else rejected, IPv4 and IPv6"
     if [ "$HAVE_VMNET" = 0 ]; then
         bad "no vmnet interface"
@@ -1747,33 +2356,59 @@ check_firewall_inbound() {
     fi
     pf_save
     pf_enable
-    for p in $PF_IN_PORTS; do listen_start 0.0.0.0 "$p" tcp; done
     pf_rules_in_local
     pf_load "$STATE/pf/rules-in" || { pf_restore; return; }
+    # the listeners after the rules, and stopped at the end of C3
+    for p in $PF_IN_PORTS; do listen_start 0.0.0.0 "$p" tcp; done
+    listen_start :: 2443 tcp
     probe_host "Local-only, from the Mac on loopback" pass 127.0.0.1 2443
-    note "a connection from the Mac to its own LAN address may go over lo0, as on Fedora: it is recorded, not asserted"
-    capture out python3 "$STATE/bin/probe.py" tcp "$LAN_ADDR" 2443
-    note "from the Mac to $LAN_ADDR:2443 in Local-only: $out"
+    probe_host "Local-only, from the Mac on loopback over IPv6" pass ::1 2443
+    note "a connection from the Mac to its own address goes over lo0, as on Fedora: it is recorded, not asserted"
+    if [ -n "$LAN_ADDR" ]; then
+        capture out python3 "$STATE/bin/probe.py" tcp "$LAN_ADDR" 2443
+        note "from the Mac to $LAN_ADDR:2443 in Local-only: $out"
+    fi
+    addr6=$(ifconfig "$LAN_IF" 2>/dev/null | awk '/inet6 [0-9a-f]/ && $2 !~ /^fe80/ {print $2; exit}')
+    if [ -n "$addr6" ]; then
+        capture out python3 "$STATE/bin/probe.py" tcp "$addr6" 2443
+        note "from the Mac to its IPv6 address $addr6:2443 in Local-only (lo0, recorded): $out"
+    else
+        note "no global IPv6 address on $LAN_IF"
+    fi
+    hll=$(ifconfig "$VIF" 2>/dev/null | awk '/inet6 fe80/ { a = $2; sub(/%.*/, "", a); print a; exit }')
     if [ "$HAVE_VM1" = 1 ]; then
         probe_vm "Local-only, from the VM to the Host" refused "python3 /home/agent/probe.py tcp $HADDR 2443"
+        if [ -n "$hll" ] && [ -n "$VMIF" ]; then
+            probe_vm "Local-only, from the VM to the Host over IPv6 ($hll)" refused "python3 /home/agent/probe.py tcp $hll%$VMIF 2443"
+        else
+            note "no IPv6 link-local address of the Host on $VIF: the IPv6 part from the VM is not tried"
+        fi
     fi
-    pf_rules_in_network
-    pf_load "$STATE/pf/rules-in" || { pf_restore; return; }
-    capture out python3 "$STATE/bin/probe.py" tcp "$LAN_ADDR" 2443
-    note "from the Mac to $LAN_ADDR:2443 in Network mode (source in the home network): $out"
+    # Network mode with the VMs' network as the home network: the one source other than the
+    # Mac that can be tested from without touching the provider's LAN
+    pf_rules_in_network "$VNET"
+    pf_load "$STATE/pf/rules-in" || { stop_listeners; pf_restore; return; }
     if [ "$HAVE_VM1" = 1 ]; then
-        probe_vm "Network mode, from the VM (not the home network)" refused "python3 /home/agent/probe.py tcp $HADDR 2443"
-    fi
-    manual "reach 2443 from another machine on the home network (nc -v $LAN_ADDR 2443): it must connect in Network mode only"
-    addr6=$(ifconfig "$LAN_IF" 2>/dev/null | awk '/inet6 [0-9a-f]/ && $2 !~ /^fe80/ {print $2; exit}')
-    listen_start ::1 2443 tcp
-    if [ -n "$addr6" ]; then
-        listen_start "$addr6" 2443 tcp
-        probe_host "Network mode, over IPv6 to $addr6" refused "$addr6" 2443
+        probe_vm "Network mode, home network $VNET: from the VM on it" pass "python3 /home/agent/probe.py tcp $HADDR 2443"
+        expect_pf_packets abox-hwtest-in-home "the home network's allow rule let the VM in"
+        if [ -n "$hll" ] && [ -n "$VMIF" ]; then
+            probe_vm "Network mode, home network $VNET (IPv4): from the VM over IPv6" refused "python3 /home/agent/probe.py tcp $hll%$VMIF 2443"
+        fi
     else
-        note "no IPv6 address on $LAN_IF: the IPv6 part is checked only on loopback"
+        manual "Network mode's allow rule needs VM1 as a source on the home network: not tried"
     fi
-    probe_host "loopback over IPv6" pass ::1 2443
+    # Network mode with the LAN as the home network: the VM is not on it
+    if [ -n "$LAN_NET" ]; then
+        pf_rules_in_network "$LAN_NET"
+        pf_load "$STATE/pf/rules-in" || { stop_listeners; pf_restore; return; }
+        if [ "$HAVE_VM1" = 1 ]; then
+            probe_vm "Network mode, home network $LAN_NET: from the VM (not on it)" refused "python3 /home/agent/probe.py tcp $HADDR 2443"
+        fi
+        capture out python3 "$STATE/bin/probe.py" tcp "$LAN_ADDR" 2443
+        note "from the Mac to $LAN_ADDR:2443 in Network mode (lo0, recorded): $out"
+    fi
+    manual "from another machine on the real home network (nc -v $LAN_ADDR 2443) it must connect in Network mode only; the script makes no connection from outside the Mac"
+    stop_listeners
     pf_restore
 }
 
@@ -1792,7 +2427,7 @@ probe_host() {    # probe_host <what> <pass|refused|timeout> <address> <port>
 }
 
 check_pf_unseen() {
-    local before after pings
+    local before after ibefore iafter pbefore pafter pings rc
     question C5 "is there traffic of a VM that pf does not see"
     if [ "$HAVE_VM1" = 0 ] || [ "$HAVE_VM2" = 0 ] || [ "$HAVE_VMNET" = 0 ]; then
         skipped "needs VM1, VM2 and the vmnet network"
@@ -1803,41 +2438,46 @@ check_pf_unseen() {
     pf_rules_vm
     pf_load "$STATE/pf/rules-vm" || { pf_restore; return; }
     before=$(pf_blocked)
-    sudo tcpdump -n -i "$VIF" -c 20 icmp -w "$STATE/pf/vm2vm.pcap" > "$STATE/pf/tcpdump.log" 2>&1 &
+    ibefore=$(pf_iface Block)
+    pbefore=$(pf_iface Pass)
+    logcmd sudo tcpdump -n -i "$VIF" -c 20 icmp -w "$STATE/pf/vm2vm.pcap"
+    sudo -n tcpdump -n -i "$VIF" -c 20 icmp -w "$STATE/pf/vm2vm.pcap" > "$STATE/pf/tcpdump.log" 2>&1 &
     TDUMP_PID=$!
     sleep 2
-    vm_run "$VM1_PORT" "ping -c 4 -W 2 -I $VMADDR $VM2ADDR" || :
+    # the C1 rules drop everything from the VM that is not for the Host: a ping to VM2 that
+    # gets through was not held by pf
+    vm_run "$VM1_PORT" "ping -c 4 -W 2 -I $VMADDR $VM2ADDR"
+    rc=$?
     sleep 2
-    kill -TERM "$TDUMP_PID" 2>/dev/null || :
+    sudo -n kill -TERM "$TDUMP_PID" 2>/dev/null || :
+    TDUMP_PID=
     sleep 1
     after=$(pf_blocked)
+    iafter=$(pf_iface Block)
+    pafter=$(pf_iface Pass)
     pings=$(tcpdump -nr "$STATE/pf/vm2vm.pcap" 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$pings" -gt 0 ] && [ $((after - before)) -eq 0 ]; then
-        answered "VM-to-VM traffic ($pings packets on $VIF) passes pf without a counter: vmnet switches it itself, pf does not see it"
-    elif [ $((after - before)) -gt 0 ]; then
-        answered "pf saw and dropped the VM-to-VM traffic ($((after - before)) packets blocked)"
+    note "VM1 to VM2: ping exit $rc; $pings ICMP packets on $VIF; the anchor's block rules +$((after - before)); $VIF's Block +$((iafter - ibefore)), Pass +$((pafter - pbefore))"
+    if [ $rc = 0 ] && [ $((after - before)) -eq 0 ]; then
+        answered "VM-to-VM traffic passes although the rules drop it: vmnet switches it itself and pf does not hold it ($pings packets on $VIF, the anchor's block rules +0)"
+    elif [ $rc != 0 ] && [ $((after - before)) -gt 0 ]; then
+        answered "pf saw and dropped the VM-to-VM traffic ($((after - before)) packets on the block rules)"
     else
-        answered "no ICMP crossed $VIF between the VMs ($pings packets): inconclusive"
+        answered "inconclusive: ping exit $rc, the block rules +$((after - before)), $pings packets on $VIF (the counters are in the log)"
     fi
     pf_restore
-}
-
-stop_listeners() {
-    [ -n "$LISTENER_PIDS" ] || return 0
-    kill $LISTENER_PIDS 2>/dev/null || :
-    LISTENER_PIDS=
 }
 
 # --- question D: services --------------------------------------------------------------------
 
 launchd_write() {    # launchd_write <label> <the plist's text on stdin>
-    local label=$1 file=/Library/LaunchDaemons/$1.plist
+    local label=$1 file=$LAUNCHD_DIR/$1.plist
+    # the label first: a plist whose bootstrap fails is still removed by the cleanup, and
+    # the labels outlive the process across the reboot (a file, not a variable)
+    printf '%s\n' "$label" >> "$STATE/launchd/labels"
     sudo tee "$file" > /dev/null
     sudo chown root:wheel "$file"
     sudo chmod 644 "$file"
     if sudo launchctl bootstrap system "$file" 2>> "$LOG_FILE"; then
-        # the labels outlive the process across the reboot: a file, not a variable
-        printf '%s\n' "$label" >> "$STATE/launchd/labels"
         note "loaded $label"
         return 0
     fi
@@ -1845,32 +2485,46 @@ launchd_write() {    # launchd_write <label> <the plist's text on stdin>
     return 1
 }
 
+launchd_remove() {    # launchd_remove <label>: unloaded and its plist deleted (its label stays for the cleanup)
+    sudo -n launchctl bootout "system/$1" 2>/dev/null || :
+    sudo -n rm -f "$LAUNCHD_DIR/$1.plist"
+}
+
 launchd_cleanup() {
     local label labels=$STATE/launchd/labels
     [ "$LAUNCHD_KEEP" = 0 ] || return 0
-    [ -f "$labels" ] || return 0
-    while read -r label; do
-        [ -n "$label" ] || continue
-        sudo launchctl bootout "system/$label" 2>/dev/null || :
-        sudo rm -f "/Library/LaunchDaemons/$label.plist"
-    done < "$labels"
-    : > "$labels"
-    if id "$LAUNCHD_USER" >/dev/null 2>&1; then
-        sudo sysadminctl -deleteUser "$LAUNCHD_USER" 2>/dev/null || :
+    if [ -f "$labels" ]; then
+        while read -r label; do
+            [ -n "$label" ] || continue
+            launchd_remove "$label"
+        done < "$labels"
+        : > "$labels"
     fi
+    if [ -f "$STATE/launchd/user-created" ] && id "$LAUNCHD_USER" >/dev/null 2>&1; then
+        sudo -n sysadminctl -deleteUser "$LAUNCHD_USER" 2>/dev/null || :
+    fi
+    id "$LAUNCHD_USER" >/dev/null 2>&1 || rm -f "$STATE/launchd/user-created"
 }
 
 check_launchd() {
-    local record=$STATE/launchd/socket.record out rc
+    local record=$STATE/launchd/socket.record out rc f
     question D1 "launchd hands a listening socket on one address and port 443 to a Python program as a user of its own (one instance per VM), and starts one process per connection (9100, 9101, Accept=yes)"
     if [ "$HAVE_VMNET" = 0 ]; then
         bad "no vmnet interface to listen on"
         return
     fi
-    if ! id "$LAUNCHD_USER" >/dev/null 2>&1; then
-        run sudo sysadminctl -addUser "$LAUNCHD_USER" -fullName "Agent Box hardware test" -shell /usr/bin/false -home /var/empty
+    test_user_ensure || { bad "the test user $LAUNCHD_USER could not be made"; return; }
+    # the handler runs as the test user: its record and output files must be writable for it
+    for f in "$record" "$STATE/launchd/socket.out" "$STATE/launchd/socket.err" "$STATE/launchd/accept.out" "$STATE/launchd/accept.err"; do
+        : > "$f"
+        chmod 666 "$f"
+    done
+    run ls -ld "$HOME" "$STATE" "$STATE/bin" "$STATE/launchd"
+    if sudo -n -u "$LAUNCHD_USER" test -r "$STATE/bin/socket_handler.py" && sudo -n -u "$LAUNCHD_USER" test -w "$record"; then
+        note "the test user reads the handler and writes its record"
+    else
+        bad "the test user cannot read $STATE/bin/socket_handler.py or write $record (the modes above): the handler cannot run as it"
     fi
-    : > "$record"
     launchd_write com.agentbox.hwtest.socket <<EOF || return
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1896,6 +2550,8 @@ check_launchd() {
 </plist>
 EOF
     probe_host "the listening socket on $HADDR:443" pass "$HADDR" 443
+    sleep 1
+    run cat "$record" "$STATE/launchd/socket.err"
     expect_contains "the handler ran as $LAUNCHD_USER (uid $(id -u "$LAUNCHD_USER" 2>/dev/null || echo ?))" "$(cat "$record")" "uid=$(id -u "$LAUNCHD_USER" 2>/dev/null || echo ?)"
     # per connection
     : > "$record"
@@ -1925,6 +2581,8 @@ EOF
 EOF
     probe_host "a connection to 9100 (1)" pass "$HADDR" 9100
     probe_host "a connection to 9100 (2)" pass "$HADDR" 9100
+    sleep 1
+    run cat "$record" "$STATE/launchd/accept.err"
     out=$(cat "$record")
     rc=$(printf '%s\n' "$out" | grep -c 'pid=')
     if [ "$rc" -ge 2 ] && [ "$(printf '%s\n' "$out" | awk '{print $1}' | sort -u | wc -l | tr -d ' ')" -ge 2 ]; then
@@ -1932,13 +2590,21 @@ EOF
     else
         bad "two connections did not start two processes: $out"
     fi
-    answered "launchd does this with Sockets + KeepAlive and inetdCompatibility Wait=false, one plist per VM address and port"
+    answered "launchd does this with Sockets + KeepAlive and inetdCompatibility Wait=false, one plist per VM address and port (the results above)"
+    # not across the reboot: their address is gone with the VMs' network
+    launchd_remove com.agentbox.hwtest.socket
+    launchd_remove com.agentbox.hwtest.accept
 }
 
-calendar_schedule() {    # calendar_schedule <label> <due epoch> <output file>
+next_minute() {    # next_minute <epoch> <seconds>: the first whole minute at least that far ahead
+    echo $(( ($1 + $2 + 59) / 60 * 60 ))
+}
+
+calendar_schedule() {    # calendar_schedule <label> <due epoch, a whole minute> <output file>
     local label=$1 due=$2 outfile=$3 hour minute
     hour=$(date -r "$due" +%H)
     minute=$(date -r "$due" +%M)
+    note "the calendar job $label is due at $(date -r "$due" '+%H:%M:%S') (epoch $due)"
     launchd_write "$label" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1956,8 +2622,36 @@ calendar_schedule() {    # calendar_schedule <label> <due epoch> <output file>
 EOF
 }
 
+job_epochs() {    # job_epochs <calendar job output>: the epoch of each run, one per line
+    [ -f "$1" ] || return 0
+    sed -n 's/.*epoch=\([0-9][0-9]*\).*/\1/p' "$1"
+}
+
+boottime_sec() {    # stdin sysctl -n kern.boottime ("{ sec = 1766138400, usec = 0 } Fri Dec 19 ..."): the seconds
+    sed -n 's/.*sec = \([0-9][0-9]*\),.*/\1/p'
+}
+
+wait_for_clock_jump() {    # wait_for_clock_jump <limit s> <gap s>: until the wall clock jumps (the Mac slept)
+    # pmset sleepnow returns at once; the sleep shows as a gap between two looks at the clock.
+    # The last look before it is CLOCK_BEFORE, the first after it CLOCK_AFTER.
+    local limit=$1 gap=$2 start prev now
+    start=$(date +%s)
+    prev=$start
+    while :; do
+        sleep 5
+        now=$(date +%s)
+        if [ $((now - prev)) -ge "$gap" ]; then
+            CLOCK_BEFORE=$prev
+            CLOCK_AFTER=$now
+            return 0
+        fi
+        prev=$now
+        [ $((now - start)) -lt "$limit" ] || return 1
+    done
+}
+
 check_sleep() {
-    local due wake file=$STATE/launchd/calendar-sleep.out
+    local due wake file=$STATE/launchd/calendar-sleep.out epochs n first before_n after_n
     question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
     if [ "$NO_SLEEP" = 1 ]; then
         skipped "the sleep/wake check (--no-sleep or --no-reboot)"
@@ -1968,27 +2662,62 @@ check_sleep() {
     pf_rules_in_local
     pf_load "$STATE/pf/rules-in" || { pf_restore; return; }
     probe_host "a local connection before the sleep" pass 127.0.0.1 2443
+    before_n=$(pf_rule_packets abox-hwtest-local)
     expect_pf_packets abox-hwtest-local "the local connection met the pass rule"
     question D2 "a launchd calendar job that was due while the Mac was asleep runs once after the wake"
-    due=$(( $(date +%s) + 60 ))
+    rm -f "$file"
+    # due at a whole minute (StartCalendarInterval has no seconds), after the sleep began and
+    # before the scheduled wake
+    due=$(next_minute "$(date +%s)" 45)
     calendar_schedule com.agentbox.hwtest.sleep "$due" "$file"
-    wake=$(date -v+${SLEEP_SECONDS}S '+%m/%d/%y %H:%M:%S')
-    sudo pmset schedule wake "$wake" >> "$LOG_FILE" 2>&1 || bad "pmset cannot schedule the wake"
+    wake=$(date -r $((due + SLEEP_SECONDS - 60)) '+%m/%d/%y %H:%M:%S')
+    run sudo pmset schedule wake "$wake" || bad "pmset cannot schedule the wake"
+    run pmset -g assertions
     say ""
-    say "the Mac sleeps for about $((SLEEP_SECONDS / 60)) minutes now; it wakes by itself at $wake"
-    say "the SSH session waits through it"
-    sudo pmset sleepnow >> "$LOG_FILE" 2>&1 || bad "pmset sleepnow failed"
-    note "== woke at $(ts)"
-    if [ -f "$file" ]; then
-        ok "the launchd calendar job due during the sleep ran after the wake: $(cat "$file")"
+    say "the Mac sleeps now; it wakes by itself at $wake. The run waits through it (under screen,"
+    say "a dropped SSH session does not end it)."
+    keep_awake_stop
+    run sudo pmset sleepnow || bad "pmset sleepnow failed"
+    if wait_for_clock_jump $((SLEEP_SECONDS + 300)) 30; then
+        note "== the Mac slept from about $(date -r "$CLOCK_BEFORE" '+%H:%M:%S') and woke by $(date -r "$CLOCK_AFTER" '+%H:%M:%S')"
     else
-        bad "the launchd calendar job due during the sleep did not run after the wake"
+        CLOCK_BEFORE=; CLOCK_AFTER=
+        note "== the wall clock did not jump within $((SLEEP_SECONDS + 300)) s: the Mac did not sleep"
+        run pmset -g log
+    fi
+    keep_awake_start
+    # past the due time, and time for launchd to run what it owes
+    while [ "$(date +%s)" -lt $((due + 20)) ]; do sleep 5; done
+    sleep 20
+    run cat "$file"
+    epochs=$(job_epochs "$file")
+    n=$(printf '%s' "$epochs" | grep -c . || :)
+    first=$(printf '%s\n' "$epochs" | head -1)
+    if [ -z "$CLOCK_BEFORE" ]; then
+        bad "the Mac did not sleep (pmset sleepnow was refused or ignored; pmset -g log is in the log): the job's catch-up is not tested (it ran $n time(s))"
+    elif [ "$CLOCK_BEFORE" -ge "$due" ] || [ "$CLOCK_AFTER" -le "$due" ]; then
+        bad "the Mac was not asleep at the due time (slept $CLOCK_BEFORE..$CLOCK_AFTER, due $due): inconclusive, it ran $n time(s)"
+    elif [ "$n" = 0 ]; then
+        answered "launchd did not run the calendar job missed during the sleep (due $due, slept $CLOCK_BEFORE..$CLOCK_AFTER)"
+        bad "the calendar job due during the sleep did not run after the wake"
+    elif [ "$first" -ge "$due" ]; then
+        if [ "$n" = 1 ]; then
+            ok "the calendar job due during the sleep ran once after the wake (at epoch $first, due $due, awake by $CLOCK_AFTER)"
+        else
+            bad "the calendar job due during the sleep ran $n times after the wake: $(printf '%s' "$epochs" | tr '\n' ' ')"
+        fi
+    else
+        bad "the calendar job ran at $first, before its due time $due: inconclusive"
     fi
     question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
     run sudo pfctl -s info
     run sudo pfctl -a "$PF_ANCHOR" -sr
-    if sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
-        answered "the anchor's rules are still loaded after the sleep and wake"
+    probe_host "a local connection after the wake" pass 127.0.0.1 2443
+    after_n=$(pf_rule_packets abox-hwtest-local)
+    if [ "$after_n" != unknown ] && [ "$before_n" != unknown ] && [ "$after_n" -gt "$before_n" ]; then
+        answered "the anchor's rules still apply after the sleep and wake (the pass rule counted $before_n, then $after_n)"
+    elif sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
+        answered "the anchor's rules are listed after the sleep and wake, but its pass rule counted no new packet ($before_n, then $after_n)"
     else
         answered "the anchor's rules are gone after the sleep and wake"
     fi
@@ -1997,60 +2726,109 @@ check_sleep() {
 }
 
 check_hardening() {
-    local out rc
+    local out rc ctl
     question D3 "what replaces NoNewPrivileges, ProtectSystem, RestrictAddressFamilies and the other hardening of the generated units"
     if ! have sandbox-exec; then
         answered "sandbox-exec is gone on this macOS: a Sandbox profile cannot be demonstrated"
         return
     fi
-    logcmd sandbox-exec -f "$STATE/bin/deny-network.sb" python3 "$STATE/bin/probe.py" tcp 1.1.1.1 443
-    out=$(sandbox-exec -f "$STATE/bin/deny-network.sb" python3 "$STATE/bin/probe.py" tcp 1.1.1.1 443 2>&1)
+    run cat "$STATE/bin/deny-network.sb"
+    # the control: the same connection without the profile must work, or the check proves nothing
+    capture out python3 "$STATE/bin/probe.py" tcp "$TLS_ADDR" 443
+    ctl=$?
+    logcmd sandbox-exec -f "$STATE/bin/deny-network.sb" python3 "$STATE/bin/probe.py" tcp "$TLS_ADDR" 443
+    out=$(sandbox-exec -f "$STATE/bin/deny-network.sb" python3 "$STATE/bin/probe.py" tcp "$TLS_ADDR" 443 2>&1)
     rc=$?
-    note "under the sandbox profile (deny network*): $out (exit $rc)"
-    if [ $rc != 0 ]; then
-        ok "a Sandbox profile can deny the network (the demonstration above)"
+    printf '%s\n[exit %s]\n' "$out" "$rc" >> "$LOG_FILE"
+    note "under the sandbox profile (allow default, deny network*): $out (exit $rc)"
+    if [ $ctl != 0 ]; then
+        bad "the control connection without the profile fails too (exit $ctl): the profile's effect is not shown"
     else
-        bad "the sandbox profile did not deny the network"
+        case $out in
+            *sandbox-exec:*) bad "sandbox-exec itself failed: $out" ;;
+            *) if [ $rc != 0 ]; then
+                   ok "a Sandbox profile denies the network to a program that otherwise connects"
+               else
+                   bad "the sandbox profile did not deny the network"
+               fi ;;
+        esac
     fi
-    answered "launchd has no direct equivalents: the Sandbox key (a seatbelt profile) can deny file writes and network families, as shown; UserName/GroupName, Umask, HardResourceLimits and Nice exist; there is no NoNewPrivileges (a hardened runtime binary gets it), no ProtectSystem or PrivateTmp (the Sandbox profile), no RestrictAddressFamilies (the Sandbox profile)"
+    answered "launchd has no direct equivalents: a Sandbox profile (sandbox-exec, as shown) can deny the network and file access; UserName/GroupName, Umask, HardResourceLimits and Nice exist; there is no NoNewPrivileges (a hardened-runtime binary gets part of it), no ProtectSystem or PrivateTmp, no RestrictAddressFamilies (the profile's network rules)"
     manual "the owner decides the hardening per unit; man launchd.plist lists the keys, and man sandbox-exec the profile language"
 }
 
 # --- question E: the numbers -----------------------------------------------------------------
 
-start_proxy() {    # start_proxy <address> <port> <variable of the pid>
-    python3 "$STATE/bin/forward.py" "$1" "$2" download.fedoraproject.org 443 > "$STATE/forward-$2.log" 2>&1 &
-    printf -v "$3" '%s' "$!"
-    wait_for "the forwarder on $1:$2" 10 grep -q forwarding "$STATE/forward-$2.log"
+final_url() {    # final_url <url>: where its redirects end (download.fedoraproject.org is MirrorManager)
+    curl -sIL -o /dev/null -w '%{url_effective}' --max-time 60 "$1"
+}
+
+url_parts() {    # url_parts <url>: "<scheme> <host> <port> <path and query>"
+    python3 -c '
+import sys, urllib.parse
+u = urllib.parse.urlsplit(sys.argv[1])
+path = (u.path or "/") + ("?" + u.query if u.query else "")
+print(u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80), path)' "$1"
+}
+
+start_proxy() {    # start_proxy <address> <port> <host> <host port>: a forwarder on the Host
+    python3 "$STATE/bin/forward.py" "$1" "$2" "$3" "$4" > "$STATE/forward-$1-$2.log" 2>&1 &
+    PROXY_PIDS="$PROXY_PIDS $!"
+    wait_for "the forwarder on $1:$2" 10 grep -q forwarding "$STATE/forward-$1-$2.log"
+}
+
+e1_result() {    # e1_result <what> <exit> <probe output>: a download short of DOWNLOAD_BYTES fails
+    note "$1: $3"
+    case $3 in
+        *"bytes=$DOWNLOAD_BYTES "*) [ "$2" = 0 ] && { ok "$1: $(printf '%s' "$3" | sed -n 's/.*\(MiB\/s=[0-9.]*\).*/\1/p')"; return; } ;;
+    esac
+    bad "$1: not the $DOWNLOAD_BYTES bytes asked for (exit $2): $3"
 }
 
 check_numbers() {
-    local url path arch out
+    local url final scheme host port path via out rc
     question E1 "the throughput of a download in the VM through the Host's proxy, and the same with one Linux VM in between"
     if ! need_vm1; then return; fi
     [ "$HAVE_IMAGE" = 1 ] || { skipped "no checked Fedora image to download from"; return; }
-    arch=$(arch_name)
-    path=/pub/fedora/linux/releases/$FEDORA_RELEASE/Cloud/$arch/images/$IMAGE_NAME
-    url=https://download.fedoraproject.org$path
-    start_proxy 127.0.0.1 "$PROXY_PORT" PROXY_PID
+    url=$MIRROR/$FEDORA_RELEASE/Cloud/$(arch_name)/images/$IMAGE_NAME
+    # one mirror for every measurement: the redirect resolved once, so no line measures a 302
+    capture final final_url "$url"
+    case $final in
+        http://*|https://*) ;;
+        *) bad "the mirror's final URL cannot be found from $url: $final"; return ;;
+    esac
+    set -- $(url_parts "$final") "" "" "" ""
+    scheme=$1 host=$2 port=$3 path=$4
+    [ -n "$path" ] || { bad "the mirror's final URL does not parse: $final"; return; }
+    note "the redirects of $url end at $final: every measurement downloads $DOWNLOAD_BYTES bytes from $host:$port"
     note "the forwarder on the Host stands in for Agent Box's proxy: the same TCP path through one process on the Host, without the SNI policy"
-    note "download of $DOWNLOAD_BYTES bytes from $url"
-    capture out python3 "$STATE/bin/probe.py" download "$url" "$DOWNLOAD_BYTES"
-    note "the Mac, direct: $out"
-    capture out python3 "$STATE/bin/probe.py" download "https://download.fedoraproject.org:$PROXY_PORT$path" "$DOWNLOAD_BYTES" 127.0.0.1
-    note "the Mac, through the Host's forwarder: $out"
-    vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download $url $DOWNLOAD_BYTES"
-    note "the VM, direct: $out"
-    vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download https://download.fedoraproject.org:$PROXY_PORT$path $DOWNLOAD_BYTES 10.0.2.2"
-    note "the VM, through the Host's forwarder: $out"
+    start_proxy 127.0.0.1 "$PROXY_PORT" "$host" "$port"
+    via=$scheme://$host:$PROXY_PORT$path
+    capture out python3 "$STATE/bin/probe.py" download "$final" "$DOWNLOAD_BYTES"
+    e1_result "the Mac, direct" $? "$out"
+    capture out python3 "$STATE/bin/probe.py" download "$via" "$DOWNLOAD_BYTES" 127.0.0.1
+    e1_result "the Mac, through the Host's forwarder" $? "$out"
+    vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download $final $DOWNLOAD_BYTES"
+    e1_result "the VM, direct (QEMU user-mode NAT)" $? "$out"
+    if [ "$HAVE_VMNET" = 1 ] && [ -n "$VMADDR" ]; then
+        # the path Agent Box's VMs take: the vmnet network to the Host's proxy
+        start_proxy "$HADDR" "$PROXY_PORT" "$host" "$port"
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download $via $DOWNLOAD_BYTES $HADDR"
+        e1_result "the VM, through the Host's forwarder on the vmnet network ($HADDR)" $? "$out"
+    else
+        note "no vmnet network: the Host's forwarder is reached through QEMU's user mode (10.0.2.2) only"
+    fi
+    vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download $via $DOWNLOAD_BYTES 10.0.2.2"
+    e1_result "the VM, through the Host's forwarder over QEMU's user mode (10.0.2.2)" $? "$out"
     if [ "$HAVE_VM2" = 1 ] && [ -n "$VM2ADDR" ]; then
-        vm_run "$VM2_PORT" "nohup python3 /home/agent/forward.py $VM2ADDR $PROXY2_PORT download.fedoraproject.org 443 > /home/agent/forward.log 2>&1 & sleep 2; cat /home/agent/forward.log"
-        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download https://download.fedoraproject.org:$PROXY2_PORT$path $DOWNLOAD_BYTES $VM2ADDR"
-        note "the VM, through one Linux VM in between (the forwarder in VM2): $out"
+        vm_run "$VM2_PORT" "nohup python3 /home/agent/forward.py $VM2ADDR $PROXY2_PORT $host $port > /home/agent/forward.log 2>&1 & sleep 2; cat /home/agent/forward.log"
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py download $scheme://$host:$PROXY2_PORT$path $DOWNLOAD_BYTES $VM2ADDR"
+        e1_result "the VM, through one Linux VM in between (the forwarder in VM2, on the vmnet network)" $? "$out"
     else
         note "no VM2: the download with one Linux VM in between was not measured"
     fi
-    answered "the numbers are above, one line each: the Mac direct, the Mac through the Host's forwarder, the VM direct, the VM through the Host's forwarder, and the VM through one Linux VM (see logs/E1.log)"
+    if [ -n "$PROXY_PIDS" ]; then kill $PROXY_PIDS 2>/dev/null || :; PROXY_PIDS=; fi
+    answered "the numbers are above, one line each (logs/E1.log): the Mac direct and through the Host's forwarder; the VM direct, through the Host's forwarder (vmnet and user mode), and through one Linux VM"
 }
 
 check_disk() {
@@ -2061,7 +2839,7 @@ check_disk() {
     note "the Mac's disk: $out"
     vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py disk /home/agent 512"
     note "the VM's System disk: $out"
-    answered "the numbers are above (write with fsync, then read, 512 MiB)"
+    answered "the numbers are above (512 MiB written and flushed, then read; on the Mac fsync plus F_FULLFSYNC, as a Linux fsync reaches the drive; in the VM fsync, which QEMU passes to the Mac)"
 }
 
 # --- question F: Intel -----------------------------------------------------------------------
@@ -2144,81 +2922,195 @@ check_runners() {
 
 # --- the reboot, the resume and the sleep -----------------------------------------------------
 
-prepare_reboot() {
-    local due
+pf_change_probe() {    # pf_change_probe <what>: VM1 to the Host's 2443 must still be refused by the anchor's rule
+    probe_vm "$1" refused "python3 /home/agent/probe.py tcp $HADDR 2443"
+}
+
+check_other_pf_change() {    # C4: another tool loading /etc/pf.conf, as Internet Sharing and others do
+    local out
     question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
-    if [ "$NO_REBOOT" = 1 ]; then
-        skipped "the reboot and the checks after it (--no-reboot)"
-        phase_set done
-        finish
+    if [ "$HAVE_VM1" = 0 ] || [ "$HAVE_VMNET" = 0 ]; then
+        # without a VM as a source only the listing can be looked at, which says less
+        pf_save
+        pf_enable
+        pf_rules_in_local
+        if pf_load "$STATE/pf/rules-in"; then
+            run_quiet sudo pfctl -f "$PF_CONF"
+            if sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
+                answered "after another load of $PF_CONF the anchor still lists its rules (no VM to probe whether they still apply)"
+            else
+                answered "another load of $PF_CONF flushes the anchor"
+            fi
+        fi
+        pf_restore
+        return
     fi
-    # another pf change: reloading /etc/pf.conf as another tool does
     pf_save
     pf_enable
     pf_rules_in_local
+    listen_start "$HADDR" 2443 tcp
+    # (a) Agent Box's own anchor, referenced from a pf.conf of its own
     if pf_load "$STATE/pf/rules-in"; then
-        sudo pfctl -f /etc/pf.conf >/dev/null 2>&1 || :
-        if sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
-            answered "the anchor survives another tool loading /etc/pf.conf"
-        else
-            answered "another tool loading /etc/pf.conf flushes the anchor: Agent Box's anchor must be referenced in pf.conf"
-        fi
-    else
-        note "the anchor could not be loaded, so the other-pf-change check did not run"
+        pf_change_probe "the anchor $PF_ANCHOR refuses VM1 before another pf change"
+        run_quiet sudo pfctl -f "$PF_CONF"
+        run_quiet sudo pfctl -sr
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py tcp $HADDR 2443"
+        case $out in
+            *refused*) answered "the anchor $PF_ANCHOR still applies after another tool loads $PF_CONF" ;;
+            *connected*) answered "another tool loading $PF_CONF unhooks the anchor $PF_ANCHOR (VM1 connects again): Agent Box's anchor must be referenced by $PF_CONF itself, or live under com.apple/" ;;
+            *) answered "after another load of $PF_CONF: inconclusive ($out)" ;;
+        esac
     fi
+    # (b) the same rules under Apple's anchor point "com.apple/*", which /etc/pf.conf references itself
+    run_quiet sudo pfctl -f "$PF_CONF"
+    PF_LOADED=1
+    if run_quiet sudo pfctl -a "$PF_APPLE_ANCHOR" -f "$STATE/pf/rules-in"; then
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py tcp $HADDR 2443"
+        case $out in
+            *refused*) answered "rules in $PF_APPLE_ANCHOR apply with the Mac's own $PF_CONF loaded (no pf.conf of Agent Box's)" ;;
+            *) answered "rules in $PF_APPLE_ANCHOR do not apply with the Mac's own $PF_CONF ($out)" ;;
+        esac
+        run_quiet sudo pfctl -f "$PF_CONF"
+        vm_capture out "$VM1_PORT" "python3 /home/agent/probe.py tcp $HADDR 2443"
+        case $out in
+            *refused*) answered "rules in $PF_APPLE_ANCHOR still apply after another load of $PF_CONF" ;;
+            *) answered "another load of $PF_CONF unhooks $PF_APPLE_ANCHOR too ($out)" ;;
+        esac
+    else
+        answered "pf does not take rules into $PF_APPLE_ANCHOR"
+    fi
+    stop_listeners
     if sudo launchctl list 2>/dev/null | grep -q com.apple.InternetSharing; then
         answered "Internet Sharing is running, with its own pf anchor: $(sudo pfctl -a com.apple.internet-sharing -sr 2>&1 | head -3 | tr '\n' ' ')"
     else
         answered "Internet Sharing does not run (so its pf anchor is not a factor on this Mac)"
     fi
     pf_restore
-    due=$(( $(date +%s) + 360 ))
-    calendar_schedule com.agentbox.hwtest.reboot "$due" "$STATE/launchd/calendar-reboot.out"
+}
+
+prepare_reboot() {
+    local due now
+    question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
+    if [ "$NO_REBOOT" = 1 ]; then
+        skipped "the reboot and the checks after it (--no-reboot)"
+        question D2 "a launchd calendar job that was due while the Mac was off or asleep runs once after the boot or wake"
+        skipped "the reboot and the sleep (--no-reboot)"
+        phase_set done
+        finish
+    fi
+    check_other_pf_change
+    question D2 "a launchd calendar job that was due while the Mac was off runs once after the boot"
+    # The job is due at a whole minute the Mac spends shutting down or booting: the script
+    # reboots it itself 15 s before, so the due time falls into the reboot whoever runs it.
+    now=$(date +%s)
+    due=$(next_minute "$now" 90)
+    calendar_schedule com.agentbox.hwtest.reboot "$due" "$STATE/launchd/calendar-reboot.out" || :
     printf '%s\n' "$due" > "$STATE/calendar-reboot-due"
     LAUNCHD_KEEP=1
     phase_set after-reboot
+    cleanup
+    sudo_keepalive_start    # the reboot below needs sudo still
+    summary > /dev/null
     say ""
     say "== the first part is done; the record is $LOG_DIR"
-    say "== reboot the Mac now:   sudo shutdown -r now"
-    say "== then continue with:   $0 --resume --state $STATE"
+    say "== the Mac reboots itself at $(date -r $((due - 15)) '+%H:%M:%S'); when it is back, log in again and run:"
+    say "==     screen -S hwtest $0 --resume --state $STATE"
+    say "== (if it does not come back, mac/hardware-test.sh --cleanup --state $STATE removes what is left)"
+    while [ "$(date +%s)" -lt $((due - 15)) ]; do sleep 1; done
+    printf '%s\n' "$(date +%s)" > "$STATE/reboot-requested"
+    sudo -n shutdown -r now || say "the reboot failed: reboot the Mac by hand (sudo shutdown -r now), then resume"
+    DONE=1
     exit 0
 }
 
+check_reboot_job() {    # D2 after the boot: did the job missed while the Mac was off run, and when
+    local due boot epochs n first
+    question D2 "a launchd calendar job that was due while the Mac was off runs once after the boot"
+    due=$(cat "$STATE/calendar-reboot-due")
+    boot=$(sysctl -n kern.boottime 2>/dev/null | boottime_sec)
+    run cat "$STATE/launchd/calendar-reboot.out"
+    epochs=$(job_epochs "$STATE/launchd/calendar-reboot.out")
+    n=$(printf '%s' "$epochs" | grep -c . || :)
+    first=$(printf '%s\n' "$epochs" | head -1)
+    note "due $due; the reboot was asked for at $(cat "$STATE/reboot-requested" 2>/dev/null || echo ?); booted at ${boot:-?}; the job ran $n time(s): $(printf '%s' "$epochs" | tr '\n' ' ')"
+    if [ -z "$boot" ]; then
+        bad "kern.boottime cannot be read: the job's runs cannot be placed"
+    elif [ "$boot" -lt "$due" ]; then
+        bad "the Mac was up again before the due time (booted $boot, due $due): the job ran as on any day, inconclusive"
+    elif [ "$n" = 0 ]; then
+        answered "launchd did not run the calendar job missed while the Mac was off (due $due, booted $boot): Agent Box must catch up itself (e.g. a RunAtLoad job that checks the last run)"
+    elif [ "$first" -lt "$boot" ]; then
+        bad "the job ran at $first, before the boot at $boot (before the Mac went down): inconclusive"
+    elif [ "$n" = 1 ]; then
+        answered "launchd ran the calendar job missed while the Mac was off once after the boot (at $first, booted $boot, due $due)"
+    else
+        answered "launchd ran the calendar job missed while the Mac was off $n times after the boot: $(printf '%s' "$epochs" | tr '\n' ' ')"
+    fi
+    rm -f "$STATE/calendar-reboot-due"
+}
+
 run_after_reboot() {
-    local due p
-    trap on_exit EXIT
-    trap 'on_signal 130' INT
-    trap 'on_signal 143' TERM
+    local p
+    if ! sudo_ready; then
+        say "hardware-test: sudo is needed to continue: nothing was changed"
+        exit 2
+    fi
+    set_traps
+    sudo_keepalive_start
+    keep_awake_start
     facts_after_boot
     question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
     if sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
         answered "the anchor is still loaded after the reboot"
     else
-        answered "the anchor is gone after the reboot: pf rules do not survive a reboot"
+        answered "the anchor is gone after the reboot: pf rules do not survive a reboot (Agent Box loads them at boot)"
     fi
-    if [ -f "$STATE/calendar-reboot-due" ]; then
-        question D2 "a launchd calendar job that was due while the Mac was off runs once after the boot"
-        due=$(cat "$STATE/calendar-reboot-due")
-        if [ -f "$STATE/launchd/calendar-reboot.out" ]; then
-            ok "the launchd calendar job due during the reboot ran after it: $(cat "$STATE/launchd/calendar-reboot.out")"
-        else
-            bad "the launchd calendar job due at $due did not run after the reboot (no output file)"
-        fi
-        rm -f "$STATE/calendar-reboot-due"
-        question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
-    fi
+    [ ! -f "$STATE/calendar-reboot-due" ] || check_reboot_job
+    LAUNCHD_KEEP=0
+    question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
     # that the rules still work when loaded again
     pf_save
     pf_enable
     pf_rules_in_local
     pf_load "$STATE/pf/rules-in" || { pf_restore; }
-    for p in $PF_IN_PORTS; do listen_start 0.0.0.0 "$p" tcp; done
+    for p in $PF_IN_PORTS; do listen_start 127.0.0.1 "$p" tcp; done
     probe_host "a local connection after the reboot, the rules loaded again" pass 127.0.0.1 2443
     pf_restore
     check_sleep
+    stop_listeners
     launchd_cleanup
     phase_set done
     finish
+}
+
+cleanup_mode() {    # --cleanup: what an unfinished run left behind, removed; the record stays
+    local marker=.agentbox-mac-hardware-test label
+    if [ ! -f "$STATE/$marker" ]; then
+        say "--cleanup: no record in $STATE (no $marker)"
+        exit 2
+    fi
+    sudo_ready || exit 2
+    LOG_DIR=$STATE/logs
+    LOG_FILE=$LOG_DIR/cleanup.log
+    printf '== cleanup %s\n' "$(ts)" >> "$LOG_FILE"
+    # the test's LaunchDaemons, also any its labels file missed
+    for label in $(ls "$LAUNCHD_DIR" 2>/dev/null | sed -n 's/^\(com\.agentbox\.hwtest\.[a-z]*\)\.plist$/\1/p'); do
+        printf '%s\n' "$label" >> "$STATE/launchd/labels"
+    done
+    LAUNCHD_KEEP=0
+    # pf: the anchors flushed; the Mac's pf.conf loaded again if the main ruleset is the test's
+    if sudo pfctl -sr 2>/dev/null | grep -q "$PF_ANCHOR" || sudo pfctl -sn 2>/dev/null | grep -q "$PF_ANCHOR"; then
+        PF_LOADED=1
+    fi
+    sudo pfctl -a "$PF_ANCHOR" -F all >> "$LOG_FILE" 2>&1 || :
+    sudo pfctl -a "$PF_APPLE_ANCHOR" -F all >> "$LOG_FILE" 2>&1 || :
+    PF_SAVED=1
+    cleanup
+    phase_set cleaned
+    say "hardware-test: cleaned up; what is left of the run is the record in $STATE"
+    say "  LaunchDaemons:  $(ls "$LAUNCHD_DIR" 2>/dev/null | grep -c '^com\.agentbox\.hwtest\.' || :) left"
+    say "  the test user:  $(id "$LAUNCHD_USER" >/dev/null 2>&1 && echo "still there (sudo sysadminctl -deleteUser $LAUNCHD_USER)" || echo gone)"
+    exit 0
 }
 
 # --- main ------------------------------------------------------------------------------------
@@ -2229,9 +3121,9 @@ fresh_run() {
         exit 2
     fi
     state_new
-    trap on_exit EXIT
-    trap 'on_signal 130' INT
-    trap 'on_signal 143' TERM
+    set_traps
+    sudo_keepalive_start
+    keep_awake_start
     facts
     installs
     helpers_write
@@ -2252,6 +3144,7 @@ fresh_run() {
     stop_listeners
     check_numbers
     check_disk
+    check_vmnet_shared
     stop_vm vm2
     check_launchd
     check_hardening
@@ -2278,7 +3171,9 @@ PY
 )
         fi
     fi
-    if [ "$RESUME" = 1 ]; then
+    if [ "$CLEANUP" = 1 ]; then
+        cleanup_mode
+    elif [ "$RESUME" = 1 ]; then
         state_resume
         case $PHASE in
             after-reboot) run_after_reboot ;;
