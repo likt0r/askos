@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from agentbox import build_vm_run, footprint, generate, hostsetup  # noqa: E402
+from agentbox import build_vm_run, domain_args, footprint, generate, hostsetup  # noqa: E402
 
 DISK = "format=qcow2,bus=virtio,{},cache=none,io=native,discard=unmap"
 
@@ -37,7 +37,7 @@ class DomainArgsTest(unittest.TestCase):
                     mock.patch.object(hostsetup, "pairing_address", lambda cfg: "10.0.0.1:8443"), \
                     mock.patch.object(generate, "mac", lambda r: "52:54:00:00:00:09"):
                 expected = [
-                    *base("agentbox-dev", 4096, generate.VCPUS, ["--uuid", uuid] if uuid else []),
+                    *base("agentbox-dev", 4096, domain_args.vcpus(generate.MAX_VCPUS), ["--uuid", uuid] if uuid else []),
                     "--sysinfo", "type=fwcfg,entry0.name=opt/agentbox/context,entry0=dev,"
                                  "entry1.name=opt/agentbox/orca_port,entry1=6768,"
                                  "entry2.name=opt/agentbox/claude_placeholder,"
@@ -57,9 +57,14 @@ class DomainArgsTest(unittest.TestCase):
                 ]
                 self.assertEqual(generate.virt_install_args(rec, uuid), expected)
 
+    def test_vcpus_are_the_hosts_but_at_most_the_cap(self):
+        for host, most, want in ((8, 24, 8), (32, 24, 24), (6, 8, 6), (16, 8, 8), (None, 24, 1)):
+            with self.subTest(host=host, most=most), mock.patch.object(domain_args.os, "cpu_count", lambda: host):
+                self.assertEqual(domain_args.vcpus(most), want)
+
     def test_build_vm(self):
         for online in (True, False):
-            with self.subTest(online=online), mock.patch.object(build_vm_run, "vcpus", lambda: 6):
+            with self.subTest(online=online), mock.patch.object(domain_args.os, "cpu_count", lambda: 6):
                 vm = {"domain": "agentbox-build-x", "system": "/w/system.qcow2", "scratch": "/w/scratch.qcow2",
                       "input": "/w/input.img", "seed": "/w/seed.iso", "fs_socket": "/w/fs.sock",
                       "log_socket": "/w/log.sock", "online": online}

@@ -1,9 +1,17 @@
 """What a VM and a build VM have in common in the virt-install arguments that print their libvirt
-domain (generate.virt_install_args, build_vm_run.virt_install_args): the base options and the
-text of a disk option. Everything else is the business of those two functions. A leaf: it
-imports only hostfacts.
+domain (generate.virt_install_args, build_vm_run.virt_install_args): the base options, the
+vCPU count and the text of a disk option. Everything else is the business of those two
+functions. A leaf: it imports only hostfacts.
 """
+import os
+
 from . import hostfacts
+
+
+def vcpus(most):
+    """As many vCPUs as the Host has, but at most `most`: more than the Host has only slows the
+    guest down."""
+    return max(1, min(os.cpu_count() or 1, most))
 
 
 def base(name, memory_mib, vcpus, *, uuid=None, console_none=False):

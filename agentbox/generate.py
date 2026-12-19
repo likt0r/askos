@@ -33,7 +33,7 @@ from .commands import Result, declare
 from .errors import Fail, die
 from .registry import bridge, dom, guest_ip, host_ip, mac
 
-VCPUS = 24
+MAX_VCPUS = 24      # a VM gets as many vCPUs as the Host has, but at most this many
 VM_RULES = os.path.join(paths.CONF, "vm-input.nft")     # host_units.VMNET loads them (enabled by agentbox setup)
 PORT_RULES = os.path.join(paths.CONF, "ports.nft")      # host_units.PORTS loads them before any port socket
 # More for the Anthropic route's unit: its process holds every VM's Claude token (ADR 0023), and
@@ -428,7 +428,7 @@ def virt_install_args(rec, uuid):
     on a size for disks that do not exist yet; size=1 only satisfies that check."""
     vm = rec["name"]
     return [
-        *domain_args.base(dom(vm), rec["memory_mib"], VCPUS, uuid=uuid),
+        *domain_args.base(dom(vm), rec["memory_mib"], domain_args.vcpus(MAX_VCPUS), uuid=uuid),
         # the VM learns its name, Orca port, Claude placeholder, the address devices pair with, its
         # VM variables, its SSH access and its secrets at boot; values that could hold a comma
         # only as files (virt-install splits --sysinfo at commas)

@@ -286,7 +286,7 @@ class RegenerateTest(RegistryTest):
         self.run_agentbox("regenerate")
         argv = self.virt_install("priv")
         for opt, val in [("--name", "agentbox-priv"), ("--uuid", PRIV_UUID), ("--memory", "26624"),
-                         ("--vcpus", "24"), ("--cpu", "host-passthrough"), ("--machine", "q35"),
+                         ("--vcpus", str(min(os.cpu_count() or 1, 24))), ("--cpu", "host-passthrough"), ("--machine", "q35"),
                          ("--features", "acpi=on,apic=on"), ("--osinfo", "linux2024"), ("--boot", "hd"),
                          ("--sysinfo", "type=fwcfg,entry0.name=opt/agentbox/context,entry0=priv,"
                                        "entry1.name=opt/agentbox/orca_port,entry1=6802,"

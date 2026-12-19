@@ -467,10 +467,6 @@ def _host_ready(online):
     return image
 
 
-def vcpus():
-    return max(1, min(os.cpu_count() or 1, MAX_VCPUS))
-
-
 def ids():
     """(uid, gid) of USER; without root (tests) the caller's own, the only ones it can give."""
     if os.geteuid() != 0:
@@ -729,6 +725,10 @@ def virtiofsd_argv(vm, ids):
             "--", paths.VIRTIOFSD, "--fd=3", f"--shared-dir={vm['out']}", "--sandbox=namespace",
             f"--uid-map=:0:{uid}:1:", f"--gid-map=:0:{gid}:1:",
             "--translate-uid=squash-guest:0:0:4294967295", "--translate-gid=squash-guest:0:0:4294967295"]
+
+
+def vcpus():
+    return domain_args.vcpus(MAX_VCPUS)
 
 
 def virt_install_args(vm):

@@ -457,7 +457,7 @@ class BuildInVmTest(BuildVmTest):
         args = self.vm_args("build")
         self.assertEqual(args[args.index("--name") + 1], f"agentbox-buildvm-{ident}")
         self.assertEqual(args[args.index("--memory") + 1], "8192")
-        self.assertEqual(args[args.index("--vcpus") + 1], str(min(os.cpu_count(), 8)))
+        self.assertEqual(args[args.index("--vcpus") + 1], str(build_vm_run.vcpus()))
         self.assertEqual(self.options(args, "--cpu"), ["host-passthrough"])
         self.assertEqual(self.options(args, "--machine"), ["q35"])
         self.assertEqual(self.options(args, "--features"), ["acpi=on,apic=on"])
