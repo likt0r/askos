@@ -128,6 +128,11 @@ table inet agentbox_vm {
     meta l4proto udp reject with icmp type port-unreachable
     drop
   }
+  chain vm_forward {
+    type filter hook forward priority -5; policy accept
+    iifname "abox-*" drop
+    oifname "abox-*" drop
+  }
   chain from_build {
     meta nfproto ipv6 drop
     ip daddr { 10.77.0.1, 255.255.255.255 } udp dport 67 accept
@@ -273,6 +278,16 @@ class RegenerateTest(RegistryTest):
         accepts = [i for i, line in enumerate(chain) if line.endswith(" accept")]
         self.assertLess(max(checks + accepts), min(rejects))
         self.assertEqual(chain[max(rejects) + 1:], ["    drop"])
+
+    def test_nothing_is_forwarded_from_or_to_a_vm_network(self):
+        # a packet to another address is routed, so only the forward hook sees it; the drop
+        # comes before libvirt's rules (filter, priority 0), which would reject it at once
+        self.assertEqual(self.run_agentbox("regenerate")[0], 0)
+        rules = self.read("etc/agentbox/vm-input.nft").splitlines()
+        start = rules.index("  chain vm_forward {") + 1
+        self.assertEqual(rules[start:rules.index("  }", start)],
+                         ["    type filter hook forward priority -5; policy accept",
+                          '    iifname "abox-*" drop', '    oifname "abox-*" drop'])
 
     def test_defines_networks_that_are_missing(self):
         self.scenario(vms={"priv": {"uuid": PRIV_UUID}},

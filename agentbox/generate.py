@@ -75,7 +75,10 @@ def nft_rules(records, home_network=None):
     Host's address on another port is refused at once (a TCP reset, ICMP port unreachable for
     UDP), so a program fails without waiting for a timeout: every name resolves to that address.
     Other addresses, IPv6 and anything but TCP and UDP are dropped. A reject ends the packet like
-    a drop, so firewalld's zone libvirt (a later hook) never sees it.
+    a drop, so firewalld's zone libvirt (a later hook) never sees it. Nothing is forwarded from
+    or to a VM network (vm_forward): what a VM sends to another address is routed, so the input
+    hook never sees it, and the drop comes before libvirt's own rules for an isolated network,
+    which reject it, and before any Host firewall's.
 
     The build VMs' network (build_vm_run.rule_lines) has chains of its own: to the Host only
     DHCP and DNS, nothing forwarded to the home network (the Host setup's `home_network`), the
@@ -99,6 +102,11 @@ def nft_rules(records, home_network=None):
         "    meta l4proto tcp reject with tcp reset",
         "    meta l4proto udp reject with icmp type port-unreachable",
         "    drop",
+        "  }",
+        "  chain vm_forward {",
+        "    type filter hook forward priority -5; policy accept",
+        '    iifname "abox-*" drop',
+        '    oifname "abox-*" drop',
         "  }",
         *build_vm_run.rule_lines(home_network),
         "}",
