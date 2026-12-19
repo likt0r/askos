@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.15.0](https://github.com/likt0r/askos/compare/v0.14.0...v0.15.0) (2026-12-19)
+
+### ⚠ BREAKING CHANGES
+
+* After the update the Control Room is unreachable, also on loopback,
+  until `sudo agentbox setup` has run once at the Host (it also enables the command
+  helper's socket, which the earlier BREAKING CHANGE of [#323](https://github.com/likt0r/askos/issues/323) needs).
+  `agentbox-web.service` now requires `agentbox-ports.service`, whose file
+  `/etc/agentbox/ports.nft` only setup or regenerate writes. An owner who reaches the
+  Control Room only over the network must log in at the Host (SSH or console). The Orca
+  and SSH ports keep working meanwhile. In Network mode, other bridges on the Host
+  (libvirt's `virbr0`, podman's and docker's) no longer reach the Control Room, Orca and
+  SSH ports.
+* After this update no VM gets its secret values. Set them again
+  with `sudo agentbox set-secret <vm> NAME` or in the Control Room.
+  Then you must delete the old files, which still hold the values in plain text and
+  which `delete` leaves. Do it only once no VM is paused and every VM that ran across
+  the update has been restarted (wake every paused VM first, restart the running ones,
+  then run `sudo agentbox regenerate`):
+  `sudo find /etc/agentbox/secrets \( -name 'env-*' -o -name 'claude-placeholder-*' \) -delete`
+  (`sudo rm /etc/agentbox/secrets/env-*` does not work: your shell cannot read the
+  directory to expand the pattern.)
+* After this update the Control Room runs no command until
+  `sudo agentbox setup` has run once at the Host: setup enables and starts the
+  command helper's socket (`agentbox-command.socket`), which the update does not.
+  The sudoers rule for `agentbox-web` is gone. A Host setup whose Control Room port
+  (`web_port`) is below 1024 is refused by setup; choose a port of 1024 or higher.
+
+### Features
+
+* a .deb for Ubuntu 26.04 next to the RPM ([#331](https://github.com/likt0r/askos/issues/331)) ([51598c0](https://github.com/likt0r/askos/commit/51598c033baaadd4ff14b0dd882a78e8462f987c)), closes [#317](https://github.com/likt0r/askos/issues/317)
+* a build VM's virtiofsd socket in an AppArmor rule of Agent Box's own ([#328](https://github.com/likt0r/askos/issues/328)) ([2107aa1](https://github.com/likt0r/askos/commit/2107aa13c10c0ad8063c49d79a385083c76d22f4)), closes [#314](https://github.com/likt0r/askos/issues/314)
+* a by-hand check of the whole Host on Ubuntu 26.04, and Ubuntu 26.04 LTS as a supported Host ([#332](https://github.com/likt0r/askos/issues/332)) ([e3130c6](https://github.com/likt0r/askos/commit/e3130c6bfad840b9e0fa50a7a0f38f6740ba48a5)), closes [#318](https://github.com/likt0r/askos/issues/318)
+* a VM's System disk size is a Setting, 30 GiB by default, and the build VMs' caps follow it ([#337](https://github.com/likt0r/askos/issues/337)) ([55848b3](https://github.com/likt0r/askos/commit/55848b3b119d8da4cd2e653e4252f2bc488e49e6)), closes [#320](https://github.com/likt0r/askos/issues/320)
+* choose the Host's facts per distribution and guard QEMU's files group ([#326](https://github.com/likt0r/askos/issues/326)) ([96ae99c](https://github.com/likt0r/askos/commit/96ae99cdd903e0201cceb9efe55efed9b47090f5)), closes [#313](https://github.com/likt0r/askos/issues/313), references [#311](https://github.com/likt0r/askos/issues/311) [#317](https://github.com/likt0r/askos/issues/317) [#318](https://github.com/likt0r/askos/issues/318)
+* Network mode's port rules in Agent Box's own nft table, the Host firewall told through an Adapter ([#325](https://github.com/likt0r/askos/issues/325)) ([7a9f928](https://github.com/likt0r/askos/commit/7a9f9282f93bc02bf8bc24a35c9f3f5b5f321898)), references [#323](https://github.com/likt0r/askos/issues/323)
+* on Ubuntu Builds run only in build VMs ([#327](https://github.com/likt0r/askos/issues/327)) ([745c8a1](https://github.com/likt0r/askos/commit/745c8a12523c2f0bf70915ef389ea377b0d0a49b)), closes [#315](https://github.com/likt0r/askos/issues/315) [#311](https://github.com/likt0r/askos/issues/311), references [#326](https://github.com/likt0r/askos/issues/326)
+* the Control Room runs agentbox through the command helper instead of sudo ([#323](https://github.com/likt0r/askos/issues/323)) ([995f063](https://github.com/likt0r/askos/commit/995f063fcd78064c44e536ea712e43cabb3fb6c1))
+* the VM secrets and the Claude placeholder QEMU reads lie under /var/lib/agentbox ([#324](https://github.com/likt0r/askos/issues/324)) ([0583730](https://github.com/likt0r/askos/commit/058373091f4d0a8374948044fe6bf8f40ae0844b))
+* ufw lets the build network in, and a drop-in restores the own nft tables after nftables.service ([#330](https://github.com/likt0r/askos/issues/330)) ([c20f2a5](https://github.com/likt0r/askos/commit/c20f2a5089ab17b1013a1d367b2f72e22cb29f56)), references [#316](https://github.com/likt0r/askos/issues/316) [#311](https://github.com/likt0r/askos/issues/311) [#317](https://github.com/likt0r/askos/issues/317) [#316](https://github.com/likt0r/askos/issues/316)
+
+### Bug Fixes
+
+* a build VM's input disk is input.raw, a name Ubuntu's virt-aa-helper may read ([#335](https://github.com/likt0r/askos/issues/335)) ([1ac84d7](https://github.com/likt0r/askos/commit/1ac84d71128edd5b4e98d9bd7592a81af18872de))
+* a VM gets as many vCPUs as the Host has, but at most 24 ([#333](https://github.com/likt0r/askos/issues/333)) ([5769647](https://github.com/likt0r/askos/commit/5769647354502c15038d2ef4650fb2144d75de96))
+* Agent Box's own forward chain drops what a VM network sends or is sent ([#334](https://github.com/likt0r/askos/issues/334)) ([659da0e](https://github.com/likt0r/askos/commit/659da0e459a86090e822d54b6acae638706bebc1))
+* the Base Build reads Orca's Node runtime pin from its server launcher ([#306](https://github.com/likt0r/askos/issues/306)) ([3251379](https://github.com/likt0r/askos/commit/325137948a1a4a3b3be9f723f0e97c1a458c2932)), closes [#305](https://github.com/likt0r/askos/issues/305)
+
 ## [0.14.0](https://github.com/likt0r/askos/compare/v0.13.0...v0.14.0) (2026-12-17)
 
 ### Features
