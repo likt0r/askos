@@ -21,6 +21,7 @@ vi.setConfig({ testTimeout: 15_000 })
 const LATER = {
   builds_kept: 'ab dem naechsten Build',
   build_vm: 'ab dem naechsten Build',
+  system_disk_gib: 'ab dem naechsten Build; VMs bekommen sie beim naechsten Reset',
   package_min_age_days: 'ab dem naechsten Build',
   orca_version: 'ab dem naechsten Build',
   playwright_version: 'ab dem naechsten Build',
@@ -37,6 +38,7 @@ const LATER = {
 
 const DEFAULTS: Record<string, string | number | boolean> = {
   maintenance_time: '02:00', reset_age_days: 7, auto_update: true, rebuild_day: 'sun', builds_kept: 3, build_vm: true,
+  system_disk_gib: 30,
   default_memory_mib: 26624, default_data_disk_gib: 300, default_image: 'base', default_container_image_cleanup: true, default_container_image_cleanup_days: 7, open_web_max_minutes: 240,
   hold_seconds: 30, alert_action: 'pause',
   temporary_entry_default: '1h', young_domain_days: 14, feed_interval_hours: 12, package_min_age_days: 2,
@@ -89,7 +91,7 @@ describe('settings (units)', () => {
   const listed = [...section.slice(0, section.indexOf('The password')).matchAll(/`([a-z_]+)`/g)].map(m => m[1]!)
 
   it('knows the keys of docs/control-room-api.md, no more and no fewer', () => {
-    expect(listed.length).toBe(23)
+    expect(listed.length).toBe(24)
     expect([...listed].sort()).toEqual(Object.keys(SETTING_SPECS).sort())
     expect(Object.keys(SETTING_SPECS).sort()).toEqual(Object.keys(DEFAULTS).sort())
   })

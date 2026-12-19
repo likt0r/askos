@@ -37,6 +37,7 @@ export default {
       rebuild_day: { label: 'Tag des Neubaus', help: 'Der Wochentag, an dem das Wartungsfenster alle Images aus dem installierten Release neu baut. Hat das Wartungsfenster an diesem Tag nicht neu gebaut (etwa weil der Host aus war), holt das nächste es einmal nach.' },
       builds_kept: { label: 'Aufbewahrte Builds', help: 'Wie viele Builds jedes Images aufbewahrt werden. Builds in Gebrauch werden nie gelöscht.' },
       build_vm: { label: 'Build-VMs', help: 'An: Jeder Build läuft in zwei Wegwerf-VMs (das Container-Image in einer mit Internetzugang, die Platte in einer ohne Netz), ebenso die tägliche Zählung der Paket-Updates; der Host prüft, was herauskommt. Aus: Sie laufen als root auf dem Host, wo ein bösartiges Paket oder Rezept den ganzen Host erreicht. Ausschalten kann das nur root auf dem Host, auf Ubuntu niemand: Dort laufen Builds nur in Build-VMs.', cliOnly: 'Ausschalten geht nur auf einem Fedora-Host: sudo agentbox set-settings build_vm=false (auf Ubuntu gar nicht)' },
+      system_disk_gib: { label: 'Systemplatte', help: 'Die Größe der Systemplatte einer VM: das Betriebssystem, das Home des Agenten bis zum nächsten Reset und /var. Repositories, Container-Images und Caches liegen auf der Datenplatte und zählen nicht. Das Wurzeldateisystem jedes Builds ist so groß, und die Obergrenzen der Build-VMs folgen daraus (das Image-Archiv höchstens so groß, die Platte 4 GiB mehr); eine kleinere braucht also weniger freien Platz für einen Build. Eine VM bekommt die neue Größe bei ihrem nächsten Reset.' },
       package_min_age_days: { label: 'Mindestalter von Paketen', help: 'Das Mindestalter von Paketversionen, die in Images installiert werden (npm, pnpm, bun, uv), und des Orca-Release, das ein Build nimmt.' },
       orca_version: { label: 'Orca-Version', help: 'Leer: jeder Build nimmt das neueste Orca-Release, das mindestens so alt ist wie das Mindestalter von Paketen. Eine Version wie 1.4.250 legt dieses Release fest, falls ein neueres Probleme macht.' },
       playwright_version: { label: 'Playwright-Version', help: 'Leer: jeder Build nimmt die neueste Version von Playwright (mit seinem Chromium und Firefox), die mindestens so alt ist wie das Mindestalter von Paketen. Eine Version wie 1.65.1 legt diese Version fest, die ebenso alt sein muss, damit sich das {\'@\'}playwright/test, das ein Projekt festlegt, mit einem Update nicht ändert.' },
@@ -58,6 +59,7 @@ export default {
     later: {
       builds_kept: 'Gilt ab dem nächsten Build.',
       build_vm: 'Gilt ab dem nächsten Build.',
+      system_disk_gib: 'Gilt ab dem nächsten Build; VMs bekommen sie beim nächsten Reset.',
       package_min_age_days: 'Gilt ab dem nächsten Build.',
       orca_version: 'Gilt ab dem nächsten Build.',
       playwright_version: 'Gilt ab dem nächsten Build.',

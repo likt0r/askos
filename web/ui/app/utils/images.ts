@@ -71,6 +71,8 @@ export interface Build {
   recipe_sha256?: string | null
   /** whether it ran in build VMs (the Setting build_vm, ADR 0025); null: a run that failed at `source` because it could not read the Settings */
   build_vm?: boolean | null
+  /** the Setting system_disk_gib of its run: its root filesystem's size, which its build VMs' caps followed */
+  system_disk_gib?: number | null
   package_min_age_days?: number | null
   /** the Orca version pinned when the Build was made; null: the newest old enough */
   orca_version?: string | null
