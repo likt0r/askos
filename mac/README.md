@@ -16,8 +16,8 @@ On the rented Mac, over SSH, under `screen` (it comes with macOS; tmux does not)
 dropped session does not end the run:
 
 ```
-git clone https://github.com/likt0r/askos && cd askos
-screen -S hwtest mac/hardware-test.sh
+git clone https://github.com/likt0r/askos ~/askos
+screen -S hwtest ~/askos/mac/hardware-test.sh
 ```
 
 If the SSH session drops, log in again and `screen -r hwtest`. Without screen a dropped
@@ -29,12 +29,18 @@ background `sudo -n -v` keeps it valid through the part, so a sudoers setting wi
 `timestamp_timeout=0` is refused at the start. While it runs, `caffeinate -i` keeps the Mac
 from idle sleep (stopped for the sleep check).
 
-The first part ends by rebooting the Mac itself, about two minutes after it says so: the
-calendar job of D2 is due within that reboot. When the Mac is back, log in and continue:
+The first part ends by rebooting the Mac itself, about a minute after it says so: the
+calendar job of D2 is due within that reboot, and a LaunchDaemon it installed loads the test
+pf anchors at boot, as Agent Box would (pf forgets its rules at a reboot). It prints the
+resume command with the script's absolute path; when the Mac is back, log in and run it:
 
 ```
-screen -S hwtest mac/hardware-test.sh --resume --state ~/agentbox-mac-hardware-test
+screen -S hwtest ~/askos/mac/hardware-test.sh --resume --state ~/agentbox-mac-hardware-test
 ```
+
+With FileVault on, a Mac waits for its password at the console after a reboot and SSH does
+not come back, so the script refuses to start then unless given `--no-reboot` (which leaves
+out the reboot, the sleep and their checks).
 
 The second part puts the Mac to sleep for about three minutes, with a wake it schedules
 itself; `pmset sleepnow` returns at once, so the run watches the wall clock for the jump of
@@ -43,10 +49,13 @@ Fedora boots, the downloads and the checks).
 
 If the first part ended and `--resume` is never run (the Mac did not come back, or the rent
 ran out), the test LaunchDaemons (`/Library/LaunchDaemons/com.agentbox.hwtest.*.plist`) and
-the test user `agentbox-hwtest` are still there. `mac/hardware-test.sh --cleanup --state
-~/agentbox-mac-hardware-test` removes them, flushes the test's pf anchors and stops what is
-left of its VMs; by hand it is `sudo launchctl bootout system/<label>` and `sudo rm` for
-each plist, and `sudo sysadminctl -deleteUser agentbox-hwtest`.
+the test user `agentbox-hwtest` are still there. `~/askos/mac/hardware-test.sh --cleanup
+--state ~/agentbox-mac-hardware-test` removes them, flushes the test's pf anchors, gives
+back the pf enable token it left (or disables pf if it was off before the run), cancels a
+wake it scheduled, sets IPv4 forwarding back and stops what is left of its VMs; by hand it
+is `sudo launchctl bootout system/<label>` and `sudo rm` for each plist, and `sudo
+sysadminctl -deleteUser agentbox-hwtest -keepHome` (its home is `/var/empty`, which
+`sysadminctl` would delete without `-keepHome`).
 
 Options: `--state DIR` (default `~/agentbox-mac-hardware-test`), `--resume`, `--cleanup`,
 `--no-reboot`, `--no-sleep`, `--memory-mib N`, `--help`.
@@ -91,8 +100,9 @@ Only these, and each is put back (see below):
   (`/etc/pf.conf` is never edited: a temporary copy with the anchor references is loaded
   instead).
 - `pmset`: to schedule the wake, to sleep, and to read and cancel the wake it scheduled.
-- `launchctl` (with `sysadminctl`): the test LaunchDaemons (two socket jobs and two calendar
-  jobs) and the test user `agentbox-hwtest` (with a random password), removed afterwards.
+- `launchctl` (with `sysadminctl`): the test LaunchDaemons (two socket jobs, two calendar
+  jobs, and a boot job that loads the pf anchors) and the test user `agentbox-hwtest` (with
+  a random password), removed afterwards.
 - `shutdown -r now`: the reboot at the end of the first part.
 - `qemu`: only when macOS's vmnet needs root (it is tried as the user first; Homebrew's
   QEMU lacks Apple's `com.apple.vm.networking` entitlement).
@@ -108,9 +118,13 @@ Only these, and each is put back (see below):
 - **pf**: the state is saved first (`pfctl -s info`, rules, NAT, anchors), the test rules go
   only into the anchor `agentbox-hwtest`, and at the end (also on interrupt, `trap`) the
   anchor is flushed and `/etc/pf.conf` loaded again; if the script had to enable pf, it
-  disables it again.
+  gives its enable token back (kept in the state directory, so `--cleanup` can too). Before
+  the first VM is probed it turns IPv4 forwarding off if the Mac had it on, and sets it back
+  at the end.
+- **pmset**: the one wake the sleep check schedules is cancelled after it (and on interrupt).
 - **launchd**: the test daemons are unloaded and their plists deleted, and the test user is
-  deleted, at the end (and on interrupt or hang-up). Across the reboot they stay, for the
+  deleted with `-keepHome` (its home is `/var/empty`), at the end (and on interrupt or
+  hang-up, also before the reboot). Across the reboot they stay, for the
   second part; `--cleanup` removes them if it never runs.
 - **VMs**: all test QEMU processes are stopped.
 - **Kept**: the Homebrew packages it installed and the state directory. Delete them yourself
@@ -121,4 +135,5 @@ is downloads from Fedora's mirrors and TLS handshakes with one public address (1
 a build VM's internet goes through pf's NAT (or vmnet-shared's), and a pf rule drops
 anything with the VMs' private source address before it could reach the provider's LAN.
 Its test listeners are bound to the VMs' network or loopback, or opened only while pf
-rules guard them.
+rules guard them; the one on the Mac's LAN address (C1) has a pf rule refusing it on the LAN
+interface. Every generated pf rules file is checked with `pfctl -n` before it is loaded.
