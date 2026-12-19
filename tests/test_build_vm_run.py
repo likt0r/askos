@@ -480,7 +480,7 @@ class BuildInVmTest(BuildVmTest):
             f"path={work}/system.qcow2,format=qcow2,bus=virtio,target.dev=vda,cache=none,io=native,discard=unmap",
             f"path={work}/scratch.qcow2,format=qcow2,bus=virtio,target.dev=vdb,cache=none,io=native,discard=unmap,"
             "serial=agentbox-scratch",
-            f"path={work}/input.tar,format=raw,bus=virtio,target.dev=vdc,readonly=on,serial=agentbox-build-input",
+            f"path={work}/input.raw,format=raw,bus=virtio,target.dev=vdc,readonly=on,serial=agentbox-build-input",
             f"path={work}/seed.iso,format=raw,bus=virtio,target.dev=vdd,readonly=on"])
         # started transient (create), never defined, and gone once it ended; then the second
         self.assertEqual(self.creates(), [f"agentbox-buildvm-{ident}", f"agentbox-buildvm-{self.ident(step='disk')}"])
