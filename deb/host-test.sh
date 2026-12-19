@@ -1169,8 +1169,11 @@ vm_runs_unsaved() {    # before the Host goes down: the VM runs and has no manag
     log "libvirt-guests' settings that decide what happens to it:"
     grep -E '^[[:space:]]*(ON_BOOT|ON_SHUTDOWN|SHUTDOWN_TIMEOUT|PARALLEL_SHUTDOWN|URIS)=' /etc/default/libvirt-guests 2>/dev/null \
         || log "  (none set in /etc/default/libvirt-guests: libvirt-guests' defaults apply)"
-    if ! grep -qE '^[[:space:]]*ON_SHUTDOWN=shutdown' /etc/default/libvirt-guests 2>/dev/null; then
-        log "WARNING: ON_SHUTDOWN=shutdown is not set: if libvirt-guests suspends the VM instead, the next check fails"
+    # libvirt-guests.sh's own default is shutdown; only another value set here is worth a word
+    local on_shutdown
+    on_shutdown=$(sed -nE 's/^[[:space:]]*ON_SHUTDOWN="?([^"[:space:]]*)"?.*/\1/p' /etc/default/libvirt-guests 2>/dev/null | tail -n 1)
+    if [ -n "$on_shutdown" ] && [ "$on_shutdown" != shutdown ]; then
+        log "WARNING: ON_SHUTDOWN=$on_shutdown: if libvirt-guests suspends the VM instead of shutting it down, the next check fails"
     fi
 }
 
