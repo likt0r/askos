@@ -993,7 +993,7 @@ step_vm_checks() {
         echo "== AppArmor DENIED lines since the Build until after the import:"
         printf '%s\n' "${denials:-  (none)}"
     } | tee -a "$STATE/apparmor-evidence.txt"
-    assert_not_contains "AppArmor denied QEMU nothing under /var/lib/agentbox" "$denials" "/var/lib/agentbox/"
+    assert_not_contains "AppArmor denied nothing under /var/lib/agentbox, under any profile (QEMU's, virt-aa-helper's)" "$denials" "/var/lib/agentbox/"
     step_end 7 "agentbox import, and no AppArmor denial under /var/lib/agentbox"
 }
 
