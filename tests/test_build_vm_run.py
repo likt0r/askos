@@ -1340,6 +1340,17 @@ class DiskVmTest(BuildVmTest):
                 self.assertEqual(self.leftover(self.ident(step="disk")), [])
                 time.sleep(1.1)
 
+    def test_a_disk_file_larger_than_the_cap_of_the_setting_is_refused(self):
+        """The disk cap as a file: system_disk_gib 10 lets a disk.qcow2 of 14 GiB through, not a
+        byte more, and the reason names the Setting."""
+        self.ok("set-settings", "system_disk_gib=10")
+        self.scenario(disk_vm={"pad_to": (14 << 30) + 1})
+        new, _ = self.in_vm()
+        self.assertEqual((new["status"], new["step"]), ("failed", "disk"))
+        self.assertIn("at most 14 GiB (the Setting system_disk_gib plus 4 GiB)", new["error"])
+        self.assertEqual([c for c in self.calls("qemu-img") if c["argv"][0] == "convert"], [])
+        self.assertEqual(self.current(), f"base-{OLD}.qcow2")
+
     def test_the_builds_disk_is_a_new_qcow2_the_host_writes_without_backing_or_data_file(self):
         new, _ = self.ok_in_vm()
         build = new["build"]

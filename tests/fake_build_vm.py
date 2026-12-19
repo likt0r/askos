@@ -43,6 +43,7 @@ scenario.json "build_vm" (the first build VM of a Build, <image>-<build>-build),
               "hidden_index" a V7 header Python's tarfile stops at (non-octal devmajor) and
               after it a second index.json naming another manifest, which Go's archive/tar reads
   names       after the driver: image.oci.tar names this image instead of the one podman saved
+  pad_to      after the driver: the file handed out made that many bytes long (sparse)
   disk_meta   after the driver: these keys of a fake disk (fake_qemu_img.py) added to disk.qcow2,
               e.g. {"backing-filename": "/etc/shadow"}
 """
@@ -265,6 +266,8 @@ def main(domain, fd, xml_file):
             meta = json.load(f)
         with open(handed, "w") as f:
             json.dump({**meta, **conf["disk_meta"]}, f)
+    if conf.get("pad_to"):
+        os.truncate(handed, conf["pad_to"])     # sparse: a file of that size, nothing written
     # power-off: the transient domain is gone, then QEMU's end closes the channel
     if not conf.get("stays"):
         with fake_virsh.changing():

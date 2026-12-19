@@ -352,9 +352,9 @@ flowchart LR
   again and leaves out a line that is none (ADR 0019); a failure leaves the VM without SSH, not
   without Orca.
 - **System disk** is a copy-on-write layer over a **Build** of the VM's Image and is replaced
-  on every **Reset**; its virtual size is the Build's root filesystem (the Setting
-  `system_disk_gib` when it was made), so a VM gets a new size only with a Reset onto a newer
-  Build.
+  on every **Reset**; its virtual size is that Build's disk, the root filesystem of the Setting
+  `system_disk_gib` it was made with and /boot, so a VM's System disk changes size only with a
+  Reset onto a Build made with another value.
   **Data disk** keeps repositories, Orca's identity and pairings, agent transcripts, build
   caches and the agent's Podman storage ([ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)):
   the VM's containers with their Container images and volumes survive a Reset and come back
@@ -1384,8 +1384,9 @@ Host after every Build
     each thing handed in. The caps follow the Setting `system_disk_gib` of the Build's run,
     read once at its start (and kept in its record): the first build VM's image archive at
     most `system_disk_gib` GiB (an image larger than its root filesystem cannot become a
-    disk), the second's disk at most that plus 4 GiB (/boot and qcow2 metadata), as a file and
-    as a virtual size. At the default 30 GiB that is 42 GiB of room for the first build VM and
+    disk), the disk.qcow2 the second hands out at most that plus 4 GiB (/boot and qcow2
+    metadata), as a file and as a virtual size (the Build's disk rewritten from it: at most its
+    virtual size and 1 GiB of metadata, the rewrite's limit). At the default 30 GiB that is 42 GiB of room for the first build VM and
     46 GiB for the second.
     It is served over virtiofs by a virtiofsd Agent Box starts, not libvirt's, which runs as
     root: a transient unit of the service user `agentbox-buildvm`, whose socket systemd makes
