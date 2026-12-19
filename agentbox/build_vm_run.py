@@ -22,8 +22,8 @@ A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "buil
              system.qcow2   a copy of the checked image grown to SYSTEM_GIB, no backing file;
                             cloud-init grows the root filesystem into it
              scratch.qcow2  new, empty, sparse, SCRATCH_GIB: the VM's /var/lib/containers
-             input.raw      the input disk, raw and read-only (serial INPUT_SERIAL), a tar of
-                            job.json, for the build pass context.tar (a Recipe's tar as it
+             input.raw      the input disk, raw and read-only (serial INPUT_SERIAL), a tar
+                            holding job.json, for the build pass context.tar (a Recipe's tar as it
                             is, else a tar of the Release's build context), and
                             images/<n>.oci.tar, the images it gets as `skopeo copy` writes
                             them from the Host's storage; .raw because Ubuntu's
