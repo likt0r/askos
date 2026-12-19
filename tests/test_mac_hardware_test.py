@@ -971,3 +971,36 @@ class PrereqTest(Driven):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumeTest(Driven):
+    def test_no_sleep_is_kept_across_the_reboot(self):
+        state = os.path.join(self.tmp, "state")
+        os.mkdir(state)
+        open(os.path.join(state, ".agentbox-mac-hardware-test"), "w").close()
+        open(os.path.join(state, "no-sleep"), "w").close()
+        r = self.drive(f"STATE={state}; NO_SLEEP=0; state_resume; echo NO_SLEEP=$NO_SLEEP\n")
+        self.assertIn("NO_SLEEP=1", r.stdout, r.stderr)
+
+    def test_without_the_record_the_sleep_check_stays_on(self):
+        state = os.path.join(self.tmp, "state")
+        os.mkdir(state)
+        open(os.path.join(state, ".agentbox-mac-hardware-test"), "w").close()
+        r = self.drive(f"STATE={state}; NO_SLEEP=0; state_resume; echo NO_SLEEP=$NO_SLEEP\n")
+        self.assertIn("NO_SLEEP=0", r.stdout, r.stderr)
+
+    def test_the_reboot_records_no_sleep_before_it_goes_on(self):
+        with open(SCRIPT, encoding="utf-8") as f:
+            text = f.read()
+        body = text[text.index("prepare_reboot() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index('"$STATE/no-sleep"'), body.index("check_other_pf_change"))
+
+
+class LiveDiskTest(unittest.TestCase):
+    def test_qemu_img_info_on_a_running_vm_s_disk_shares_the_lock(self):
+        # a running QEMU holds the write lock; qemu-img info needs -U (--force-share) there
+        with open(SCRIPT, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                if "qemu-img info" in line and "system.qcow2" in line:
+                    self.assertIn("-U", line, f"line {n}: {line.strip()}")

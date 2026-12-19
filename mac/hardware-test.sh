@@ -373,6 +373,7 @@ state_resume() {
     fi
     LOG_DIR=$STATE/logs
     PHASE=$(cat "$STATE/phase" 2>/dev/null || :)
+    if [ -f "$STATE/no-sleep" ]; then NO_SLEEP=1; fi
 }
 
 phase_set() {
@@ -1397,7 +1398,7 @@ check_vm_boot() {
         HAVE_VM1=1
         base_after=$(stat -f '%z %m' "$IMAGE")
         expect_eq "the base image is unchanged by the VM (size and mtime)" "$base_before" "$base_after"
-        capture backing qemu-img info "$dir/system.qcow2"
+        capture backing qemu-img info -U "$dir/system.qcow2"
         expect_contains "the System disk has the Fedora image as its backing file" "$backing" "backing file: $IMAGE"
         vm_run "$VM1_PORT" "cat /etc/os-release | head -3"
         vm_check "$VM1_PORT" "the guest is Fedora" "grep -q '^ID=fedora' /etc/os-release"
@@ -3132,6 +3133,7 @@ prepare_reboot() {
         phase_set done
         finish
     fi
+    if [ "$NO_SLEEP" = 1 ]; then : > "$STATE/no-sleep"; fi
     check_other_pf_change
     question D2 "a launchd calendar job that was due while the Mac was off runs once after the boot"
     # The job is due at a whole minute the Mac spends shutting down or booting: the script
