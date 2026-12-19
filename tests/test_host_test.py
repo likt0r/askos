@@ -752,6 +752,13 @@ class GuestsJournalTest(Driven):
                 + self.SCOPE_ENDED
         self.assertFailed(self.judge("Starting shutdown on guest: agentbox-v", scope), "no completed shutdown of agentbox-v")
 
+    def test_a_domain_named_with_kill_still_passes(self):
+        scope = self.SCOPE_ENDED.replace("agentbox\\x2dv", "agentbox\\x2dkill\\x2dfailed")
+        r = self.drive(f"judge_guests_journal agentbox-kill-failed "
+                       f"{json.dumps('Starting shutdown on guest: agentbox-kill-failed')} {json.dumps(scope)}\n"
+                       "echo RESULT=ok\n")
+        self.assertPassed(r)
+
     def test_a_scope_that_ended_without_a_started_shutdown_fails(self):
         self.assertFailed(self.judge("Running guests on default URI:\nagentbox-v", self.SCOPE_ENDED),
                           "no completed shutdown of agentbox-v")

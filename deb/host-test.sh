@@ -1171,7 +1171,7 @@ vm_runs_unsaved() {    # before the Host goes down: the VM runs and has no manag
         || log "  (none set in /etc/default/libvirt-guests: libvirt-guests' defaults apply)"
     # libvirt-guests.sh's own default is shutdown; only another value set here is worth a word
     local on_shutdown
-    on_shutdown=$(sed -nE 's/^[[:space:]]*ON_SHUTDOWN="?([^"[:space:]]*)"?.*/\1/p' /etc/default/libvirt-guests 2>/dev/null | tail -n 1)
+    on_shutdown=$(sed -nE 's/^[[:space:]]*ON_SHUTDOWN="?([^"[:space:]]*)"?.*/\1/p' /etc/default/libvirt-guests 2>/dev/null | tail -n 1) || on_shutdown=
     if [ -n "$on_shutdown" ] && [ "$on_shutdown" != shutdown ]; then
         log "WARNING: ON_SHUTDOWN=$on_shutdown: if libvirt-guests suspends the VM instead of shutting it down, the next check fails"
     fi
@@ -1183,15 +1183,18 @@ judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests
     # libvirt-guests is ordered after libvirtd.socket only, so libvirtd.service stops beside it
     # and its last lookup of the guest's name fails: no "complete" line. Then the domain's
     # machine scope in the boot that ended decides: QEMU ended by itself (Deactivated
-    # successfully) after the shutdown began, and systemd killed nothing in it.
+    # successfully) after the shutdown began, and systemd logged no kill of it. That shows QEMU
+    # exited on its own (the domain destroys itself on the guest's poweroff), not that the
+    # guest's filesystems were clean; qemu-img check after it sees only the qcow2 structure.
     local domain=$1 text=$2 scope=${3:-}
     log "--- what libvirt-guests.service's processes logged in the boot that ended:"
     printf '%s\n' "${text:-  (nothing)}"
     [ -n "$text" ] || fail "libvirt-guests logged nothing in the boot that ended: it did not shut $domain down"
-    if grep -qiE 'suspend|managed ?save|saving' <<< "$text"; then
+    local words=${text//"$domain"/}    # the words only: a domain's name may hold "kill" or "save"
+    if grep -qiE 'suspend|managed ?save|saving' <<< "$words"; then
         fail "libvirt-guests saved $domain instead of shutting it down (ON_SHUTDOWN=suspend?): the journal is above"
     fi
-    if grep -qiE 'timed out|timeout|fail|forc|destroy|kill' <<< "$text"; then
+    if grep -qiE 'timed out|timeout|fail|forc|destroy|kill' <<< "$words"; then
         fail "libvirt-guests reported a timeout, a failure or a forced stop: the journal is above"
     fi
     if grep -F "$domain" <<< "$text" | grep -iE 'complete' >/dev/null; then
@@ -1202,7 +1205,7 @@ judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests
     printf '%s\n' "${scope:-  (nothing)}"
     if grep -F "$domain" <<< "$text" | grep -iE 'starting shutdown' >/dev/null \
             && grep -F 'Deactivated successfully' <<< "$scope" >/dev/null \
-            && ! grep -iE 'kill|sigterm|failed' <<< "$scope" >/dev/null; then
+            && ! grep -E 'Killing process|SIGKILL|SIGTERM|Failed with result' <<< "$scope" >/dev/null; then
         log "ok: libvirt-guests began $domain's shutdown and QEMU ended by itself, without a save, a timeout or a kill (no 'complete' line: libvirtd stopped beside libvirt-guests)"
         return 0
     fi

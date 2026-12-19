@@ -153,12 +153,14 @@ or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed
    resume unit and its network namespaces, and its last lines say what it left (ufw's rules
    after the drop-in check, Network mode). After a failure, start again from the snapshot.
 7. Attach the log, `/var/lib/agentbox-host-test/host-test.log`, and the AppArmor evidence,
-   `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md's
-   "Unsupported platforms" changes only after a recorded run has passed.
+   `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md names
+   Ubuntu 26.04 LTS as a Host on the strength of such a recorded run.
 
 The state directory (`--state`, default `/var/lib/agentbox-host-test`) must be an absolute path
 that does not exist yet, or one an earlier run of the script made: the script never changes the
-mode of a directory it did not make. The script runs only as root on Ubuntu 26.04 in a VM, and
+mode of a directory it did not make. It makes it `0711`, so the owner reaches the SSH key and the
+import folder that agentbox, run through sudo, reads with the owner's rights; the files with
+secrets in it are `0600`. The script runs only as root on Ubuntu 26.04 in a VM, and
 changes that VM: never run it on a real Host or laptop.
 
 ## Updating a Host
