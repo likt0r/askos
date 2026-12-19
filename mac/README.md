@@ -12,25 +12,43 @@ its packaging will live, as `deb/` holds Ubuntu's packaging and its whole-Host t
 
 ## Running it
 
-On the rented Mac, over SSH (use `tmux`, so a dropped session does not end it):
+On the rented Mac, over SSH, under `screen` (it comes with macOS; tmux does not), so a
+dropped session does not end the run:
 
 ```
 git clone https://github.com/likt0r/askos && cd askos
-mac/hardware-test.sh
+screen -S hwtest mac/hardware-test.sh
 ```
 
-It runs as a normal admin user and asks for the sudo password once. After the first part
-it prints when to reboot and how to continue:
+If the SSH session drops, log in again and `screen -r hwtest`. Without screen a dropped
+session ends the run (it puts pf back and stops its VMs on the hang-up, but the remaining
+checks are lost).
+
+It runs as a normal admin user and asks for the sudo password at the start of each part; a
+background `sudo -n -v` keeps it valid through the part, so a sudoers setting with
+`timestamp_timeout=0` is refused at the start. While it runs, `caffeinate -i` keeps the Mac
+from idle sleep (stopped for the sleep check).
+
+The first part ends by rebooting the Mac itself, about two minutes after it says so: the
+calendar job of D2 is due within that reboot. When the Mac is back, log in and continue:
 
 ```
-sudo shutdown -r now
-mac/hardware-test.sh --resume --state ~/agentbox-mac-hardware-test
+screen -S hwtest mac/hardware-test.sh --resume --state ~/agentbox-mac-hardware-test
 ```
 
-The sleep/wake check puts the Mac to sleep for about two minutes; it schedules its own wake.
-A whole run is roughly 1.5 to 2 hours (two Fedora boots, the downloads and the checks).
+The second part puts the Mac to sleep for about three minutes, with a wake it schedules
+itself; `pmset sleepnow` returns at once, so the run watches the wall clock for the jump of
+the sleep and only then checks what ran. A whole run is roughly 1.5 to 2 hours (several
+Fedora boots, the downloads and the checks).
 
-Options: `--state DIR` (default `~/agentbox-mac-hardware-test`), `--resume`,
+If the first part ended and `--resume` is never run (the Mac did not come back, or the rent
+ran out), the test LaunchDaemons (`/Library/LaunchDaemons/com.agentbox.hwtest.*.plist`) and
+the test user `agentbox-hwtest` are still there. `mac/hardware-test.sh --cleanup --state
+~/agentbox-mac-hardware-test` removes them, flushes the test's pf anchors and stops what is
+left of its VMs; by hand it is `sudo launchctl bootout system/<label>` and `sudo rm` for
+each plist, and `sudo sysadminctl -deleteUser agentbox-hwtest`.
+
+Options: `--state DIR` (default `~/agentbox-mac-hardware-test`), `--resume`, `--cleanup`,
 `--no-reboot`, `--no-sleep`, `--memory-mib N`, `--help`.
 
 ## What it needs
@@ -41,7 +59,8 @@ Options: `--state DIR` (default `~/agentbox-mac-hardware-test`), `--resume`,
 - [Homebrew](https://brew.sh), and the Xcode command line tools (`xcode-select --install`,
   for `python3`, `ssh`, `scp`, `ssh-keygen`).
 - About 25 GiB free, and an internet connection (the Fedora Cloud image is 0.6 GB, each VM
-  disk 20 GiB sparse, and the throughput check downloads 100 MiB five times).
+  disk 20 GiB sparse, and the throughput check downloads 100 MiB six times, all from the one
+  mirror Fedora's redirect names).
 - Nothing else: the script installs `qemu`, `dnsmasq`, `gnupg` and `vfkit` with Homebrew
   itself, downloads the stock Fedora Cloud image of its architecture (aarch64 on Apple
   silicon, x86_64 on Intel) and checks it against Fedora's signed `CHECKSUM` file, with
@@ -57,9 +76,10 @@ sections), plus `machine.log` for the machine facts, `setup.log` for the image, 
 question's file into a comment of #303; the summary says which ones are answers rather than
 pass/fail.
 
-The script stops only for a missing prerequisite (no Homebrew, no HVF, no sudo). A failed
-check is recorded and the next independent one runs; later checks that a failed prerequisite
-blocks are listed as `SKIPPED` with the reason. Its exit code is 1 when a check failed, 3
+The script stops only for a missing prerequisite (no Homebrew, no HVF, no cached sudo). A
+failed check is recorded and the next independent one runs; later checks that a failed
+prerequisite blocks are listed as `SKIPPED` with the reason. A failure of the setup (a
+Homebrew install) is a `setup` row of the summary. Its exit code is 1 when a check failed, 3
 when checks were left out, 0 otherwise.
 
 ## Where it uses sudo
@@ -67,16 +87,21 @@ when checks were left out, 0 otherwise.
 Only these, and each is put back (see below):
 
 - `pfctl`: to save the Mac's pf state, load the test rules into the anchor
-  `agentbox-hwtest`, and restore the state (`/etc/pf.conf` is never edited: a temporary
-  copy with the anchor reference is loaded instead).
-- `pmset`: to schedule the wake, to sleep, and to read and cancel the scheduled events.
-- `launchctl` (with `sysadminctl`): two test LaunchDaemons (a socket and a calendar job) and
-  the test user `agentbox-hwtest`, removed afterwards.
+  `agentbox-hwtest` (and, for one check, `com.apple/agentbox-hwtest`), and restore the state
+  (`/etc/pf.conf` is never edited: a temporary copy with the anchor references is loaded
+  instead).
+- `pmset`: to schedule the wake, to sleep, and to read and cancel the wake it scheduled.
+- `launchctl` (with `sysadminctl`): the test LaunchDaemons (two socket jobs and two calendar
+  jobs) and the test user `agentbox-hwtest` (with a random password), removed afterwards.
+- `shutdown -r now`: the reboot at the end of the first part.
 - `qemu`: only when macOS's vmnet needs root (it is tried as the user first; Homebrew's
   QEMU lacks Apple's `com.apple.vm.networking` entitlement).
+- `dnsmasq`, and test listeners on port 443: a port below 1024 on one address needs root on
+  macOS (a listener is tried as the user first, and the log says which error it met).
 - `sysctl` (during the build-VM firewall check): `net.inet.ip.forwarding`, saved and set back.
 - `chmod` of the QMP sockets of a root QEMU, so the user's client can talk to it.
 - `tcpdump` for the "traffic pf does not see" check.
+- `sudo -u agentbox-hwtest`: to try whether another user reads a VM's disk (A6).
 
 ## What it changes and what it puts back
 
@@ -85,10 +110,15 @@ Only these, and each is put back (see below):
   anchor is flushed and `/etc/pf.conf` loaded again; if the script had to enable pf, it
   disables it again.
 - **launchd**: the test daemons are unloaded and their plists deleted, and the test user is
-  deleted, at the end (and on interrupt).
+  deleted, at the end (and on interrupt or hang-up). Across the reboot they stay, for the
+  second part; `--cleanup` removes them if it never runs.
 - **VMs**: all test QEMU processes are stopped.
 - **Kept**: the Homebrew packages it installed and the state directory. Delete them yourself
   if you want (`brew uninstall qemu dnsmasq gnupg vfkit`, `rm -rf ~/agentbox-mac-hardware-test`).
 
-It touches only the Mac it runs on: it starts no traffic elsewhere and changes no other
-machine.
+It touches only the Mac it runs on and changes no other machine. Its traffic beyond the Mac
+is downloads from Fedora's mirrors and TLS handshakes with one public address (1.1.1.1);
+a build VM's internet goes through pf's NAT (or vmnet-shared's), and a pf rule drops
+anything with the VMs' private source address before it could reach the provider's LAN.
+Its test listeners are bound to the VMs' network or loopback, or opened only while pf
+rules guard them.
