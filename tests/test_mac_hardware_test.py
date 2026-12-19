@@ -127,7 +127,7 @@ class Driven(unittest.TestCase):
         # sudo -n and sudo -u USER are taken as plain runs as this user
         self.fake("sudo", """\
             while :; do
-                case $1 in -n) shift ;; -u) shift 2 ;; *) break ;; esac
+                case $1 in -n) shift ;; -u) shift 2 ;; -v) exit 0 ;; *) break ;; esac
             done
             exec "$@"
             """)
@@ -427,7 +427,8 @@ class PfLoadTest(Driven):
             pf_load "$STATE/rules"
             """)
         self.assertEqual(r.returncode, 0, r.stderr)
-        calls = open(os.path.join(self.tmp, "pfctl.calls"), encoding="utf-8").read().splitlines()
+        calls = [c for c in open(os.path.join(self.tmp, "pfctl.calls"), encoding="utf-8").read().splitlines()
+                 if " -n " not in " " + c + " "]    # the pfctl -n checks: PfCheckFirstTest
         self.assertTrue(calls[0].startswith("-f ") and calls[0].endswith("pf.conf.test"), calls)
         self.assertTrue(calls[1].startswith("-a agentbox-hwtest -f "), calls)
         test_conf = open(os.path.join(self.tmp, "state", "pf", "pf.conf.test"), encoding="utf-8").read()
@@ -522,6 +523,11 @@ class PauseTest(Driven):
         HAVE_VM1=1; VMSTATE=running
         vm_check() { ok "$2"; }
         vm_ready() { return 0; }
+        CAPS=0
+        vm_capture() {    # the VM's answers in turn: BOOT1 before the Pause, AFTER after the wake
+            CAPS=$((CAPS + 1))
+            if [ $CAPS = 1 ]; then printf -v "$1" '%s' "${BOOT1:-id-1}"; else printf -v "$1" '%s' "${AFTER:-marker=alive boot=id-1}"; fi
+        }
         vm_sudo_of() { :; }
         vm_vmnet_of() { echo 1; }
         vm_args() { ARGS=(); }
@@ -592,6 +598,18 @@ class PauseTest(Driven):
         self.assertEqual(len(launches), 2, calls)
         self.assertNotIn("-incoming", launches[1])
         self.assertIn("HAVE_VM1=0", r.stdout)
+
+    def test_a_cold_boot_in_place_of_the_wake_fails(self):
+        # the RAM's own proof: the same boot id and the marker in /dev/shm, not a file on disk
+        r = self.drive(self.PRELUDE + """\
+            MIGRATE='{"return": {}}'
+            QUERY='{"return": {"status": "completed"}}'
+            : > "$STATE/vms/vm1/ram.save"
+            AFTER='marker= boot=id-2'
+            check_pause
+            """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(self.answers(), r"A4\tFAIL\t.*booted anew")
 
     def test_a_good_wake_keeps_vm1(self):
         r = self.drive(self.PRELUDE + """\
@@ -721,6 +739,226 @@ class CleanupTest(Driven):
         self.assertIn("is started with sudo", log)
         answers = open(os.path.join(self.tmp, "state", "logs", "answers.tsv"), encoding="utf-8").read()
         self.assertIn("C1\tFAIL\tno listener on 127.0.0.1:80/tcp: permission denied, also as root", answers)
+
+
+class NetworkOfTest(Driven):
+    """ifconfig prints the mask as 0xffffff00; route and others as 255.255.255.0."""
+
+    def test_hex_and_dotted_masks(self):
+        r = self.drive("""\
+            net_of 192.168.64.1 0xffffff00
+            net_of 10.1.2.3 0xffff0000
+            net_of 172.16.5.9 255.255.240.0
+            net_of 192.168.64.1 '' || echo NONE
+            """)
+        self.assertEqual(r.stdout.split(), ["192.168.64.0/24", "10.1.0.0/16", "172.16.0.0/20", "NONE"])
+
+
+class PfRulesSyntaxTest(Driven):
+    """What can be told about pf.conf(5) syntax without pfctl: the generated rule files."""
+
+    def rules(self):
+        r = self.drive("""\
+            STATE=$FAKE/state; mkdir -p "$STATE/pf"
+            VIF=bridge100 HADDR=192.168.64.1 VNET=192.168.64.0/24 VMADDR=192.168.64.2
+            LAN_IF=en0 LAN_NET=10.0.0.0/24
+            pf_rules_vm; pf_rules_build; pf_rules_in_local; cp "$STATE/pf/rules-in" "$STATE/pf/rules-in-local"
+            pf_rules_in_network 10.0.0.0/24; pf_rules_boot
+            cat "$STATE"/pf/rules-*
+            """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [l for l in r.stdout.splitlines() if l.strip() and not l.startswith("#")]
+
+    def test_icmp_codes_are_pf_s_names(self):
+        text = "\n".join(self.rules())
+        self.assertNotIn("port-unreach", text)
+        self.assertIn("return-icmp(port-unr)", text)
+
+    def test_the_address_family_comes_after_the_interface(self):
+        # pf.conf(5): action [direction] [log] [quick] [on interface] [af] [proto] hosts
+        for line in self.rules():
+            self.assertNotRegex(line, r"\binet6?\b.*\bon\b", line)
+
+    def test_translation_comes_before_filtering_in_the_build_rules(self):
+        lines = self.rules()
+        nat = [i for i, l in enumerate(lines) if l.startswith("nat ")]
+        self.assertTrue(nat)
+        self.assertIn("nat on en0 inet from 192.168.64.0/24 to any -> (en0)", lines)
+
+    def test_no_rule_has_an_empty_address(self):
+        for line in self.rules():
+            self.assertNotRegex(line, r"\bfrom\s+to\b|\bfrom\s*$|\bto\s+label\b", line)
+
+    def test_the_lan_listener_is_guarded(self):
+        self.assertTrue(any("on en0" in l and "9998" in l and l.startswith("block") for l in self.rules()))
+
+
+class PfCheckFirstTest(Driven):
+    def test_every_rules_file_is_checked_with_pfctl_n_before_it_is_loaded(self):
+        conf = os.path.join(self.tmp, "pf.conf")
+        with open(conf, "w", encoding="utf-8") as f:
+            f.write(MACOS_PF_CONF)
+        self.fake("pfctl", 'printf "%s\\n" "$*" >> "$FAKE/pfctl.calls"\n')
+        r = self.drive(f"""\
+            STATE=$FAKE/state; mkdir -p "$STATE/pf" "$STATE/logs"; LOG_DIR=$STATE/logs
+            : > "$LOG_DIR/answers.tsv"; LOG_FILE=$STATE/log; QID=C1; PF_CONF={conf}
+            echo 'block drop all' > "$STATE/rules"
+            pf_load "$STATE/rules"
+            """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = open(os.path.join(self.tmp, "pfctl.calls"), encoding="utf-8").read().splitlines()
+        self.assertRegex(calls[0], r"^-n -f .*pf\.conf\.test$")
+        self.assertRegex(calls[1], r"^-a agentbox-hwtest -n -f .*rules$")
+        self.assertRegex(calls[2], r"^-f .*pf\.conf\.test$")
+        self.assertRegex(calls[3], r"^-a agentbox-hwtest -f .*rules$")
+
+    def test_a_syntax_error_is_reported_as_one_and_nothing_is_loaded(self):
+        self.fake("pfctl", """\
+            printf "%s\\n" "$*" >> "$FAKE/pfctl.calls"
+            case "$*" in *"-n -f"*rules*) echo 'rules:3: syntax error' >&2; exit 1 ;; esac
+            """)
+        r = self.drive("""\
+            STATE=$FAKE/state; mkdir -p "$STATE/pf" "$STATE/logs"; LOG_DIR=$STATE/logs
+            : > "$LOG_DIR/answers.tsv"; LOG_FILE=$STATE/log; QID=C1; PF_CONF=/dev/null
+            echo 'block drop all' > "$STATE/rules"
+            pf_load "$STATE/rules"; echo "rc=$?"
+            cat "$LOG_DIR/answers.tsv"
+            """)
+        self.assertIn("rc=1", r.stdout)
+        self.assertRegex(r.stdout, r"C1\tFAIL\t.*syntax.*rules:3: syntax error")
+        calls = open(os.path.join(self.tmp, "pfctl.calls"), encoding="utf-8").read()
+        self.assertNotRegex(calls, r"(?m)^-a agentbox-hwtest -f ")
+
+
+class PfBootTest(Driven):
+    """C4: the boot-time LaunchDaemon's script loads the anchor as Agent Box would."""
+
+    def test_the_boot_script_enables_pf_loads_the_anchors_and_records_it(self):
+        self.fake("pfctl", """\
+            printf "%s\\n" "$*" >> "$FAKE/pfctl.calls"
+            case "$1" in -E) echo 'pf enabled'; echo 'Token : 777' ;; esac
+            """)
+        r = self.drive("""\
+            STATE=$FAKE/state; mkdir -p "$STATE/pf" "$STATE/bin"
+            PFCTL=$FAKE/bin/pfctl
+            pf_boot_write
+            sh "$STATE/bin/pf-boot.sh"
+            cat "$STATE/pf/token-boot"; cat "$STATE/pf/boot.record"
+            """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = open(os.path.join(self.tmp, "pfctl.calls"), encoding="utf-8").read().splitlines()
+        self.assertEqual(calls[0], "-E")
+        self.assertTrue(calls[1].startswith("-f ") and calls[1].endswith("pf.conf.test"), calls)
+        self.assertTrue(calls[2].startswith("-a agentbox-hwtest -f "), calls)
+        self.assertTrue(calls[3].startswith("-a com.apple/agentbox-hwtest -f "), calls)
+        self.assertIn("777", r.stdout)
+        self.assertRegex(r.stdout, r"loaded epoch=\d+")
+
+
+class CleanupModeTest(Driven):
+    """--cleanup gives back what a run that never finished left in pf, pmset and launchd."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("pfctl", """\
+            printf "%s\\n" "$*" >> "$FAKE/pfctl.calls"
+            case "$*" in "-s info") echo 'Status: Enabled' ;; esac
+            """)
+        self.fake("pmset", 'printf "%s\\n" "$*" >> "$FAKE/pmset.calls"\n')
+        self.fake("launchctl", 'printf "%s\\n" "$*" >> "$FAKE/launchctl.calls"\n')
+        self.fake("sysadminctl", 'printf "%s\\n" "$*" >> "$FAKE/sysadminctl.calls"\n')
+        self.fake("sysctl", 'printf "%s\\n" "$*" >> "$FAKE/sysctl.calls"; [ "$1" != -n ] || echo 1\n')
+
+    def read(self, name):
+        path = os.path.join(self.tmp, name)
+        return open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+
+    def test_the_token_the_wake_and_the_daemons_are_given_back(self):
+        r = self.drive("""\
+            STATE=$FAKE/state; mkdir -p "$STATE/logs" "$STATE/pf" "$STATE/launchd" "$FAKE/daemons"
+            : > "$STATE/.agentbox-mac-hardware-test"; : > "$STATE/logs/answers.tsv"
+            LAUNCHD_DIR=$FAKE/daemons; : > "$FAKE/daemons/com.agentbox.hwtest.pfboot.plist"
+            printf '4242\\n' > "$STATE/pf/token"; printf '777\\n' > "$STATE/pf/token-boot"
+            printf 'Status: Disabled\\n' > "$STATE/pf/info.original"
+            printf '12/19/26 10:00:00\\n' > "$STATE/wake-scheduled"
+            printf '0\\n' > "$STATE/fwd.original"
+            cleanup_mode
+            """)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        pf = self.read("pfctl.calls")
+        self.assertIn("-X 4242", pf)
+        self.assertIn("-X 777", pf)
+        self.assertIn("-a agentbox-hwtest -F all", pf)
+        self.assertIn("-d", pf.splitlines())      # it was disabled before the run, and is enabled now
+        self.assertIn("schedule cancel wake 12/19/26 10:00:00", self.read("pmset.calls"))
+        self.assertIn("bootout system/com.agentbox.hwtest.pfboot", self.read("launchctl.calls"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "pf", "token")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "wake-scheduled")))
+        # forwarding was 0 before the run and is 1 now: set back
+        self.assertIn("-w net.inet.ip.forwarding=0", self.read("sysctl.calls"))
+
+    def test_the_test_user_is_deleted_keeping_its_home(self):
+        # its home is /var/empty: without -keepHome sysadminctl would delete that
+        self.fake("id", 'exit 0\n')
+        r = self.drive("""\
+            STATE=$FAKE/state; mkdir -p "$STATE/logs" "$STATE/launchd"; LOG_FILE=$STATE/log
+            : > "$STATE/launchd/user-created"
+            launchd_cleanup
+            """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-deleteUser agentbox-hwtest -keepHome", self.read("sysadminctl.calls"))
+
+
+class SignalTest(Driven):
+    def setUp(self):
+        super().setUp()
+        self.fake("launchctl", 'printf "%s\\n" "$*" >> "$FAKE/launchctl.calls"\n')
+        self.fake("pfctl", ":\n")
+
+    PRELUDE = """\
+        STATE=$FAKE/state; mkdir -p "$STATE/logs" "$STATE/launchd" "$FAKE/daemons"; LOG_DIR=$STATE/logs
+        : > "$LOG_DIR/answers.tsv"; LOG_FILE=$STATE/log; LAUNCHD_DIR=$FAKE/daemons
+        echo com.agentbox.hwtest.reboot > "$STATE/launchd/labels"
+        LAUNCHD_KEEP=1; phase_set after-reboot
+        """
+
+    def calls(self):
+        path = os.path.join(self.tmp, "launchctl.calls")
+        return open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+
+    def test_a_signal_before_the_reboot_removes_the_daemons(self):
+        r = self.drive(self.PRELUDE + "on_signal 130\n")
+        self.assertEqual(r.returncode, 130)
+        self.assertIn("bootout system/com.agentbox.hwtest.reboot", self.calls())
+        self.assertEqual(open(os.path.join(self.tmp, "state", "phase")).read().strip(), "interrupted")
+
+    def test_a_signal_once_the_reboot_is_asked_for_keeps_them(self):
+        # shutdown's own SIGTERM must not undo the handoff to the second part
+        r = self.drive(self.PRELUDE + ': > "$STATE/reboot-requested"\non_signal 143\n')
+        self.assertEqual(r.returncode, 143)
+        self.assertNotIn("bootout", self.calls())
+
+
+class SmallChecksTest(Driven):
+    def test_validsig_must_name_the_pinned_key(self):
+        r = self.drive("""\
+            printf '[GNUPG:] GOODSIG 1234 Fedora\\n[GNUPG:] VALIDSIG AAAA 2026-01-01 0 4 0 1 10 01 BBBB\\n' > "$FAKE/s"
+            validsig_ok "$FAKE/s" BBBB && echo PRIMARY
+            validsig_ok "$FAKE/s" AAAA && echo SIGNING
+            validsig_ok "$FAKE/s" CCCC || echo OTHER
+            printf '[GNUPG:] GOODSIG 1234 x\\n' > "$FAKE/t"
+            validsig_ok "$FAKE/t" BBBB || echo NOVALIDSIG
+            """)
+        self.assertEqual(r.stdout.split(), ["PRIMARY", "SIGNING", "OTHER", "NOVALIDSIG"])
+
+    def test_filevault_on_blocks_the_self_reboot(self):
+        self.fake("fdesetup", 'echo "FileVault is ${FV:-Off}."\n')
+        r = self.drive("""\
+            export FV=On; filevault_blocks_reboot && echo BLOCKS
+            NO_REBOOT=1; filevault_blocks_reboot || echo FINE-NO-REBOOT
+            export FV=Off; NO_REBOOT=0; filevault_blocks_reboot || echo FINE-OFF
+            """)
+        self.assertEqual(r.stdout.split(), ["BLOCKS", "FINE-NO-REBOOT", "FINE-OFF"])
 
 
 class PrereqTest(Driven):

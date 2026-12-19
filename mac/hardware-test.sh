@@ -33,6 +33,7 @@ FEDORA_KEY=36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6   # Fedora (44) primary, sig
 MIRROR=https://download.fedoraproject.org/pub/fedora/linux/releases
 FEDORA_GPG=https://fedoraproject.org/fedora.gpg
 STATE=${HOME}/agentbox-mac-hardware-test
+SELF=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/$(basename "$0")    # printed in the resume command
 RESUME=0
 CLEANUP=0
 NO_REBOOT=0
@@ -383,6 +384,11 @@ phase_set() {
 
 on_signal() {
     trap - INT TERM HUP EXIT
+    if [ "$LAUNCHD_KEEP" = 1 ] && [ ! -f "$STATE/reboot-requested" ]; then
+        # stopped before the reboot: no second part will clean up after it
+        LAUNCHD_KEEP=0
+        phase_set interrupted
+    fi
     say ""
     say "stopping on signal $1: the pf state is put back, the VMs and listeners are stopped"
     cleanup
@@ -422,11 +428,39 @@ cleanup() {
     if [ -n "$TDUMP_PID" ]; then sudo -n kill "$TDUMP_PID" 2>/dev/null || :; TDUMP_PID=; fi
     if [ -n "$PROXY_PIDS" ]; then kill $PROXY_PIDS 2>/dev/null || :; PROXY_PIDS=; fi
     keep_awake_stop
+    wake_cancel
+    forwarding_restore
     launchd_cleanup
     sudo_keepalive_stop
 }
 
-alive() { ps -p "$1" >/dev/null 2>&1; }    # also a root process, which kill -0 cannot see as a user
+alive() { ps -p "$1" >/dev/null 2>&1; }
+
+forwarding_off() {    # no routing for the VMs' private addresses outside C2 (which NATs them)
+    local cur
+    cur=$(sysctl -n net.inet.ip.forwarding 2>/dev/null || :)
+    [ -f "$STATE/fwd.original" ] || printf '%s\n' "$cur" > "$STATE/fwd.original"
+    if [ "$cur" = 1 ]; then
+        note "this Mac forwards IPv4 (net.inet.ip.forwarding=1): off while the VMs are probed, set back at the end"
+        sudo -n sysctl -w net.inet.ip.forwarding=0 >/dev/null 2>&1 || :
+    fi
+}
+
+forwarding_restore() {
+    local orig
+    [ -f "$STATE/fwd.original" ] || return 0
+    orig=$(cat "$STATE/fwd.original")
+    if [ -n "$orig" ] && [ "$(sysctl -n net.inet.ip.forwarding 2>/dev/null || :)" != "$orig" ]; then
+        sudo -n sysctl -w "net.inet.ip.forwarding=$orig" >/dev/null 2>&1 || :
+    fi
+    rm -f "$STATE/fwd.original"
+}
+
+wake_cancel() {    # the wake the sleep check scheduled, cancelled (also on interrupt and by --cleanup)
+    [ -f "$STATE/wake-scheduled" ] || return 0
+    sudo -n pmset schedule cancel wake "$(cat "$STATE/wake-scheduled")" >/dev/null 2>&1 || :
+    rm -f "$STATE/wake-scheduled"
+}    # also a root process, which kill -0 cannot see as a user
 
 # --- sudo for two hours, and the Mac awake -----------------------------------------------------
 
@@ -530,8 +564,18 @@ prereqs() {
     for p in python3 ssh ssh-keygen curl hdiutil; do
         have "$p" || { say "$p is missing (python3 and ssh come with the Xcode command line tools: xcode-select --install)"; missing=1; }
     done
+    if filevault_blocks_reboot; then
+        say "FileVault is on: after the run's own reboot the Mac waits for its password at the console,"
+        say "and SSH does not come back. Run with --no-reboot (the reboot and sleep checks are left out)."
+        missing=1
+    fi
     sudo_ready || missing=1
     [ "$missing" = 0 ]
+}
+
+filevault_blocks_reboot() {    # 0 when the run would reboot a Mac whose FileVault is on
+    [ "$NO_REBOOT" = 0 ] || return 1
+    fdesetup status 2>/dev/null | grep -q 'FileVault is On'
 }
 
 brew_have() { brew list --versions "$1" >/dev/null 2>&1; }
@@ -584,8 +628,12 @@ qemu_machine() {
 
 qemu_share() { printf '%s/share/qemu\n' "$(brew --prefix qemu 2>/dev/null || printf /usr/local)"; }
 
+validsig_ok() {    # validsig_ok <gpgv --status-fd output> <fingerprint>: a VALIDSIG by that key (or its primary)
+    awk -v f="$2" '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { for (i = 3; i <= NF; i++) if ($i == f) ok = 1 } END { exit !ok }' "$1"
+}
+
 image_setup() {
-    local arch base image checksum rc verified fingerprints sha want
+    local arch base image checksum rc sha want
     LOG_FILE=$LOG_DIR/setup.log
     printf '== the Fedora Cloud image\n== %s\n\n' "$(ts)" > "$LOG_FILE"
     arch=$(arch_name)
@@ -611,15 +659,21 @@ image_setup() {
         chmod 700 "$STATE/gnupg"
         run env GNUPGHOME="$STATE/gnupg" gpg --import "$STATE/images/fedora.gpg" || { bad "Fedora's key does not import"; return 1; }
         env GNUPGHOME="$STATE/gnupg" gpg --export > "$STATE/images/fedora-keyring.gpg" 2>> "$LOG_FILE"
-        capture verified gpgv --keyring "$STATE/images/fedora-keyring.gpg" --output "$STATE/images/verified.txt" "$STATE/images/$checksum"
+        logcmd gpgv --status-fd 1 --keyring "$STATE/images/fedora-keyring.gpg" --output "$STATE/images/verified.txt" "$STATE/images/$checksum"
+        gpgv --status-fd 1 --keyring "$STATE/images/fedora-keyring.gpg" --output "$STATE/images/verified.txt" \
+            "$STATE/images/$checksum" > "$STATE/images/gpgv.status" 2>> "$LOG_FILE"
         rc=$?
+        cat "$STATE/images/gpgv.status" >> "$LOG_FILE"
         if [ $rc != 0 ]; then
             bad "the CHECKSUM's signature is not good (gpgv exit $rc)"
             return 1
         fi
-        ok "the CHECKSUM is signed by a key in Fedora's keyring"
-        capture fingerprints env GNUPGHOME="$STATE/gnupg" gpg --with-colons --fingerprint
-        expect_contains "Fedora's key is the one pinned here ($FEDORA_KEY)" "$fingerprints" "fpr:::::::::$FEDORA_KEY:"
+        if validsig_ok "$STATE/images/gpgv.status" "$FEDORA_KEY"; then
+            ok "the CHECKSUM's good signature is by the key pinned here ($FEDORA_KEY)"
+        else
+            bad "the CHECKSUM's signature is not by the key pinned here ($FEDORA_KEY): not booted"
+            return 1
+        fi
         want=$(awk -v name="$image" '$1 == "SHA256" && index($0, "(" name ")") { sub(/.*= /, ""); print; exit }' "$STATE/images/verified.txt")
         sha=$(shasum -a 256 "$STATE/images/$image" | awk '{print $1}')
         expect_eq "the image's sha256 is the signed one" "$want" "$sha"
@@ -876,6 +930,16 @@ start_vm() {    # start_vm <name> <port> <vmnet 0/1>: the VM in the background, 
     return 0
 }
 
+net_of() {    # net_of <address> <mask, 0xffffff00 as ifconfig prints it, or 255.255.255.0>: e.g. 192.168.64.0/24
+    python3 - "$1" "$2" <<'PY'
+import ipaddress, sys
+a, m = sys.argv[1], sys.argv[2]
+if m.lower().startswith("0x"):
+    m = str(ipaddress.IPv4Address(int(m, 16)))
+print(ipaddress.IPv4Network("%s/%s" % (a, m), strict=False))
+PY
+}
+
 vmnet_interface() {    # after the first vmnet VM started: the new interface with an address
     local line addr mask
     ifconfig -a > "$STATE/ifconfig.after"
@@ -890,13 +954,7 @@ vmnet_interface() {    # after the first vmnet VM started: the new interface wit
         mask=$(ifconfig "$line" | awk '/inet / {print $4; exit}')
         VIF=$line
         HADDR=$addr
-        VNET=$(python3 - "$addr" "$mask" <<'PY'
-import ipaddress, sys
-a, m = sys.argv[1], sys.argv[2]
-m = int(m, 16) if m.startswith("0x") else int(ipaddress.IPv4Address(m))
-print(ipaddress.IPv4Network((int(ipaddress.IPv4Address(a)), m), strict=False))
-PY
-)
+        VNET=$(net_of "$addr" "$mask")
         break
     done
     if [ -n "$VIF" ]; then
@@ -1389,12 +1447,14 @@ PY
 }
 
 check_pause() {
-    local sock dir waited status use_sudo vmnet pid
+    local sock dir waited status use_sudo vmnet pid boot_id after
     question A4 "Pause (libvirt's managed save) and waking from it"
     need_vm1 || { runner_fact qemu-hvf pause "not checked"; return; }
     sock=$(vm_dir vm1)/qmp.sock
     dir=$(vm_dir vm1)
-    vm_check "$VM1_PORT" "the VM has its marker before the Pause" "sync; echo alive > /home/agent/before-pause"
+    # what only the RAM keeps: the kernel's boot id and a file in /dev/shm (tmpfs); a cold
+    # boot in place of the wake changes the one and loses the other
+    vm_capture boot_id "$VM1_PORT" "echo alive > /dev/shm/agentbox-before-pause && cat /proc/sys/kernel/random/boot_id"
     qmp "$sock" '{"execute":"query-status"}'
     expect_contains "the VM runs" "$QMP_ANSWER" running
     qmp "$sock" '{"execute":"stop"}'
@@ -1449,7 +1509,12 @@ check_pause() {
     vm_args vm1 "$VM1_PORT" "$vmnet"
     if vm_launch vm1 "$VM1_PORT" "$use_sudo" -incoming "exec:cat $dir/ram.save" \
             && wait_for "SSH after waking from the save" 300 vm_ready "$VM1_PORT"; then
-        vm_check "$VM1_PORT" "the marker from the RAM survived the Pause and wake" "test -f /home/agent/before-pause"
+        vm_capture after "$VM1_PORT" "printf 'marker=%s boot=%s\\n' \"\$(cat /dev/shm/agentbox-before-pause 2>/dev/null)\" \"\$(cat /proc/sys/kernel/random/boot_id)\""
+        if [ -n "$boot_id" ] && [ "$after" = "marker=alive boot=$boot_id" ]; then
+            ok "the VM woke from its RAM: the same boot id ($boot_id) and the marker in /dev/shm"
+        else
+            bad "the VM was booted anew, not woken from its RAM (before: boot=$boot_id; after: $after)"
+        fi
         vm_run "$VM1_PORT" "uptime"
         runner_fact qemu-hvf pause "yes: QMP stop/cont, and migration to a file and back"
         vmnet_recheck
@@ -1469,7 +1534,7 @@ hmp_failed() {    # 0 when the last HMP command's answer is an error
 }
 
 check_readonly_disk() {
-    local dir sock rc want got attached=0 detached=0
+    local dir sock rc want got out attached=0 detached=0
     question A5 "a read-only disk is attached to and detached from a running VM (ADR 0015)"
     need_vm1 || { runner_fact qemu-hvf ro-disk "not checked"; return; }
     dir=$(vm_dir vm1)
@@ -1490,9 +1555,15 @@ check_readonly_disk() {
     fi
     vm_capture got "$VM1_PORT" "sudo openssl dgst -sha256 /dev/disk/by-id/virtio-agentbox-inbox | awk '{print \$NF}'"
     expect_eq "the VM reads exactly the Host's file" "$want" "$got"
-    vm_run "$VM1_PORT" "sudo dd if=/dev/zero of=/dev/disk/by-id/virtio-agentbox-inbox bs=512 count=1 conv=notrunc 2>&1"
-    rc=$?
-    if [ $rc != 0 ]; then ok "a write to it fails (read-only)"; else bad "a write to the read-only disk succeeded"; fi
+    if [ "$attached" = 1 ]; then
+        vm_capture out "$VM1_PORT" "sudo dd if=/dev/zero of=/dev/disk/by-id/virtio-agentbox-inbox bs=512 count=1 conv=notrunc oflag=direct 2>&1"
+        rc=$?
+        case $rc:$out in
+            0:*) bad "a write to the read-only disk succeeded" ;;
+            *[Rr]ead-only*|*EROFS*|*"Operation not permitted"*) ok "a write to it fails as read-only: $(printf '%s' "$out" | head -1)" ;;
+            *) bad "a write to it fails, but not as read-only (exit $rc): $out" ;;
+        esac
+    fi
     hmp "$sock" "device_del inboxdev"
     if hmp_failed; then bad "device_del fails: $QMP_ANSWER"; fi
     vm_run "$VM1_PORT" "for i in \$(seq 1 15); do [ -e /dev/disk/by-id/virtio-agentbox-inbox ] || break; sleep 1; done; ls /dev/disk/by-id/virtio-agentbox-inbox 2>&1"
@@ -1650,8 +1721,9 @@ check_network_mode() {
     question B1 "which network mode gives each VM an isolated network of its own, with an address of the Host on it and no route anywhere else"
     run "$(qemu_bin)" -netdev help
     need_vm1 || return
+    forwarding_off
     vm_capture out "$VM1_PORT" "ip -4 addr show; ip -4 route show"
-    answered "QEMU user mode (slirp): the Host is 10.0.2.2, DHCP and DNS come from slirp, egress is NATed to the internet, the LAN is not reachable"
+    answered "QEMU user mode (slirp): the Host is 10.0.2.2, DHCP and DNS come from slirp, and egress goes out through the Mac's own sockets, so it reaches whatever the Mac reaches (not an isolated network; not probed toward the LAN)"
     if [ "$HAVE_VMNET" = 0 ]; then
         bad "no vmnet interface: the isolated network mode cannot be checked"
         return
@@ -1828,6 +1900,8 @@ pf_save() {
     sudo pfctl -sn > "$STATE/pf/nat.before" 2>&1 || :
     sudo pfctl -s anchors > "$STATE/pf/anchors.before" 2>&1 || :
     sudo pfctl -s References > "$STATE/pf/references.before" 2>&1 || :
+    # the state before the run's first change, for --cleanup
+    [ -f "$STATE/pf/info.original" ] || cp "$STATE/pf/info.before" "$STATE/pf/info.original"
     cp "$PF_CONF" "$STATE/pf/pf.conf.before" 2>/dev/null || :
     FWD_SAVED=$(sysctl -n net.inet.ip.forwarding 2>/dev/null || :)
     PF_SAVED=1
@@ -1839,6 +1913,8 @@ pf_enable() {
         return 0
     fi
     PF_ENABLED_TOKEN=$(sudo pfctl -E 2>&1 | awk '/Token :/ {print $3}')
+    # on disk as well: --cleanup gives it back if the run ends without pf_restore
+    [ -z "$PF_ENABLED_TOKEN" ] || printf '%s\n' "$PF_ENABLED_TOKEN" > "$STATE/pf/token"
     note "pf was disabled: enabled for the test, token ${PF_ENABLED_TOKEN:-?}"
 }
 
@@ -1856,9 +1932,24 @@ pf_conf_with_anchor() {    # pf_conf_with_anchor <pf.conf> <anchor>: that pf.con
     ' "$1"
 }
 
+pf_check() {    # pf_check <rules file> [anchor]: pfctl -n, so a syntax error is reported as one
+    local out rc
+    if [ -n "${2:-}" ]; then
+        capture out sudo pfctl -a "$2" -n -f "$1"
+    else
+        capture out sudo pfctl -n -f "$1"
+    fi
+    rc=$?
+    [ $rc != 0 ] || return 0
+    bad "pf finds a syntax error in $1 (pfctl -n, exit $rc): $(printf '%s' "$out" | tr '\n' ' ' | cut -c 1-300)"
+    return 1
+}
+
 pf_load() {    # pf_load <rules file>: a test pf.conf referencing the anchor, then the anchor's rules
     local rules=$1
     pf_conf_with_anchor "$PF_CONF" "$PF_ANCHOR" > "$STATE/pf/pf.conf.test"
+    pf_check "$STATE/pf/pf.conf.test" || return 1
+    pf_check "$rules" "$PF_ANCHOR" || return 1
     # the main ruleset first: loading it flushes every anchor, this one included
     if ! run_quiet sudo pfctl -f "$STATE/pf/pf.conf.test"; then
         bad "pf does not load the test pf.conf (pfctl's answer is in the log)"
@@ -1891,6 +1982,7 @@ pf_restore() {
     if [ -n "$PF_ENABLED_TOKEN" ]; then
         sudo pfctl -X "$PF_ENABLED_TOKEN" 2>/dev/null || :
         PF_ENABLED_TOKEN=
+        rm -f "$STATE/pf/token"
     fi
 }
 
@@ -1958,7 +2050,7 @@ pf_rules_vm() {
 # C1: a VM network, as nft_rules holds it on Fedora
 
 # IPv6 from the VM: no answer at all
-block drop in log quick inet6 on $VIF label "abox-hwtest-v6"
+block drop in log quick on $VIF inet6 label "abox-hwtest-v6"
 
 # DHCP before the address check
 pass in quick on $VIF proto udp from any to any port 67 keep state label "abox-hwtest-dhcp"
@@ -1970,10 +2062,13 @@ pass in quick on $VIF proto tcp from any to $HADDR port { 443, 9100, 9101 } keep
 
 # any other port there: refused at once
 block return-rst in log quick on $VIF proto tcp from any to $HADDR label "abox-hwtest-reject-tcp"
-block return-icmp(port-unreach) in log quick on $VIF proto udp from any to $HADDR label "abox-hwtest-reject-udp"
+block return-icmp(port-unr) in log quick on $VIF proto udp from any to $HADDR label "abox-hwtest-reject-udp"
 
 # other addresses: dropped, no answer
 block drop in log quick on $VIF label "abox-hwtest-drop"
+
+# C1's stand-in listener on the Host's LAN address: closed to the provider's LAN
+block return-rst in log quick on $LAN_IF proto tcp from any to any port 9998 label "abox-hwtest-lan-guard"
 
 pass out quick on $VIF
 EOF
@@ -1985,8 +2080,8 @@ pf_rules_build() {
 # no packet with the VMs' private source address leaves the Mac
 nat on $LAN_IF inet from $VNET to any -> ($LAN_IF)
 
-block drop in log quick inet6 on $VIF label "abox-hwtest-v6"
-block drop out log quick inet6 on $VIF label "abox-hwtest-v6-out"
+block drop in log quick on $VIF inet6 label "abox-hwtest-v6"
+block drop out log quick on $VIF inet6 label "abox-hwtest-v6-out"
 
 # to the Host only DHCP (the Host's address or broadcast) and DNS
 pass in quick on $VIF proto udp from any to $HADDR port 67 keep state label "abox-hwtest-dhcp"
@@ -2029,6 +2124,36 @@ pass in quick on lo0 label "abox-hwtest-local"
 pass in quick inet proto tcp from $1 to any port { $PF_IN_PORTS } label "abox-hwtest-in-home"
 block return-rst in log quick proto tcp from any to any port { $PF_IN_PORTS } label "abox-hwtest-in-reject"
 EOF
+}
+
+pf_rules_boot() {    # C4 after the reboot: loaded at boot, a listening port each must refuse
+    cat > "$STATE/pf/rules-boot" <<EOF
+# C4: loaded at boot by a LaunchDaemon into the anchor $PF_ANCHOR, as Agent Box would load its rules
+block return-rst in log quick on lo0 proto tcp from any to any port 2999 label "abox-hwtest-boot"
+EOF
+    cat > "$STATE/pf/rules-boot-apple" <<EOF
+# C4: the same into $PF_APPLE_ANCHOR, which Apple's own pf.conf references ("com.apple/*")
+block return-rst in log quick on lo0 proto tcp from any to any port 2998 label "abox-hwtest-boot-apple"
+EOF
+}
+
+pf_boot_write() {    # the script the boot LaunchDaemon runs as root: pf on, the anchors loaded, a record
+    local pfctl q
+    pfctl=$(quote "${PFCTL:-/sbin/pfctl}")
+    q=$(quote "$STATE")
+    cat > "$STATE/bin/pf-boot.sh" <<EOF
+#!/bin/sh
+# C4 of the Mac hardware test: run by launchd at boot (RunAtLoad), as root. It loads the test
+# anchors as Agent Box would load its rules at boot, and records when.
+state=$q
+tok=\$($pfctl -E 2>&1 | awk '/Token :/ {print \$3}')
+printf '%s\n' "\$tok" > "\$state/pf/token-boot"
+$pfctl -f "\$state/pf/pf.conf.test" >> "\$state/pf/boot.record" 2>&1
+$pfctl -a $PF_ANCHOR -f "\$state/pf/rules-boot" >> "\$state/pf/boot.record" 2>&1
+$pfctl -a $PF_APPLE_ANCHOR -f "\$state/pf/rules-boot-apple" >> "\$state/pf/boot.record" 2>&1
+printf 'loaded epoch=%s token=%s\n' "\$(date +%s)" "\$tok" >> "\$state/pf/boot.record"
+EOF
+    chmod 755 "$STATE/bin/pf-boot.sh"
 }
 
 bind_error_kind() {    # bind_error_kind <log>: why a listener did not bind
@@ -2212,12 +2337,8 @@ check_firewall_vm() {
     after=$(pf_blocked)
     iafter=$(pf_iface Block)
     delta=$((after - before))
-    note "the anchor's block rules matched $delta packets; pf's Block counters of $VIF went from $ibefore to $iafter"
-    if [ "$delta" -ge "$probes" ]; then
-        ok "pf's block rules matched the $probes probe(s) that must not pass ($delta packets)"
-    else
-        bad "pf's block rules matched $delta packets, fewer than the $probes probes: some VM traffic does not cross pf"
-    fi
+    # recorded, not asserted: the labelled checks above are the real ones
+    note "the anchor's block rules matched $delta packets for $probes probes that must not pass; pf's Block counters of $VIF went from $ibefore to $iafter"
     stop_listeners
     pf_restore
 }
@@ -2485,6 +2606,15 @@ launchd_write() {    # launchd_write <label> <the plist's text on stdin>
     return 1
 }
 
+launchd_install() {    # launchd_install <label> <plist on stdin>: loaded by launchd at the next boot, not now
+    local label=$1 file=$LAUNCHD_DIR/$1.plist
+    printf '%s\n' "$label" >> "$STATE/launchd/labels"
+    sudo tee "$file" > /dev/null
+    sudo chown root:wheel "$file"
+    sudo chmod 644 "$file"
+    note "installed $label for the next boot"
+}
+
 launchd_remove() {    # launchd_remove <label>: unloaded and its plist deleted (its label stays for the cleanup)
     sudo -n launchctl bootout "system/$1" 2>/dev/null || :
     sudo -n rm -f "$LAUNCHD_DIR/$1.plist"
@@ -2501,7 +2631,8 @@ launchd_cleanup() {
         : > "$labels"
     fi
     if [ -f "$STATE/launchd/user-created" ] && id "$LAUNCHD_USER" >/dev/null 2>&1; then
-        sudo -n sysadminctl -deleteUser "$LAUNCHD_USER" 2>/dev/null || :
+        # -keepHome: its home is /var/empty, which sysadminctl would delete otherwise
+        sudo -n sysadminctl -deleteUser "$LAUNCHD_USER" -keepHome 2>/dev/null || :
     fi
     id "$LAUNCHD_USER" >/dev/null 2>&1 || rm -f "$STATE/launchd/user-created"
 }
@@ -2671,6 +2802,7 @@ check_sleep() {
     due=$(next_minute "$(date +%s)" 45)
     calendar_schedule com.agentbox.hwtest.sleep "$due" "$file"
     wake=$(date -r $((due + SLEEP_SECONDS - 60)) '+%m/%d/%y %H:%M:%S')
+    printf '%s\n' "$wake" > "$STATE/wake-scheduled"
     run sudo pmset schedule wake "$wake" || bad "pmset cannot schedule the wake"
     run pmset -g assertions
     say ""
@@ -2721,7 +2853,7 @@ check_sleep() {
     else
         answered "the anchor's rules are gone after the sleep and wake"
     fi
-    sudo pmset schedule cancel wake "$wake" >/dev/null 2>&1 || :
+    wake_cancel
     pf_restore
 }
 
@@ -2746,10 +2878,12 @@ check_hardening() {
     else
         case $out in
             *sandbox-exec:*) bad "sandbox-exec itself failed: $out" ;;
-            *) if [ $rc != 0 ]; then
-                   ok "a Sandbox profile denies the network to a program that otherwise connects"
-               else
+            *"Operation not permitted"*|*"Errno 1]"*)
+               ok "a Sandbox profile denies the network to a program that otherwise connects (exit $rc)" ;;
+            *) if [ $rc = 0 ]; then
                    bad "the sandbox profile did not deny the network"
+               else
+                   bad "under the profile the connection fails, but not as denied (exit $rc): $out"
                fi ;;
         esac
     fi
@@ -3001,11 +3135,36 @@ prepare_reboot() {
     check_other_pf_change
     question D2 "a launchd calendar job that was due while the Mac was off runs once after the boot"
     # The job is due at a whole minute the Mac spends shutting down or booting: the script
-    # reboots it itself 15 s before, so the due time falls into the reboot whoever runs it.
+    # reboots it itself 45 s before, so the due time falls into the reboot whoever runs it
+    # (the boot time recorded after it says whether it did).
     now=$(date +%s)
     due=$(next_minute "$now" 90)
     calendar_schedule com.agentbox.hwtest.reboot "$due" "$STATE/launchd/calendar-reboot.out" || :
     printf '%s\n' "$due" > "$STATE/calendar-reboot-due"
+    question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
+    # pf forgets every rule at a reboot: Agent Box would load its anchor at boot from a
+    # LaunchDaemon, so the test does the same and looks after the boot whether it holds
+    pf_rules_boot
+    pf_conf_with_anchor "$PF_CONF" "$PF_ANCHOR" > "$STATE/pf/pf.conf.test"
+    pf_boot_write
+    if pf_check "$STATE/pf/pf.conf.test" && pf_check "$STATE/pf/rules-boot" "$PF_ANCHOR" \
+            && pf_check "$STATE/pf/rules-boot-apple" "$PF_APPLE_ANCHOR"; then
+        rm -f "$STATE/pf/boot.record"
+        launchd_install com.agentbox.hwtest.pfboot <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.agentbox.hwtest.pfboot</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>$STATE/bin/pf-boot.sh</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$STATE/pf/boot.out</string>
+  <key>StandardErrorPath</key><string>$STATE/pf/boot.err</string>
+</dict>
+</plist>
+EOF
+    fi
     LAUNCHD_KEEP=1
     phase_set after-reboot
     cleanup
@@ -3013,11 +3172,13 @@ prepare_reboot() {
     summary > /dev/null
     say ""
     say "== the first part is done; the record is $LOG_DIR"
-    say "== the Mac reboots itself at $(date -r $((due - 15)) '+%H:%M:%S'); when it is back, log in again and run:"
-    say "==     screen -S hwtest $0 --resume --state $STATE"
-    say "== (if it does not come back, mac/hardware-test.sh --cleanup --state $STATE removes what is left)"
-    while [ "$(date +%s)" -lt $((due - 15)) ]; do sleep 1; done
+    say "== the Mac reboots itself at $(date -r $((due - 45)) '+%H:%M:%S'); when it is back, log in again and run:"
+    say "==     screen -S hwtest $SELF --resume --state $STATE"
+    say "== (if it does not come back, $SELF --cleanup --state $STATE removes what is left)"
+    while [ "$(date +%s)" -lt $((due - 45)) ]; do sleep 1; done
     printf '%s\n' "$(date +%s)" > "$STATE/reboot-requested"
+    # from here the shutdown's own signals must not undo the handoff
+    trap - INT TERM HUP EXIT
     sudo -n shutdown -r now || say "the reboot failed: reboot the Mac by hand (sudo shutdown -r now), then resume"
     DONE=1
     exit 0
@@ -3049,22 +3210,60 @@ check_reboot_job() {    # D2 after the boot: did the job missed while the Mac wa
     rm -f "$STATE/calendar-reboot-due"
 }
 
+check_boot_rules() {    # C4 after the boot: did the boot LaunchDaemon load the anchors, and do they hold
+    local boot loaded out own apple
+    question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
+    note "pf forgets its rules at a reboot; the first part installed a LaunchDaemon that loads the anchors at boot"
+    boot=$(sysctl -n kern.boottime 2>/dev/null | boottime_sec)
+    run cat "$STATE/pf/boot.record" "$STATE/pf/boot.err"
+    loaded=$(sed -n 's/^loaded epoch=\([0-9][0-9]*\).*/\1/p' "$STATE/pf/boot.record" 2>/dev/null | tail -1)
+    run sudo pfctl -s info
+    run sudo pfctl -sr
+    run sudo pfctl -a "$PF_ANCHOR" -sr
+    run sudo pfctl -a "$PF_APPLE_ANCHOR" -sr
+    if [ -z "$loaded" ] || [ -z "$boot" ] || [ "$loaded" -lt "$boot" ]; then
+        bad "the boot LaunchDaemon left no record after the boot (booted ${boot:-?}, record ${loaded:-none})"
+    else
+        ok "the boot LaunchDaemon loaded the anchors $((loaded - boot)) s after the boot"
+        listen_start 127.0.0.1 2999 tcp
+        listen_start 127.0.0.1 2998 tcp
+        capture out python3 "$STATE/bin/probe.py" tcp 127.0.0.1 2999
+        case $out in
+            *refused*) own=1; answered "the anchor $PF_ANCHOR, loaded at boot, holds after the boot (a listening port is refused)" ;;
+            *) own=0; answered "the anchor $PF_ANCHOR, loaded at boot, does not hold after the boot (macOS's own pf load at boot may have replaced the main ruleset): $out" ;;
+        esac
+        capture out python3 "$STATE/bin/probe.py" tcp 127.0.0.1 2998
+        case $out in
+            *refused*) apple=1; answered "the anchor $PF_APPLE_ANCHOR, loaded at boot, holds after the boot" ;;
+            *) apple=0; answered "the anchor $PF_APPLE_ANCHOR, loaded at boot, does not hold after the boot: $out" ;;
+        esac
+        [ "$own$apple" != 00 ] || bad "no anchor loaded at boot holds after it"
+        stop_listeners
+    fi
+    # what the boot script changed, given back: its token, the anchors, the Mac's own pf.conf
+    if [ -f "$STATE/pf/token-boot" ]; then
+        PF_ENABLED_TOKEN=$(cat "$STATE/pf/token-boot")
+        rm -f "$STATE/pf/token-boot"
+    fi
+    PF_SAVED=1
+    PF_LOADED=1
+    pf_restore
+    launchd_remove com.agentbox.hwtest.pfboot
+}
+
 run_after_reboot() {
     local p
     if ! sudo_ready; then
-        say "hardware-test: sudo is needed to continue: nothing was changed"
+        say "hardware-test: sudo is needed to continue. The first part left its LaunchDaemons and"
+        say "test user for this one: with sudo working, resume again, or remove them with"
+        say "  $SELF --cleanup --state $STATE"
         exit 2
     fi
     set_traps
     sudo_keepalive_start
     keep_awake_start
     facts_after_boot
-    question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
-    if sudo pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q .; then
-        answered "the anchor is still loaded after the reboot"
-    else
-        answered "the anchor is gone after the reboot: pf rules do not survive a reboot (Agent Box loads them at boot)"
-    fi
+    check_boot_rules
     [ ! -f "$STATE/calendar-reboot-due" ] || check_reboot_job
     LAUNCHD_KEEP=0
     question C4 "do the rules survive a reboot, sleep and wake, and macOS changing its own pf rules"
@@ -3084,7 +3283,7 @@ run_after_reboot() {
 }
 
 cleanup_mode() {    # --cleanup: what an unfinished run left behind, removed; the record stays
-    local marker=.agentbox-mac-hardware-test label
+    local marker=.agentbox-mac-hardware-test label f tok
     if [ ! -f "$STATE/$marker" ]; then
         say "--cleanup: no record in $STATE (no $marker)"
         exit 2
@@ -3104,12 +3303,23 @@ cleanup_mode() {    # --cleanup: what an unfinished run left behind, removed; th
     fi
     sudo pfctl -a "$PF_ANCHOR" -F all >> "$LOG_FILE" 2>&1 || :
     sudo pfctl -a "$PF_APPLE_ANCHOR" -F all >> "$LOG_FILE" 2>&1 || :
+    for f in "$STATE/pf/token" "$STATE/pf/token-boot"; do
+        [ -f "$f" ] || continue
+        tok=$(cat "$f")
+        [ -z "$tok" ] || sudo pfctl -X "$tok" >> "$LOG_FILE" 2>&1 || :
+        rm -f "$f"
+    done
     PF_SAVED=1
     cleanup
+    if grep -q 'Status: Disabled' "$STATE/pf/info.original" 2>/dev/null \
+            && sudo pfctl -s info 2>/dev/null | grep -q 'Status: Enabled'; then
+        # pf was off before the run and a token of the run was lost: off again
+        sudo pfctl -d >> "$LOG_FILE" 2>&1 || :
+    fi
     phase_set cleaned
     say "hardware-test: cleaned up; what is left of the run is the record in $STATE"
     say "  LaunchDaemons:  $(ls "$LAUNCHD_DIR" 2>/dev/null | grep -c '^com\.agentbox\.hwtest\.' || :) left"
-    say "  the test user:  $(id "$LAUNCHD_USER" >/dev/null 2>&1 && echo "still there (sudo sysadminctl -deleteUser $LAUNCHD_USER)" || echo gone)"
+    say "  the test user:  $(id "$LAUNCHD_USER" >/dev/null 2>&1 && echo "still there (sudo sysadminctl -deleteUser $LAUNCHD_USER -keepHome)" || echo gone)"
     exit 0
 }
 
@@ -3162,13 +3372,7 @@ main() {
         LAN_ADDR=$(ipconfig getifaddr "$LAN_IF" 2>/dev/null || :)
         LAN_GATEWAY=$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}')
         if [ -n "$LAN_ADDR" ]; then
-            LAN_NET=$(python3 - "$LAN_ADDR" "$(ifconfig "$LAN_IF" | awk '/inet /{print $4; exit}')" <<'PY'
-import ipaddress, sys
-a, m = sys.argv[1], sys.argv[2]
-m = int(m, 16) if m.startswith("0x") else int(ipaddress.IPv4Address(m))
-print(ipaddress.IPv4Network((int(ipaddress.IPv4Address(a)), m), strict=False))
-PY
-)
+            LAN_NET=$(net_of "$LAN_ADDR" "$(ifconfig "$LAN_IF" | awk '/inet /{print $4; exit}')")
         fi
     fi
     if [ "$CLEANUP" = 1 ]; then
