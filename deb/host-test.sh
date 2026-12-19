@@ -311,7 +311,7 @@ wait_unit() {    # wait_unit <unit> <seconds>
 # --- the state directory --------------------------------------------------------------------
 
 check_state_dir() {
-    # It goes into a systemd unit unquoted and is made 0700: an absolute path of plain
+    # It goes into a systemd unit unquoted and is made 0711: an absolute path of plain
     # characters, and either new or made by an earlier run of this script, so --state never
     # changes the mode of a directory it did not make.
     [[ $STATE =~ ^/[A-Za-z0-9._/-]+$ ]] || \
