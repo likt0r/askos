@@ -118,8 +118,9 @@ COMMAND_TMP = host("/var/lib/agentbox/command-tmp")
 COMMAND_OUTPUT = host("/var/lib/agentbox/command-output")
 TRANSFERS = host("/var/lib/agentbox/transfers")  # tar files of `agentbox import` while attached to a VM
 BUILD_VM = host("/var/lib/agentbox/build-vm")    # the build VMs' image and disks (build_vm*.py)
-# the Host's Fedora keys: fedora-gpg-keys on Fedora, distribution-gpg-keys on Ubuntu (same file names)
-RPM_GPG = host("/usr/share/distribution-gpg-keys/fedora" if DISTRIBUTION == "ubuntu" else "/etc/pki/rpm-gpg")
+# the Host's Fedora keys: fedora-gpg-keys on Fedora, and on Ubuntu the keys the .deb carries
+# itself (ADR 0031), under the same file names
+RPM_GPG = host("/usr/share/agentbox/fedora-keys" if DISTRIBUTION == "ubuntu" else "/etc/pki/rpm-gpg")
 ORCA = host("/opt/Orca/resources/bin/orca-ide")  # installed by the owner, not part of a Release
 # UID_MIN: the lowest uid of a person (agentbox setup, the owner user)
 LOGIN_DEFS = host("/etc/login.defs")

@@ -33,6 +33,13 @@ uploaded: an RPM exists only for a Release, whose workflow builds it the same wa
 request that changes only `docs/` and Markdown files other than `README.md` skips; the three
 containers share a dnf cache (`rpm/dnf.sh`).
 
+The `.deb` for Ubuntu 26.04 LTS is built and tested the same way in `.github/workflows/deb.yml`:
+`deb/build.sh` stages the same files as the RPM (units, sysusers, tmpfiles and
+`agentbox-package` come from `rpm/`) and makes the package with `dpkg-deb`; `deb/install-test.sh`
+installs it in a fresh Ubuntu container and runs `tests/test_deb.py`; `deb/upgrade-test.sh`
+updates, reinstalls, removes and purges it with `tests/test_deb_upgrade.py` after each step.
+They too run as root in a throwaway container only.
+
 Only the owner changes files under `.github/workflows/`: a VM's GitHub tokens have no
 `workflows` permission, so a push from a VM that touches them is refused, except during a
 Workflow grant the owner sets on the Host for one repository and a few minutes

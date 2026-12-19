@@ -58,15 +58,28 @@ see [SECURITY.md](SECURITY.md).
 
 ## Installing
 
-Agent Box is delivered as **Releases**, one RPM per Fedora release ([ADR
-0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)). A Release is attached to its GitHub
-release, unsigned, with a `SHA256SUMS` file, and anyone can download it. With `gh` logged in as
-any GitHub account, on the Host:
+Agent Box is delivered as **Releases**: one RPM per Fedora release ([ADR
+0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)) and a `.deb` for Ubuntu 26.04 LTS
+([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)). A Release is attached
+to its GitHub release, unsigned, with a `SHA256SUMS` file, and anyone can download it. With `gh`
+logged in as any GitHub account, on the Host.
+
+On Fedora:
 
 ```sh
 gh release download vX.Y.Z -R likt0r/askos -p '*.rpm' -p SHA256SUMS
-sha256sum -c SHA256SUMS                                   # every file: OK
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
 sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
+agentbox version
+```
+
+On Ubuntu 26.04 LTS (the `.deb`; the Host is not supported yet, see [Unsupported
+platforms](#unsupported-platforms)):
+
+```sh
+gh release download vX.Y.Z -R likt0r/askos -p '*.deb' -p SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS                  # each file downloaded: OK
+sudo apt install ./agentbox_X.Y.Z_amd64.deb
 agentbox version
 ```
 
@@ -159,7 +172,8 @@ settings; on Ubuntu they are the libvirt package's defaults, which setup leaves 
 A newer Release is downloaded and checked the same way and installed over the old one:
 
 ```sh
-sudo dnf upgrade ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
+sudo dnf upgrade ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm   # Fedora
+sudo apt install ./agentbox_X.Y.Z_amd64.deb                          # Ubuntu 26.04 LTS
 agentbox version
 ```
 
@@ -172,18 +186,17 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
 
 ### Unsupported platforms
 
-- **Ubuntu as the Host:** not supported yet. An Ubuntu 26.04 LTS Host, with a `.deb` next to
-  the RPM, is decided and not built ([ADR
-  0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
-  [#311](https://github.com/likt0r/askos/issues/311)). The Host's facts are already chosen per
-  distribution from `/etc/os-release`: QEMU's user and groups, Fedora's keys, the install hint,
-  and the Control Room's reboot notice (`dnf needs-restarting` on Fedora,
-  `/var/run/reboot-required` on Ubuntu). Until the Ubuntu work is done, setup and the units
-  still assume Fedora's tools: firewalld as the Host firewall its Adapter writes (the ufw side
-  runs on no Host yet, only in a CI job against Ubuntu's ufw) and an RPM installed with `dnf`.
-- **Debian and other distributions without `dnf`:** there is no package for them, for the same
-  reasons; a further package would add to the testing ([ADR
-  0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)).
+- **Ubuntu as the Host:** not supported yet. The `.deb` for Ubuntu 26.04 LTS ships with each
+  Release ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
+  [#317](https://github.com/likt0r/askos/issues/317)), but the whole Host on Ubuntu is checked
+  only by [#318](https://github.com/likt0r/askos/issues/318): until that passes, Ubuntu stays
+  unsupported. The Host's facts are chosen per distribution from `/etc/os-release`: QEMU's
+  user and groups, Fedora's keys, the install hint, and the Control Room's reboot notice
+  (`dnf needs-restarting` on Fedora, `/var/run/reboot-required` on Ubuntu).
+- **Debian, Ubuntu releases other than 26.04 LTS and other distributions:** there is no package
+  for them; each would add to the testing ([ADR
+  0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md),
+  [ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)).
 - **macOS as the Host:** a Mac cannot be a Host today: the Host needs KVM, libvirt, systemd,
   nftables and a Host firewall that Agent Box's Adapter knows, none of which macOS has. A native Mac Host, with macOS's own services
   in their place, is decided and not built ([ADR

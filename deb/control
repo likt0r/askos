@@ -1,0 +1,20 @@
+Package: agentbox
+Version: @VERSION@
+Architecture: amd64
+Maintainer: likt0r <likt0r@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3, systemd, libvirt-daemon-system, qemu-system-x86, libvirt-clients, qemu-utils, virtinst, util-linux, iproute2, passwd, apparmor, podman, skopeo, gpgv, virtiofsd, xorriso, nftables, socat, openssl, curl, e2fsprogs, dnsmasq-base
+Section: admin
+Priority: optional
+Homepage: https://github.com/likt0r/askos
+Description: coding agents in isolated VMs with allowlist egress
+ Agent Box runs coding agents in isolated VMs on a Host, with outbound
+ traffic limited to an Allowlist and short-lived credentials. This package
+ holds a Release: the agentbox CLI, the Control Room, the proxy, detection
+ and Feeds, the GitHub token service, the units, and the Containerfile and
+ guest files the Host builds its Images from.
+ .
+ After installing, run `sudo agentbox setup` to write the Host setup
+ (Local-only or Network mode), set the Control Room password, create the
+ certificate, set up the Host (groups, lists, the firewall, units) and
+ start the services.

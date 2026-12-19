@@ -1,0 +1,17 @@
+#!/bin/sh
+# The .deb's maintainer scripts (#317, ADR 0031): what rpm/agentbox.spec's scriptlets do,
+# mapped to dpkg's arguments. Steps outside the rule of rpm/agentbox-package (the AppArmor
+# reload) are the .deb's own, in postinst.
+set -e
+
+case "$1" in
+    upgrade)
+        # Update only (rpm's %pre with $1 -gt 1): the hash of the proxy code of the Release
+        # being replaced, taken by that Release's agentbox-package before its files are.
+        if [ -x /usr/libexec/agentbox-package ]; then
+            /usr/libexec/agentbox-package proxy-code-snapshot || :
+        fi
+        ;;
+esac
+
+exit 0

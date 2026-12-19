@@ -1266,8 +1266,8 @@ Host after every Build
   run as `agentbox-gpgv`, a service user of its own that nothing else runs as (so no other
   process can trace it), not root, on copies root wrote, with the Host's own key of the release
   (`/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-primary`, package `fedora-gpg-keys`; on Ubuntu
-  `/usr/share/distribution-gpg-keys/fedora/RPM-GPG-KEY-fedora-44-primary`, package
-  `distribution-gpg-keys`) as the only key;
+  `/usr/share/agentbox/fedora-keys/RPM-GPG-KEY-fedora-44-primary`, the keys the .deb carries)
+  as the only key;
   compares the SHA-256 the signed text names for exactly that file with the image as root copies
   it; and reads the copy's header with `qemu-img info -f qcow2` (the format named, never
   guessed; 1 GiB of address space and 30 s of CPU): a qcow2 that names a backing file or an
@@ -2123,9 +2123,10 @@ One timeline of what happened on the Host and who caused it, kept in journald
 
 ## Setting a Host up
 
-A Host is installed from the RPM of a Release and set up with `sudo agentbox setup` ([ADR
-0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md); the commands are in
-[README.md](README.md#installing)). Installing the RPM opens, enables and writes nothing. `sudo
+A Host is installed from the RPM or the .deb of a Release and set up with `sudo agentbox
+setup` ([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md),
+[ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md); the commands are in
+[README.md](README.md#installing)). Installing the package opens, enables and writes nothing. `sudo
 agentbox setup` writes the **Host setup** (mode, bind address, Control Room port, home network,
 certificate name, owner user; the port is 1024 or higher, since the Control Room runs without
 capabilities) and does the Host steps, in this order
@@ -2241,11 +2242,12 @@ Every path to a file of Agent Box comes from one module,
 [agentbox/paths.py](agentbox/paths.py), whose docstring holds this layout; the paths of
 one VM's files are built from it in [agentbox/footprint.py](agentbox/footprint.py), which
 also removes them when the VM is deleted, and the names of the Host's own systemd units, those
-the RPM ships and those `agentbox regenerate` writes, come from
+the packages ship and those `agentbox regenerate` writes, come from
 [agentbox/host_units.py](agentbox/host_units.py). What a Release
-installs lies under the prefix `/usr`, where the RPM puts it
-([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)), so the units and the command
-helper name the installed Release's files. A checkout
+installs lies under the prefix `/usr`, where the RPM and the .deb put it
+([ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md),
+[ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)), so the units and the
+command helper name the installed Release's files. A checkout
 names the same files, not its own; its CLI therefore refuses every command that changes
 the Host unless `AGENTBOX_ROOT` is set, since the units it wrote would name files that
 need not be there or belong to another Release.
@@ -2257,13 +2259,16 @@ need not be there or belong to another Release.
 | Proxy, classifier, Feeds, token service, Anthropic route | `/usr/libexec/agentbox-{proxy,suspicious,feeds,gh-tokend,claude-route}` | `PROXY`, `SUSPICIOUS`, `FEEDS_PROGRAM`, `TOKEND`, `CLAUDE_ROUTE` |
 | Control Room backend and its readings | `/usr/libexec/agentbox-{web,readings}` | `WEB_BACKEND` |
 | Command helper (`python3 -I`) | `/usr/libexec/agentbox-command` | `COMMAND_HELPER` |
-| What the package's scriptlets run (the VM disk directories without copy-on-write, the proxies' restart, the units `agentbox regenerate` wrote) | `/usr/libexec/agentbox-package` | `PACKAGE_SCRIPT` |
+| What the package's maintainer scripts run (the VM disk directories without copy-on-write, the proxies' restart, the units `agentbox regenerate` wrote) | `/usr/libexec/agentbox-package` | `PACKAGE_SCRIPT` |
 | Control Room UI | `/usr/share/agentbox/web/ui/` | `WEB_UI` |
 | Containerfile and guest files ([ADR 0010](docs/adr/0010-images-are-built-from-the-installed-release.md)): `vm/…` and `github-app/…` as in the repository | `/usr/share/agentbox/vm/` | `VM_SOURCE` |
 | Lists a new Host starts with (Allowlist, Watchlist, Legitimate domains) | `/usr/share/agentbox/lists/` | `SEED_LISTS` |
 | On Ubuntu, the AppArmor rule for the build VMs' virtiofsd socket ([The boundary of a VM](#the-boundary-of-a-vm)); the repository has it as `apparmor/libvirt-qemu.d/agentbox` | `/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox` | |
 | Units that come with the package (Control Room, command helper and its socket, VM network rules, Alert watch, expiry timer, Container image cleanup timer, journald socket drop-in) | `/usr/lib/systemd/system/` | |
+| The `nftables.service` drop-in (Ubuntu package, #316) | `/usr/lib/systemd/system/nftables.service.d/agentbox.conf` | |
 | Service users and groups | `/usr/lib/sysusers.d/agentbox.conf` | |
+| On Ubuntu, `libvirt-qemu` into the group that reads QEMU's files (only the .deb ships it) | `/usr/lib/sysusers.d/agentbox-qemu.conf` | |
+| Fedora's release keys (Ubuntu package; `RPM_GPG`) | `/usr/share/agentbox/fedora-keys/` | `RPM_GPG` |
 | Units generated by `agentbox regenerate` | `/etc/systemd/system/` | `SYSTEMD` |
 
 The Host's records and state stay where they are: `/etc/agentbox` (`CONF`) and
@@ -2273,7 +2278,8 @@ nothing listable), their sockets in `/run/agentbox/build-vm`, the locks of
 agentbox calls in `/var/lib/agentbox/locks` (among them `build-run`, `build-wanted` and
 `build-count`, see Images and Builds), and the version check reads the
 Host's Fedora keys from
-`/etc/pki/rpm-gpg` on Fedora and `/usr/share/distribution-gpg-keys/fedora` on Ubuntu (`RPM_GPG`);
+`/etc/pki/rpm-gpg` on Fedora and `/usr/share/agentbox/fedora-keys` on Ubuntu (`RPM_GPG`, the
+keys the .deb carries);
 `agentbox import` keeps its tar file in
 `/var/lib/agentbox/transfers` (`TRANSFERS`) while it is attached to the VM; the Control Room's
 sign-in links lie in `/run/agentbox-sign-in-links` (`SIGN_IN_LINKS`), and the command helper's
@@ -2287,10 +2293,14 @@ files QEMU reads for a VM when it starts lie under
 values of the VM secrets), `vm-claude/<vm>.placeholder` (the Claude placeholder) and
 `vm-ssh/<vm>.ssh` (SSH access) ([VMs](#vms)). The one such file under `/etc/agentbox` is the
 SSH host key, `secrets/ssh-host-key-<vm>`, with the same owner, group and modes.
-An update of the RPM replaces only the package's files: it
+An update of the package replaces only the package's files: it
 restarts the Control Room, the command helper (never its socket), the Alert watch, the expiry timer, the Container image cleanup timer and, when their code changed, the VMs' proxies,
 and never a VM; removing it also disables and deletes the units `agentbox regenerate` wrote,
-and leaves the records, the state and the VMs ([docs/releasing.md](docs/releasing.md)).
+and leaves the records, the state and the VMs ([docs/releasing.md](docs/releasing.md)). The
+.deb's one conffile is the AppArmor rule above: `apt remove` keeps it and `apt purge` removes
+it, while the package's other files go either way. The .deb's `postinst` reloads the libvirt
+profiles that include that rule after an install or update, and its `postrm` after a purge,
+once the rule is gone (`apparmor_parser -r`); neither restarts libvirtd.
 
 Files `agentbox` opens or runs itself are moved under `AGENTBOX_ROOT` in tests; paths it
 names for others (in units, for the command helper) are the Host's even there. The programs in
@@ -2620,7 +2630,7 @@ laptops.
 
 ### Agent Box's own code
 
-- **Releases are unsigned.** A Release is an RPM attached to its GitHub release, with a
+- **Releases are unsigned.** A Release is an RPM or a .deb attached to its GitHub release, with a
   `SHA256SUMS` file from the same place ([docs/releasing.md](docs/releasing.md),
   [ADR 0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md)): the check catches a broken
   download, not a release changed by someone who can write to the repository. The package runs
@@ -2691,7 +2701,7 @@ laptops.
   against fake external programs (`virsh`, `virt-install`, `qemu-img`, `podman`, `firewall-cmd`,
   `systemctl`, `curl` for GitHub and Anthropic) and a local TLS server standing in for
   `api.anthropic.com`, and CI installs and updates the RPM in a Fedora
-  container ([CONTRIBUTING.md](CONTRIBUTING.md)). No test boots a VM (fw_cfg, the guest agent,
+  container and the .deb in an Ubuntu one ([CONTRIBUTING.md](CONTRIBUTING.md)). No test boots a VM (fw_cfg, the guest agent,
   the Safeguards at work), loads the VM networks' nftables rules into a kernel (that a VM
   reaches nothing but the resolver, the proxy and the token service), runs a Build with podman
   and bootc-image-builder (that `--build-container` makes the pristine fedora-bootc osbuild's

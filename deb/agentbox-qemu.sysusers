@@ -1,0 +1,7 @@
+# Only the .deb carries this file (#317, ADR 0031): libvirt-qemu, the user QEMU runs as on
+# Ubuntu, joins agentbox-qemu, the group that reads QEMU's files (agentbox/hostfacts.py).
+# The shared rpm/agentbox.sysusers must not have this line: sysusers creates a missing user
+# for an `m` line, so Fedora would get a libvirt-qemu user. libvirt-daemon-driver-qemu, which
+# libvirt-daemon-system depends on, makes the user, and dpkg configures a package's Depends
+# (and theirs) before running its postinst, so it exists.
+m libvirt-qemu agentbox-qemu
