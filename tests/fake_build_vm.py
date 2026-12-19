@@ -8,7 +8,7 @@ domain's XML file (fake_virt_install.py's, which carries virt-install's argument
 The VM has a root of its own, FAKE_VIRSH_DIR/guest-<domain without "agentbox-">:
   dev/virtio-ports/org.agentbox.build-log  a FIFO whose other end goes to the log channel; the
                                  fake stops reading it while the Host does not read
-  dev/disk/by-id/virtio-agentbox-build-input  the input disk, a copy kept in input.tar there
+  dev/disk/by-id/virtio-agentbox-build-input  the input disk, a copy kept in input.raw there
   dev/disk/by-id/virtio-agentbox-scratch      the scratch disk
   run/agentbox-out               a link to the output directory virtiofsd serves (the
                                  --shared-dir of the systemd-run whose socket the domain names)
@@ -106,8 +106,8 @@ def prepare(root, args, conf):
              for a in (args[i + 1] for i, a in enumerate(args) if a == "--disk")}
     with open(os.path.join(root, "disk-modes.json"), "w") as f:
         json.dump({t: os.stat(p).st_mode & 0o777 for t, p in disks.items()}, f)
-    shutil.copyfile(option(args, "--disk", "path", serial("agentbox-build-input")), os.path.join(root, "input.tar"))
-    os.symlink(os.path.join(root, "input.tar"), os.path.join(by_id, "virtio-agentbox-build-input"))
+    shutil.copyfile(option(args, "--disk", "path", serial("agentbox-build-input")), os.path.join(root, "input.raw"))
+    os.symlink(os.path.join(root, "input.raw"), os.path.join(by_id, "virtio-agentbox-build-input"))
     os.symlink(option(args, "--disk", "path", serial("agentbox-scratch")),
                os.path.join(by_id, "virtio-agentbox-scratch"))
     seed = option(args, "--disk", "path", lambda v: "target.dev=vdd" in v)

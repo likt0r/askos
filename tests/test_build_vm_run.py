@@ -141,7 +141,7 @@ class BuildVmTest(ImagesTest):
 
     def input_disk(self, image="base", build=None, step="build"):
         """{member: bytes} of the input disk the VM got."""
-        with tarfile.open(os.path.join(self.guest(image, build, step), "input.tar")) as tar:
+        with tarfile.open(os.path.join(self.guest(image, build, step), "input.raw")) as tar:
             return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
 
     def vm_args(self, step="build"):
@@ -480,7 +480,7 @@ class BuildInVmTest(BuildVmTest):
             f"path={work}/system.qcow2,format=qcow2,bus=virtio,target.dev=vda,cache=none,io=native,discard=unmap",
             f"path={work}/scratch.qcow2,format=qcow2,bus=virtio,target.dev=vdb,cache=none,io=native,discard=unmap,"
             "serial=agentbox-scratch",
-            f"path={work}/input.tar,format=raw,bus=virtio,target.dev=vdc,readonly=on,serial=agentbox-build-input",
+            f"path={work}/input.raw,format=raw,bus=virtio,target.dev=vdc,readonly=on,serial=agentbox-build-input",
             f"path={work}/seed.iso,format=raw,bus=virtio,target.dev=vdd,readonly=on"])
         # started transient (create), never defined, and gone once it ended; then the second
         self.assertEqual(self.creates(), [f"agentbox-buildvm-{ident}", f"agentbox-buildvm-{self.ident(step='disk')}"])

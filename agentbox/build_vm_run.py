@@ -22,10 +22,12 @@ A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "buil
              system.qcow2   a copy of the checked image grown to SYSTEM_GIB, no backing file;
                             cloud-init grows the root filesystem into it
              scratch.qcow2  new, empty, sparse, SCRATCH_GIB: the VM's /var/lib/containers
-             input.tar      the input disk, raw and read-only (serial INPUT_SERIAL): job.json,
-                            for the build pass context.tar (a Recipe's tar as it is, else a tar
-                            of the Release's build context), and images/<n>.oci.tar, the images
-                            it gets as `skopeo copy` writes them from the Host's storage
+             input.raw      the input disk, raw and read-only (serial INPUT_SERIAL), a tar
+                            holding job.json, for the build pass context.tar (a Recipe's tar as it
+                            is, else a tar of the Release's build context), and
+                            images/<n>.oci.tar, the images it gets as `skopeo copy` writes
+                            them from the Host's storage; .raw because Ubuntu's
+                            virt-aa-helper reads only disk files of known extensions
              seed.iso       the NoCloud seed (volume cidata, xorrisofs as virt-install writes
                             it): user-data and build-vm-run of the run's copy of the Release
                             (vm/build-vm/), meta-data naming the VM
@@ -999,7 +1001,7 @@ def names(image, build, step="build"):
     vm = _named(f"{image}-{build}-{step}")
     work, run = vm["work"], vm["run"]
     return {**vm, **PASSES[step], "system": os.path.join(work, "system.qcow2"),
-            "scratch": os.path.join(work, "scratch.qcow2"), "input": os.path.join(work, "input.tar"),
+            "scratch": os.path.join(work, "scratch.qcow2"), "input": os.path.join(work, "input.raw"),
             "seed": os.path.join(work, "seed.iso"), "log_socket": os.path.join(run, "log.sock"),
             "fs_socket": os.path.join(run, "virtiofs.sock")}
 
