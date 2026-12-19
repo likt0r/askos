@@ -451,6 +451,7 @@ keep_ssh_open() {    # before ufw is enabled: allow what SSH into this VM needs
 log_versions() {
     log "--- versions (recorded only)"
     agentbox version || :
+    sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"' || :
     uname -r || :
     dpkg-query -W -f='${Package} ${Version}\n' agentbox libvirt-daemon-system qemu-system-x86 \
         apparmor nftables ufw systemd openssh-server 2>/dev/null || :
