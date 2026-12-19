@@ -33,7 +33,7 @@ export const SETTING_SPECS: Record<string, Spec> = {
   rebuild_day: { type: 'choice', options: DAYS },
   builds_kept: { type: 'int', min: 1, max: 20 },
   build_vm: { type: 'choice', options: ['true', 'false'], boolean: true },
-  system_disk_gib: { type: 'int', min: 10, max: 500, unit: 'GiB' },
+  system_disk_gib: { type: 'int', min: 20, max: 500, unit: 'GiB' },
   default_memory_mib: { type: 'int', min: 1024, max: 1048576, unit: 'MiB' },
   default_data_disk_gib: { type: 'int', min: 1, max: 16384, unit: 'GiB' },
   default_image: { type: 'name' },

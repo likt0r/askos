@@ -30,8 +30,7 @@ CONVERT_MARGIN = 1 << 30         # qcow2 metadata beyond the guest's blocks: som
 def _refusal(problem, system_disk_gib):
     """The reason a disk is refused, naming the Setting when its size is the problem."""
     if problem.startswith("the qcow2's virtual size"):
-        return (f"{problem} (system_disk_gib is {system_disk_gib}: the disk may be at most "
-                f"{system_disk_gib + build_vm_run.BOOT_GIB} GiB)")
+        return f"{problem} (the Setting system_disk_gib is {system_disk_gib}, plus {build_vm_run.BOOT_GIB} GiB)"
     return problem
 
 

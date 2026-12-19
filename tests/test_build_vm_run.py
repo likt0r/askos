@@ -1288,17 +1288,17 @@ class DiskVmTest(BuildVmTest):
     def test_a_build_uses_the_system_disk_setting_and_records_it(self):
         """#320: read once at the run's start; the root filesystem's minsize and the caps follow
         it, and the record keeps it."""
-        self.ok("set-settings", "system_disk_gib=10")
+        self.ok("set-settings", "system_disk_gib=20")
         del self.env["AGENTBOX_BUILD_VM_OUT_BYTES"]
         del self.env["AGENTBOX_BUILD_VM_DISK_OUT_BYTES"]
         self.env["AGENTBOX_BUILD_VM_MIN_FREE_BYTES"] = "0"
         new, _ = self.ok_in_vm()
-        self.assertEqual((new["system_disk_gib"], self.build_record()["system_disk_gib"]), (10, 10))
-        # the archive's cap is 10 GiB, the disk's 14, each output filesystem 2 GiB more
-        self.assertEqual([c["file"]["size"] for c in self.calls("mkfs.ext4")], [12 << 30, 16 << 30])
+        self.assertEqual((new["system_disk_gib"], self.build_record()["system_disk_gib"]), (20, 20))
+        # the archive's cap is 20 GiB, the disk's 24, each output filesystem 2 GiB more
+        self.assertEqual([c["file"]["size"] for c in self.calls("mkfs.ext4")], [22 << 30, 26 << 30])
         job = json.loads(self.input_disk(step="disk")["job.json"])
-        self.assertEqual(job["config"], build_ways.disk_config(10))
-        self.assertIn('minsize = "10 GiB"', job["config"])
+        self.assertEqual(job["config"], build_ways.disk_config(20))
+        self.assertIn('minsize = "20 GiB"', job["config"])
 
     def test_a_rejected_build_stops_before_the_disk_vm(self):
         os.remove(os.path.join(self.source, "vm/files/usr/lib/agentbox/hooks/pre-push"))
@@ -1329,7 +1329,7 @@ class DiskVmTest(BuildVmTest):
                 self.assertTrue(new["error"].startswith(f"the build VM's disk is refused: {said}"), new["error"])
                 if "virtual-size" in meta:
                     # the cap follows the Setting, and the reason names it
-                    self.assertIn("system_disk_gib is 30: the disk may be at most 34 GiB", new["error"])
+                    self.assertIn("(the Setting system_disk_gib is 30, plus 4 GiB)", new["error"])
                 # read with the format named, bounded; never converted
                 info = [c for c in self.calls("qemu-img") if c["argv"][0] == "info"]
                 self.assertEqual(info[0]["argv"][:4], ["info", "-f", "qcow2", "--output=json"])
@@ -1341,13 +1341,13 @@ class DiskVmTest(BuildVmTest):
                 time.sleep(1.1)
 
     def test_a_disk_file_larger_than_the_cap_of_the_setting_is_refused(self):
-        """The disk cap as a file: system_disk_gib 10 lets a disk.qcow2 of 14 GiB through, not a
+        """The disk cap as a file: system_disk_gib 20 lets a disk.qcow2 of 24 GiB through, not a
         byte more, and the reason names the Setting."""
-        self.ok("set-settings", "system_disk_gib=10")
-        self.scenario(disk_vm={"pad_to": (14 << 30) + 1})
+        self.ok("set-settings", "system_disk_gib=20")
+        self.scenario(disk_vm={"pad_to": (24 << 30) + 1})
         new, _ = self.in_vm()
         self.assertEqual((new["status"], new["step"]), ("failed", "disk"))
-        self.assertIn("at most 14 GiB (the Setting system_disk_gib plus 4 GiB)", new["error"])
+        self.assertIn("at most 24 GiB (the Setting system_disk_gib plus 4 GiB)", new["error"])
         self.assertEqual([c for c in self.calls("qemu-img") if c["argv"][0] == "convert"], [])
         self.assertEqual(self.current(), f"base-{OLD}.qcow2")
 

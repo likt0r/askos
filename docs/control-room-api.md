@@ -801,7 +801,7 @@ on the CLI turns it off (`sudo agentbox set-settings build_vm=false`), and on Ub
 cannot (`409 build_vm_required`). `agentbox setup` writes it off on a Fedora Host without KVM or
 16 GiB of memory, and never on Ubuntu, where it warns instead; while it is off the `services`
 event's `warnings` carry `builds_on_host` on Fedora, `build_vm_required` on Ubuntu.
-`system_disk_gib` (a whole number from 10 to 500, default 30): the size of a VM's System disk,
+`system_disk_gib` (a whole number from 20 to 500, default 30): the size of a VM's System disk,
 which every Build's root filesystem takes and from which the build VMs' caps follow (the image
 archive at most it, the disk 4 GiB more, each output filesystem 2 GiB more, and 10 GiB more
 free besides). It applies from the next Build, and a VM gets the new size at its next Reset.

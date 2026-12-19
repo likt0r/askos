@@ -34,7 +34,7 @@ INVALID = {
     "alert_action": ["", "Pause", "off", "kill", "false"],
     "temporary_entry_default": ["30m", "2h", "1d", "15"], "young_domain_days": ["0", "10", "42", "14.0"],
     "feed_interval_hours": ["0", "169"], "package_min_age_days": ["0", "31"],
-    "system_disk_gib": ["0", "9", "501", "-1", "30.0", "abc", ""],
+    "system_disk_gib": ["0", "19", "501", "-1", "30.0", "abc", ""],
     "auto_update": ["", "on", "True", "1", "yes", "false "], "build_vm": ["", "off", "False", "0", "no"],
     "orca_version": ["1.4", "v1.4.250", "1.4.250-rc.0", "01.4.250", "1.4.250 ", " ", "latest", "1.4.250;true",
                      "1.4.1234567890"],
@@ -244,7 +244,7 @@ class SystemDiskTest(SettingsTest):
     def test_thirty_by_default_from_ten_to_five_hundred_from_the_next_build(self):
         info = json.loads(self.ok("settings", "--json"))["settings"]["system_disk_gib"]
         self.assertEqual((info["value"], info["default"], info["allowed"], info["applies_later"]),
-                         (30, 30, "whole number from 10 to 500", "from the next Build"))
+                         (30, 30, "whole number from 20 to 500", "from the next Build"))
         self.assertIn("system_disk_gib: 30 -> 40 (applies from the next Build)",
                       self.ok("set-settings", "system_disk_gib=40"))
         self.assertEqual(self.stored(), {"system_disk_gib": 40})

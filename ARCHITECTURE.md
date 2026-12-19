@@ -2015,7 +2015,7 @@ cannot make the next Build, a Recipe's included, run as root on the Host. While 
 a lasting notice that Builds run as root on the Host, with the command that turns the build VMs
 on; it goes only when the Setting is on. On Ubuntu they carry `build_vm_required` instead:
 Builds fail there rather than run on the Host.
-`system_disk_gib` (30 by default, 10 to 500): the size of a VM's System disk, the OS, the
+`system_disk_gib` (30 by default, 20 to 500): the size of a VM's System disk, the OS, the
 agent's home until the next Reset and `/var` (repositories, Container images and caches are on
 the Data disk, [ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)). Each Build's
 root filesystem is that big, and the caps of its build VMs follow from it ([Images and

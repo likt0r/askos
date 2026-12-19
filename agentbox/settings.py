@@ -132,7 +132,7 @@ SPEC = {
     # repositories, Container images and caches are on the Data disk, ADR 0017). A Build's root
     # filesystem is this big, and its build VMs' caps follow from it (build_vm_run.caps); VMs get
     # it at their next Reset, from the Build they reset onto (lifecycle._reset)
-    "system_disk_gib": Setting(30, _int(10, MAX_SYSTEM_DISK_GIB), BUILD),
+    "system_disk_gib": Setting(30, _int(20, MAX_SYSTEM_DISK_GIB), BUILD),
     "default_image": Setting("base", _pattern(IMAGE, "name of an Image"), NEW_VMS),
     "default_container_image_cleanup": Setting(True, _bool(), NEW_VMS),
     "default_container_image_cleanup_days": Setting(7, _int(1, 365), NEW_VMS),
