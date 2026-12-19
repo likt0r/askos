@@ -717,8 +717,11 @@ class NetnsTest(Driven):
 
 
 class GuestsJournalTest(Driven):
-    def judge(self, text):
-        return self.drive(f"judge_guests_journal agentbox-v {json.dumps(text)}\necho RESULT=ok\n")
+    SCOPE_ENDED = ("machine-qemu\\x2d4\\x2dagentbox\\x2dv.scope: Deactivated successfully.\n"
+                   "Stopped machine-qemu\\x2d4\\x2dagentbox\\x2dv.scope - Virtual Machine qemu-4-agentbox-v.")
+
+    def judge(self, text, scope=""):
+        return self.drive(f"judge_guests_journal agentbox-v {json.dumps(text)} {json.dumps(scope)}\necho RESULT=ok\n")
 
     def test_a_completed_shutdown_passes(self):
         self.assertPassed(self.judge("Starting shutdown on guest: agentbox-v\n"
@@ -736,6 +739,22 @@ class GuestsJournalTest(Driven):
 
     def test_a_shutdown_that_never_completed_fails(self):
         self.assertFailed(self.judge("Starting shutdown on guest: agentbox-v"), "no completed shutdown of agentbox-v")
+
+    def test_a_started_shutdown_whose_qemu_ended_by_itself_passes(self):
+        """Ubuntu 26.04: libvirtd stops beside libvirt-guests, which then logs no 'complete'."""
+        r = self.judge("Starting shutdown on guest: agentbox-v\nWaiting for 1 guests to shut down, 120 seconds left",
+                       self.SCOPE_ENDED)
+        self.assertPassed(r)
+        self.assertIn("QEMU ended by itself", r.stdout)
+
+    def test_a_scope_systemd_killed_fails(self):
+        scope = "machine-qemu\\x2d4\\x2dagentbox\\x2dv.scope: Killing process 9 (qemu-system-x86) with signal SIGKILL.\n" \
+                + self.SCOPE_ENDED
+        self.assertFailed(self.judge("Starting shutdown on guest: agentbox-v", scope), "no completed shutdown of agentbox-v")
+
+    def test_a_scope_that_ended_without_a_started_shutdown_fails(self):
+        self.assertFailed(self.judge("Running guests on default URI:\nagentbox-v", self.SCOPE_ENDED),
+                          "no completed shutdown of agentbox-v")
 
 
 class ShutDownCleanlyTest(Driven):

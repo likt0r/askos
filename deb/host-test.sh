@@ -1174,10 +1174,14 @@ vm_runs_unsaved() {    # before the Host goes down: the VM runs and has no manag
     fi
 }
 
-judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests itself logged in the boot that ended>
+judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests itself logged> <its machine scope's lines>
     # Only the lines of its own processes (_SYSTEMD_UNIT): systemd's own lines about the unit
-    # carry its description, "Suspend/Resume Running libvirt Guests" on Ubuntu.
-    local domain=$1 text=$2
+    # carry its description, "Suspend/Resume Running libvirt Guests" on Ubuntu. On Ubuntu 26.04
+    # libvirt-guests is ordered after libvirtd.socket only, so libvirtd.service stops beside it
+    # and its last lookup of the guest's name fails: no "complete" line. Then the domain's
+    # machine scope in the boot that ended decides: QEMU ended by itself (Deactivated
+    # successfully) after the shutdown began, and systemd killed nothing in it.
+    local domain=$1 text=$2 scope=${3:-}
     log "--- what libvirt-guests.service's processes logged in the boot that ended:"
     printf '%s\n' "${text:-  (nothing)}"
     [ -n "$text" ] || fail "libvirt-guests logged nothing in the boot that ended: it did not shut $domain down"
@@ -1187,13 +1191,23 @@ judge_guests_journal() {    # judge_guests_journal <domain> <what libvirt-guests
     if grep -qiE 'timed out|timeout|fail|forc|destroy|kill' <<< "$text"; then
         fail "libvirt-guests reported a timeout, a failure or a forced stop: the journal is above"
     fi
-    grep -F "$domain" <<< "$text" | grep -iE 'complete' >/dev/null || \
-        fail "libvirt-guests logged no completed shutdown of $domain (a line naming it and 'complete'): the journal is above"
-    log "ok: libvirt-guests shut $domain down, without a save, a timeout or a forced stop"
+    if grep -F "$domain" <<< "$text" | grep -iE 'complete' >/dev/null; then
+        log "ok: libvirt-guests shut $domain down, without a save, a timeout or a forced stop"
+        return 0
+    fi
+    log "--- $domain's machine scope in the boot that ended:"
+    printf '%s\n' "${scope:-  (nothing)}"
+    if grep -F "$domain" <<< "$text" | grep -iE 'starting shutdown' >/dev/null \
+            && grep -F 'Deactivated successfully' <<< "$scope" >/dev/null \
+            && ! grep -iE 'kill|sigterm|failed' <<< "$scope" >/dev/null; then
+        log "ok: libvirt-guests began $domain's shutdown and QEMU ended by itself, without a save, a timeout or a kill (no 'complete' line: libvirtd stopped beside libvirt-guests)"
+        return 0
+    fi
+    fail "libvirt-guests logged no completed shutdown of $domain (a line naming it and 'complete', or its start and a machine scope that ended by itself): the journal is above"
 }
 
 vm_shut_down_cleanly() {    # after the boot: the VM is off, not saved, its disks clean
-    local when=$1 json state info bootlog
+    local when=$1 json state info bootlog scope last
     capture_quiet json agentbox status --json
     state=$(json_field "d.get('$VM', {}).get('state', 'missing')" "$json")
     assert_eq "$VM is shut off after the $when (agentbox status)" "shut off" "$state"
@@ -1204,7 +1218,11 @@ vm_shut_down_cleanly() {    # after the boot: the VM is off, not saved, its disk
     log "--- libvirt-guests.service in the boot that ended, systemd's lines included:"
     journalctl -b -1 -u libvirt-guests.service --no-pager -o short-iso || :
     bootlog=$(journalctl -b -1 _SYSTEMD_UNIT=libvirt-guests.service --no-pager -o cat) || bootlog=
-    judge_guests_journal "agentbox-$VM" "$bootlog"
+    # the domain's last machine scope in that boot (machine-qemu\x2d<id>\x2d<domain>.scope, one per start)
+    scope=$(journalctl -b -1 -u 'machine-qemu*' --no-pager -o cat | grep -F "$(systemd-escape "agentbox-$VM").scope") || scope=
+    last=$(grep -oE 'machine-qemu\\x2d[0-9]+\\x2d' <<< "$scope" | tail -n 1) || last=
+    [ -z "$last" ] || scope=$(grep -F "$last" <<< "$scope")
+    judge_guests_journal "agentbox-$VM" "$bootlog" "$scope"
     run qemu-img check "/var/lib/agentbox/vms/$VM-system.qcow2"
     run qemu-img check "/var/lib/agentbox/vms/$VM-data.qcow2"
 }
