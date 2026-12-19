@@ -442,14 +442,16 @@ def _switch(image, build):
 @dataclass(frozen=True)
 class RunInputs:
     """What a Build run takes once at its start for all its Builds: the Settings
-    package_min_age_days (`days`), orca_version (`orca`, "" for the newest release old enough)
-    and playwright_version (`playwright`, likewise), the pinned digests (`pins`: {name: digest
-    or None}, _pins), who started it (`actor`), its unit (`unit`), its `reason` ("update" for
-    an update's Builds, else None) and the way its Builds go, on the Host or in build VMs
-    (`way`, build_ways.of the Setting build_vm)."""
+    package_min_age_days (`days`), orca_version (`orca`, "" for the newest release old enough),
+    playwright_version (`playwright`, likewise) and system_disk_gib (`system_disk_gib`, the size
+    of each Build's root filesystem, which its build VMs' caps follow), the pinned digests
+    (`pins`: {name: digest or None}, _pins), who started it (`actor`), its unit (`unit`), its
+    `reason` ("update" for an update's Builds, else None) and the way its Builds go, on the Host
+    or in build VMs (`way`, build_ways.of the Setting build_vm)."""
     days: int
     orca: str
     playwright: str
+    system_disk_gib: int
     pins: dict
     actor: str
     unit: str
@@ -465,6 +467,7 @@ def _new_build(image, release, run, recipe_sha256=None):
     rec = build_record.new(image, build, status="running", step="build", started=int(time.time()), finished=None,
                            release=release, recipe_sha256=recipe_sha256, package_min_age_days=run.days,
                            orca_version=run.orca or None, playwright_version=run.playwright or None,
+                           system_disk_gib=run.system_disk_gib,
                            fedora_bootc_digest=run.pins["fedora-bootc"] if image == BASE else None,
                            builder_digest=run.pins["bootc-image-builder"], unit=run.unit, actor=run.actor,
                            build_vm=run.way.setting)
@@ -910,16 +913,17 @@ def _run(target, actor, say):
         work = os.path.join(paths.IMAGES, f".build-source-{build_record.stamp()}")
         os.makedirs(work)
         try:
-            step, way, setting = "source", None, None       # None: the Settings could not be read
+            step, way, setting, system_disk = "source", None, None, None   # None: the Settings could not be read
             try:
                 values = settings.load()
                 setting = values["build_vm"]
+                system_disk = values["system_disk_gib"]
                 way = build_ways.of(values["build_vm"], paths.DISTRIBUTION)   # once per run: every Build of it goes this way
                 step = "pins"
                 pins = _pins(target in ("all", BASE) or BASE in (wanted or []), way, say)
                 step = "source"
                 run = RunInputs(values["package_min_age_days"], values["orca_version"], values["playwright_version"],
-                                pins, actor, unit(target), reason, way)
+                                values["system_disk_gib"], pins, actor, unit(target), reason, way)
                 src, release = take_source(work, say)
             except Fail as f:
                 # nothing to build with or from: one failed Build of the Image (the Base image for all)
@@ -927,7 +931,7 @@ def _run(target, actor, say):
                 build = build_record.stamp()
                 build_record.save(build_record.new(image, build, status="failed", step=step, started=started,
                                                    finished=int(time.time()), unit=unit(target), actor=actor,
-                                                   build_vm=setting,
+                                                   build_vm=setting, system_disk_gib=system_disk,
                                                    error=f.message))
                 head = "No checked build VM image" if f.error == "build_vm_no_image" else \
                     "No way to build" if f.error == "build_vm_required" else \
@@ -1161,7 +1165,8 @@ def _public(info, cur, used, pins, offered):
             "release": info.get("release"), "commit": info.get("commit"), "base_build": info.get("base_build"),
             "recipe_sha256": info.get("recipe_sha256"), "build_vm": info.get("build_vm"),
             "package_min_age_days": info.get("package_min_age_days"), "orca_version": info.get("orca_version"),
-            "playwright_version": info.get("playwright_version"), "fedora_bootc_digest": fedora,
+            "playwright_version": info.get("playwright_version"), "system_disk_gib": info.get("system_disk_gib"),
+            "fedora_bootc_digest": fedora,
             "builder_digest": builder, "agents": info.get("agents"), "tools": tools, "updates": updates,
             "error": info.get("error"), "problems": info.get("problems") or [], "actor": info.get("actor"),
             "current": info["build"] == cur, "file": file, "size": info.get("size"),

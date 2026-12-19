@@ -36,7 +36,8 @@ class BuildRecordTest(unittest.TestCase):
                                unit="agentbox-build@dms.service", actor="cli", build_vm=True, release="0.12.0")
         self.assertEqual(list(rec), [
             "image", "build", "status", "step", "started", "finished", "release", "base_build", "recipe_sha256",
-            "package_min_age_days", "orca_version", "playwright_version", "fedora_bootc_digest", "builder_digest",
+            "package_min_age_days", "orca_version", "playwright_version", "system_disk_gib",
+            "fedora_bootc_digest", "builder_digest",
             "unit", "actor", "agents", "tools", "problems", "error", "safeguards", "container", "build_vm"])
         self.assertEqual((rec["base_build"], rec["agents"], rec["tools"], rec["problems"], rec["safeguards"],
                           rec["container"]), (None, None, None, [], None, False))

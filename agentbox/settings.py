@@ -44,6 +44,7 @@ ORCA_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0
 PLAYWRIGHT_VERSION = ORCA_VERSION
 MAX_MEMORY_MIB = 1048576       # as vms.py: when the Host's memory is unknown; create checks the real one
 MAX_DATA_DISK_GIB = 16384
+MAX_SYSTEM_DISK_GIB = 500
 RESET = "default"              # as a value in set-settings: back to the built-in default
 # Settings the Control Room may turn on but never off (ADR 0025): a stolen session that turned
 # build_vm off could build a Recipe as root on the Host
@@ -127,6 +128,11 @@ SPEC = {
     "builds_kept": Setting(3, _int(1, 20), BUILD),
     "default_memory_mib": Setting(26624, _int(1024, MAX_MEMORY_MIB), NEW_VMS),
     "default_data_disk_gib": Setting(300, _int(1, MAX_DATA_DISK_GIB), NEW_VMS),
+    # #320: the System disk of every VM (the OS, the agent's home until the next Reset, /var;
+    # repositories, Container images and caches are on the Data disk, ADR 0017). A Build's root
+    # filesystem is this big, and its build VMs' caps follow from it (build_vm_run.caps); VMs get
+    # it at their next Reset, from the Build they reset onto (lifecycle._reset)
+    "system_disk_gib": Setting(30, _int(20, MAX_SYSTEM_DISK_GIB), BUILD),
     "default_image": Setting("base", _pattern(IMAGE, "name of an Image"), NEW_VMS),
     "default_container_image_cleanup": Setting(True, _bool(), NEW_VMS),
     "default_container_image_cleanup_days": Setting(7, _int(1, 365), NEW_VMS),

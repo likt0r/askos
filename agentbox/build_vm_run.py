@@ -160,13 +160,7 @@ MAX_OUT_ENTRIES = paths.tunable("AGENTBOX_BUILD_VM_OUT_ENTRIES", 10000)   # file
 MAX_OUT_DEPTH = 32                  # directories within directories in it
 MAX_LOG = paths.tunable("AGENTBOX_BUILD_VM_LOG_BYTES", 64 << 20)          # of its log, kept in the journal
 MIN_FREE = paths.tunable("AGENTBOX_BUILD_VM_MIN_FREE_BYTES", 10 << 30)
-MAX_ARCHIVE = 64 << 30
-MAX_DISK = 160 << 30                # of the disk.qcow2 it hands out, and of its virtual size
-# their output filesystems: ext4 with one inode per MiB and a 64 MiB journal leaves 65.86 GiB of
-# 66 GiB and 161.83 GiB of 162 GiB free (mkfs.ext4 1.47), so each cap fits with almost 2 GiB to
-# spare
-OUT_BYTES = paths.tunable("AGENTBOX_BUILD_VM_OUT_BYTES", MAX_ARCHIVE + (2 << 30))
-DISK_OUT_BYTES = paths.tunable("AGENTBOX_BUILD_VM_DISK_OUT_BYTES", MAX_DISK + (2 << 30))
+BOOT_GIB = 4                       # /boot and qcow2 metadata within the disk cap
 MAX_COUNT = 1 << 20                 # of the check-update.txt the count's build VM hands out
 COUNT_OUT_BYTES = 256 << 20         # its output filesystem: the 64 MiB journal and room besides
 OUT_MKFS = ("-m", "0", "-i", "1048576", "-J", "size=64")
@@ -175,15 +169,40 @@ MAX_RESULT = 64 << 10
 LINE_MAX = 4096
 SKOPEO_SECONDS = 3600
 # the two passes of a Build and the version check's count: whether the VM has a network device,
-# its time limit, the size of its output filesystem, the one file it hands out and that file's cap
+# its time limit and the one file it hands out (its output filesystem and that file's cap come
+# from limits(), as the Build's system_disk_gib gives them)
 PASSES = {
-    "build": {"online": True, "seconds": BUILD_SECONDS, "out_bytes": OUT_BYTES, "file": "image.oci.tar",
-              "cap": MAX_ARCHIVE, "what": "image archive", "doing": "the podman build runs in the build VM"},
-    "disk": {"online": False, "seconds": DISK_SECONDS, "out_bytes": DISK_OUT_BYTES, "file": "disk.qcow2",
-             "cap": MAX_DISK, "what": "disk", "doing": "the disk is made in the offline build VM"},
-    "count": {"online": True, "seconds": COUNT_SECONDS, "out_bytes": COUNT_OUT_BYTES, "file": "check-update.txt",
-              "cap": MAX_COUNT, "what": "package list", "doing": "dnf check-update runs in the build VM"},
+    "build": {"online": True, "seconds": BUILD_SECONDS, "file": "image.oci.tar",
+              "what": "image archive", "doing": "the podman build runs in the build VM"},
+    "disk": {"online": False, "seconds": DISK_SECONDS, "file": "disk.qcow2",
+             "what": "disk", "doing": "the disk is made in the offline build VM"},
+    "count": {"online": True, "seconds": COUNT_SECONDS, "file": "check-update.txt",
+              "what": "package list", "doing": "dnf check-update runs in the build VM"},
 }
+
+
+def caps(system_disk_gib):
+    """(the archive cap, the disk cap) of a Build with the Setting system_disk_gib: the image
+    archive at most the size of the Build's System disk (an image larger than its root filesystem
+    cannot become a disk), and the disk at most that plus 4 GiB (/boot and qcow2 metadata), as a
+    file and as a virtual size."""
+    return system_disk_gib << 30, (system_disk_gib + BOOT_GIB) << 30
+
+
+def limits(step, system_disk_gib):
+    """The output filesystem of a Build's pass `step` and the cap of the file it hands out (the
+    pass's cap and 2 GiB more: ext4 with one inode per MiB and a 64 MiB journal leaves almost
+    all of that free, mkfs.ext4 1.47), and a note naming the Setting the cap follows. The value
+    of the pass's environment variable, when set, wins (paths.tunable: tests only). The count's
+    are fixed, not a Build's."""
+    if step == "count":
+        return {"out_bytes": COUNT_OUT_BYTES, "cap": MAX_COUNT, "cap_note": None}
+    archive, disk = caps(system_disk_gib)
+    cap = archive if step == "build" else disk
+    name = "AGENTBOX_BUILD_VM_OUT_BYTES" if step == "build" else "AGENTBOX_BUILD_VM_DISK_OUT_BYTES"
+    return {"out_bytes": paths.tunable(name, cap + (2 << 30)), "cap": cap,
+            "cap_note": "the Setting system_disk_gib" if step == "build"
+            else "the Setting system_disk_gib plus 4 GiB"}
 
 
 class Failed(Exception):
@@ -988,19 +1007,21 @@ def _outcome(vm, uid):
             raise Failed("in the build VM: " + clean(" ".join(why.split()), False)[:300])
         fd = _handed_out(dir_fd, vm["file"], vm["cap"], uid)
         if fd is None:
+            note = f" ({vm['cap_note']})" if vm["cap_note"] else ""
             raise Failed(f"the build VM handed out no {vm['what']} ({vm['file']}: a regular file of {USER} "
-                         f"with one link, at most {vm['cap'] >> 30} GiB)")
+                         f"with one link, at most {_size(vm['cap'])}{note})")
         os.close(fd)
     finally:
         os.close(dir_fd)
     return os.path.join(vm["out"], vm["file"])
 
 
-def names(image, build, step="build"):
-    """The paths and names of the build VM of a Build's pass (PASSES), and the pass's values."""
+def names(image, build, step="build", system_disk_gib=None):
+    """The paths and names of the build VM of a Build's pass (PASSES), and the pass's values,
+    its output filesystem and file cap from the Build's system_disk_gib (limits)."""
     vm = _named(f"{image}-{build}-{step}")
     work, run = vm["work"], vm["run"]
-    return {**vm, **PASSES[step], "system": os.path.join(work, "system.qcow2"),
+    return {**vm, **PASSES[step], **limits(step, system_disk_gib), "system": os.path.join(work, "system.qcow2"),
             "scratch": os.path.join(work, "scratch.qcow2"), "input": os.path.join(work, "input.raw"),
             "seed": os.path.join(work, "seed.iso"), "log_socket": os.path.join(run, "log.sock"),
             "fs_socket": os.path.join(run, "virtiofs.sock")}
@@ -1013,12 +1034,13 @@ def _named(ident):
             "out_image": os.path.join(paths.BUILD_VM, f"out-{ident}.img"), "run": os.path.join(RUN, ident)}
 
 
-def _pass(image, build, step, job, context, hand_in, src, say, seen, take):
+def _pass(image, build, step, job, context, hand_in, src, say, seen, take, system_disk_gib=None):
     """One build VM of the Build, its pass `step`, to its end: take(path) of the file it handed
     out, while its output filesystem is mounted read-only and nothing runs that could change it;
     take's answer. The output filesystem is unmounted and deleted afterwards, whatever happened.
-    The count's VM gives way to a Build (_give_way)."""
-    vm = {**names(image, build, step), "yields": step == "count"}
+    The count's VM gives way to a Build (_give_way). system_disk_gib: the Setting of the Build,
+    which its caps follow (limits)."""
+    vm = {**names(image, build, step, system_disk_gib), "yields": step == "count"}
     image_file = _host_ready(vm["online"])
     uids = ids()
     say(f"== {image}: {vm['doing']} {vm['domain']} (image {os.path.basename(image_file)})")
@@ -1054,25 +1076,26 @@ def import_dir(image, build):
     return os.path.join(paths.BUILD_VM, f"import-{image}-{build}")
 
 
-def build_image(image, build, job, context, hand_in, src, say, seen, take):
+def build_image(image, build, job, context, hand_in, src, say, seen, take, system_disk_gib):
     """podman build in the first build VM of the Build, online: take(path) of the image archive
     it handed out (the import), whose answer this returns; the archive and its output directory
     are deleted after it. job: tag, build_args ([[name, value]]) and containerfile (in the
     context; None: the context on stdin). context: the tar of a Recipe (bytes) or a directory.
     hand_in: [(reference in the Host's storage, name in the VM)]. src: the run's copy of the
-    Release. seen(line): each line of the VM's log. Failed when the build VM cannot run, or ends
-    without the archive."""
-    return _pass(image, build, "build", job, context, hand_in, src, say, seen, take)
+    Release. seen(line): each line of the VM's log. system_disk_gib: the Build's Setting.
+    Failed when the build VM cannot run, or ends without the archive."""
+    return _pass(image, build, "build", job, context, hand_in, src, say, seen, take, system_disk_gib)
 
 
-def make_disk(image, build, job, hand_in, src, say, take):
+def make_disk(image, build, job, hand_in, src, say, take, system_disk_gib):
     """bootc-image-builder in the second build VM of the Build, offline (no network device):
     take(path) of the disk.qcow2 it handed out (the Host's check and rewrite), whose answer this
     returns; the disk and its output directory are deleted after it. job: tag (the image the
     Host checked), builder and buildroot (bootc-image-builder and fedora-bootc), by their names
     in the VM, and config (bootc-image-builder's config.toml). hand_in: those three images, as
-    for build_image. Failed when the build VM cannot run, or ends without the disk."""
-    return _pass(image, build, "disk", job, None, hand_in, src, say, lambda line: None, take)
+    for build_image. system_disk_gib: the Build's Setting, which its caps follow. Failed when
+    the build VM cannot run, or ends without the disk."""
+    return _pass(image, build, "disk", job, None, hand_in, src, say, lambda line: None, take, system_disk_gib)
 
 
 def count(image, build, tag, say):

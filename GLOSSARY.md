@@ -15,7 +15,7 @@ _Avoid_: root helper (that is `agentbox watch`), sudo helper, daemon
 _Avoid_: watcher, event daemon
 
 **Settings**:
-The one root-owned record (`/etc/agentbox/settings.json`) of what the owner can tune: Reset age, the time of the Maintenance window, rebuild day, Builds kept, defaults for new VMs, longest Open web, what an Alert with a strong Signal does (`alert_action`), default temporary-entry duration, young-domain threshold, feed interval, package minimum age, Orca version, automatic updates, Activity retention, session length and language (German UI: Einstellungen). Every value has a built-in default. The Control Room password and everything in the Host setup are not Settings; they change only on the Host.
+The one root-owned record (`/etc/agentbox/settings.json`) of what the owner can tune: Reset age, the time of the Maintenance window, rebuild day, Builds kept, defaults for new VMs, the System disk size (`system_disk_gib`), longest Open web, what an Alert with a strong Signal does (`alert_action`), default temporary-entry duration, young-domain threshold, feed interval, package minimum age, Orca version, automatic updates, Activity retention, session length and language (German UI: Einstellungen). Every value has a built-in default. The Control Room password and everything in the Host setup are not Settings; they change only on the Host.
 _Avoid_: config, preferences, options
 
 **Sign-in link**:
@@ -85,7 +85,7 @@ A throwaway VM a Build runs in instead of the Host: started from the signed Fedo
 _Avoid_: builder, build container
 
 **System disk**:
-A VM's disposable disk, recreated on every Reset from its Image's current Build or the Build it is pinned to.
+A VM's disposable disk, recreated on every Reset from its Image's current Build or the Build it is pinned to; its size is the Setting `system_disk_gib` the Build was made with (German UI: Systemplatte).
 _Avoid_: root disk, OS disk
 
 **Data disk**:

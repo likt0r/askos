@@ -32,7 +32,7 @@ class RuleFileTest(unittest.TestCase):
     def test_it_allows_only_the_build_vms_virtiofsd_socket(self):
         """The one rule names the socket as build_vm_run names it, RUN/<id>/virtiofs.sock:
         a moved run directory or socket, or a broader rule, fails here."""
-        vm = build_vm_run.names("base", "20260101-1530")
+        vm = build_vm_run.names("base", "20260101-1530", system_disk_gib=30)
         run = build_vm_run.RUN.removeprefix(paths.ROOT)
         inside = os.path.relpath(vm["fs_socket"], build_vm_run.RUN)
         # <id>/<socket>: the rule's * stands for the id directory, nothing deeper

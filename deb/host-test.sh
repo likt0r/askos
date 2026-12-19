@@ -712,8 +712,10 @@ step_build_base() {
     free_kib=$(df -Pk /var/lib/agentbox | awk 'NR==2 {print $4}')
     mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
     log "free on /var/lib/agentbox: $((free_kib / 1024 / 1024)) GiB; memory: $((mem_kib / 1024 / 1024)) GiB"
-    if [ "$free_kib" -lt $((172 * 1024 * 1024)) ]; then
-        log "WARNING: less than 172 GiB free: ADR 0025's free-space rule may stop the Build"
+    # ADR 0025's free-space rule for the second build VM at the default system_disk_gib of 30:
+    # its disk cap (30 + 4 GiB), 2 GiB more for its output filesystem, and 10 GiB besides
+    if [ "$free_kib" -lt $((46 * 1024 * 1024)) ]; then
+        log "WARNING: less than 46 GiB free: ADR 0025's free-space rule may stop the Build"
     fi
     base_build_state_into line
     read -r _ before _ _ <<< "$line"

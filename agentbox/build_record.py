@@ -11,6 +11,8 @@ recipes.py read. It stays a plain dict; new() makes the only first form it has:
   base_build              a derived Image's Base Build
   package_min_age_days, orca_version, playwright_version, fedora_bootc_digest, builder_digest
                           what it was built with (a derived Image takes its Base Build's)
+  system_disk_gib        the Setting system_disk_gib of its run: the size of its root
+                          filesystem, and what its build VMs' caps follow
   unit, actor             the unit agentbox-build@<target> that ran it, and who asked
   agents, tools           the versions read from its image (versions.py)
   problems, error         what rejected or failed it
@@ -67,15 +69,16 @@ def new_id(image):
 
 
 def new(image, build, *, status, step, started, finished, unit, actor, build_vm, release=None, recipe_sha256=None,
-        package_min_age_days=None, orca_version=None, playwright_version=None, fedora_bootc_digest=None,
-        builder_digest=None, error=None):
+        package_min_age_days=None, orca_version=None, playwright_version=None, system_disk_gib=None,
+        fedora_bootc_digest=None, builder_digest=None, error=None):
     """A Build's first record, not saved yet: a running Build's, or the failed Build a run records
     when it fails before any Build (`step` pins or source). What it finds later (base_build,
     agents, tools, problems, safeguards, container) starts empty."""
     return {"image": image, "build": build, "status": status, "step": step, "started": started,
             "finished": finished, "release": release, "base_build": None, "recipe_sha256": recipe_sha256,
             "package_min_age_days": package_min_age_days, "orca_version": orca_version,
-            "playwright_version": playwright_version, "fedora_bootc_digest": fedora_bootc_digest,
+            "playwright_version": playwright_version, "system_disk_gib": system_disk_gib,
+            "fedora_bootc_digest": fedora_bootc_digest,
             "builder_digest": builder_digest, "unit": unit, "actor": actor, "agents": None, "tools": None,
             "problems": [], "error": error, "safeguards": None, "container": False, "build_vm": build_vm}
 

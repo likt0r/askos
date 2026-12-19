@@ -33,6 +33,7 @@ export const SETTING_SPECS: Record<string, Spec> = {
   rebuild_day: { type: 'choice', options: DAYS },
   builds_kept: { type: 'int', min: 1, max: 20 },
   build_vm: { type: 'choice', options: ['true', 'false'], boolean: true },
+  system_disk_gib: { type: 'int', min: 20, max: 500, unit: 'GiB' },
   default_memory_mib: { type: 'int', min: 1024, max: 1048576, unit: 'MiB' },
   default_data_disk_gib: { type: 'int', min: 1, max: 16384, unit: 'GiB' },
   default_image: { type: 'name' },
@@ -53,7 +54,7 @@ export const SETTING_SPECS: Record<string, Spec> = {
 }
 
 export const SETTING_GROUPS: { id: string, keys: string[] }[] = [
-  { id: 'schedule', keys: ['maintenance_time', 'reset_age_days', 'auto_update', 'rebuild_day', 'builds_kept', 'build_vm', 'package_min_age_days', 'orca_version', 'playwright_version'] },
+  { id: 'schedule', keys: ['maintenance_time', 'reset_age_days', 'auto_update', 'rebuild_day', 'builds_kept', 'build_vm', 'system_disk_gib', 'package_min_age_days', 'orca_version', 'playwright_version'] },
   { id: 'newVms', keys: ['default_memory_mib', 'default_data_disk_gib', 'default_image', 'default_container_image_cleanup', 'default_container_image_cleanup_days'] },
   { id: 'access', keys: ['alert_action', 'hold_seconds', 'open_web_max_minutes', 'temporary_entry_default', 'young_domain_days', 'feed_interval_hours'] },
   { id: 'controlRoom', keys: ['activity_retention_days', 'session_hours', 'default_language'] },

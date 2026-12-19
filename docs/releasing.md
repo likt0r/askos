@@ -107,7 +107,8 @@ each Release that changes the Host side** (anything under `agentbox/`, `vm/`, `r
 or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed (#318).
 
 1. Make a fresh Ubuntu 26.04 LTS VM with nested KVM, the memory a Base Build needs (16 GiB,
-   ADR 0025) and enough disk for it (172 GiB free, its free-space rule). Snapshot it: the
+   ADR 0025) and enough disk for it (46 GiB free with the default `system_disk_gib` of 30, its
+   free-space rule). Snapshot it: the
    script expects a fresh Host and refuses one that is set up already.
 2. Build the `.deb` of the commit in an Ubuntu 26.04 container ([deb/build.sh](../deb/build.sh),
    with the Control Room UI), copy it and `deb/host-test.sh` into the VM, and run it as root

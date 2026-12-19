@@ -352,7 +352,9 @@ flowchart LR
   again and leaves out a line that is none (ADR 0019); a failure leaves the VM without SSH, not
   without Orca.
 - **System disk** is a copy-on-write layer over a **Build** of the VM's Image and is replaced
-  on every **Reset**.
+  on every **Reset**; its virtual size is that Build's disk, the root filesystem of the Setting
+  `system_disk_gib` it was made with and /boot, so a VM's System disk changes size only with a
+  Reset onto a Build made with another value.
   **Data disk** keeps repositories, Orca's identity and pairings, agent transcripts, build
   caches and the agent's Podman storage ([ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)):
   the VM's containers with their Container images and volumes survive a Reset and come back
@@ -1213,9 +1215,10 @@ Host after every Build
   What still runs from the Image is under [Agent Box's own code](#agent-boxs-own-code). The link
   `images/<image>.qcow2` moves to `images/<image>-<build>.qcow2` in one rename. Each step is
   recorded in the Build's record under `/var/lib/agentbox/builds`, with the package minimum
-  age, the pins of Orca and Playwright and the digests of fedora-bootc
-  (`fedora_bootc_digest`) and bootc-image-builder (`builder_digest`) it was built with (a
-  derived Image has its Base Build's age, pins and fedora-bootc).
+  age, the pins of Orca and Playwright, the Setting `system_disk_gib` (`system_disk_gib`) and
+  the digests of fedora-bootc (`fedora_bootc_digest`) and bootc-image-builder
+  (`builder_digest`) it was built with (a derived Image has its Base Build's age, pins and
+  fedora-bootc; its System disk is the run's `system_disk_gib`).
 - **Pinned digests** (#144, `agentbox/digests.py`): a Build takes two images from quay.io,
   `quay.io/fedora/fedora-bootc:44` (what the Base image starts from, and the disk step's
   buildroot) and `quay.io/centos-bootc/bootc-image-builder:latest` (the disk step), and
@@ -1344,7 +1347,8 @@ Host after every Build
     root reads the header of the `disk.qcow2` it handed out with `qemu-img info -f
     qcow2` (the format named, never guessed; 1 GiB of address space and 30 s of CPU) and refuses a
     qcow2 that names a backing file or an external data file, one that is encrypted, marked
-    corrupt or larger than 160 GiB. The rewrite starts only with room under
+    corrupt or larger than the disk cap of the Setting `system_disk_gib` (that plus 4 GiB), as
+    a file or as a virtual size, a refusal that names the Setting. The rewrite starts only with room under
     `/var/lib/agentbox/images` for as much as the VM's file and 10 GiB besides. `qemu-img convert
     -f qcow2 -O qcow2` then writes a new qcow2 from it, opened through a `json:` filename with
     `"backing": null`. It parses what a VM wrote, so it runs as `agentbox-buildvm`, not root
@@ -1372,12 +1376,18 @@ Host after every Build
     and upgrades nothing and powers the VM off when the driver `build-vm-run` (also from the
     seed) ends, also after a failure.
   - **What comes out**: its output directory is the root of a filesystem of its own, so what
-    the VM writes there is bounded however fast it writes: an ext4 of 66 GiB for the first build
-    VM and of 162 GiB for the second, with one inode per MiB and a 64 MiB journal (65.86 GiB and
-    161.83 GiB free, so an archive at its 64 GiB cap and a disk at its 160 GiB cap fit) in a
-    sparse image file, made by root and loop-mounted `nosuid,nodev,noexec`; a build VM starts
-    only with room for all of it and 10 GiB besides under `/var/lib/agentbox/build-vm`, checked
-    before anything is written and again after each thing handed in.
+    the VM writes there is bounded however fast it writes: an ext4 of the pass's cap and 2 GiB
+    more, with one inode per MiB and a 64 MiB journal (almost the whole 2 GiB stays free, so a
+    file up to its cap fits) in a sparse image file, made by root and loop-mounted
+    `nosuid,nodev,noexec`; a build VM starts only with room for all of it and 10 GiB besides
+    under `/var/lib/agentbox/build-vm`, checked before anything is written and again after
+    each thing handed in. The caps follow the Setting `system_disk_gib` of the Build's run,
+    read once at its start (and kept in its record): the first build VM's image archive at
+    most `system_disk_gib` GiB (an image larger than its root filesystem cannot become a
+    disk), the disk.qcow2 the second hands out at most that plus 4 GiB (/boot and qcow2
+    metadata), as a file and as a virtual size (the Build's disk rewritten from it: at most its
+    virtual size and 1 GiB of metadata, the rewrite's limit). At the default 30 GiB that is 42 GiB of room for the first build VM and
+    46 GiB for the second.
     It is served over virtiofs by a virtiofsd Agent Box starts, not libvirt's, which runs as
     root: a transient unit of the service user `agentbox-buildvm`, whose socket systemd makes
     (`root`, the group that reads QEMU's files, `0660`) and hands over, in virtiofsd's own sandbox as the root of a user
@@ -1387,7 +1397,7 @@ Host after every Build
     taken. Then root takes the directory back, mounts the filesystem read-only and opens
     exactly `result.json` and `image.oci.tar` (the first build VM) or `disk.qcow2` (the second)
     in it, never through a link: regular files of `agentbox-buildvm` with one link, at most
-    64 KiB, 64 GiB and 160 GiB. A failed VM's reason comes from `result.json`, as text. The
+    64 KiB, and the pass's cap. A failed VM's reason comes from `result.json`, as text. The
     filesystem is unmounted and deleted once the Host took the file, and after a failure.
   - **Its log**: the virtio-serial channel `org.agentbox.build-log` reaches the Build run line
     by line; each line, cleaned like any text from a VM (control characters out, at most
@@ -1980,7 +1990,8 @@ Maintenance window (`rebuild_day`; its Reset check
 applies it before a page shows, likewise `browser`; a file agentbox refuses stops the Control
 Room instead of giving it the defaults, which can be wider than what the owner set, see
 Control Room), the Builds
-(`package_min_age_days`, `orca_version`, `playwright_version`, `builds_kept`, `build_vm`), the
+(`package_min_age_days`, `orca_version`, `playwright_version`, `builds_kept`, `build_vm`,
+`system_disk_gib`), the
 version check's package count (`build_vm`), `agentbox status` and the `services` event
 (`build_vm`) and temporary Allowlist entries
 (`temporary_entry_default`). The Control Room API (`GET`/`PATCH /api/v1/settings`) passes every change to `agentbox set-settings`, accepts
@@ -2003,7 +2014,15 @@ cannot make the next Build, a Recipe's included, run as root on the Host. While 
 `services` event's `warnings` carry `builds_on_host` on Fedora, and the Control Room's System page shows
 a lasting notice that Builds run as root on the Host, with the command that turns the build VMs
 on; it goes only when the Setting is on. On Ubuntu they carry `build_vm_required` instead:
-Builds fail there rather than run on the Host. Changing Settings is recorded in Activity as kind `settings`. A
+Builds fail there rather than run on the Host.
+`system_disk_gib` (30 by default, 20 to 500): the size of a VM's System disk, the OS, the
+agent's home until the next Reset and `/var` (repositories, Container images and caches are on
+the Data disk, [ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)). Each Build's
+root filesystem is that big, and the caps of its build VMs follow from it ([Images and
+Builds](#images-and-builds)). A Build run reads it once at its start, so a change applies from
+the next Build, and a VM gets the new size at its next Reset, from the Build it resets onto:
+its System disk is a copy-on-write layer over that Build, of its virtual size.
+Changing Settings is recorded in Activity as kind `settings`. A
 `settings.json` that still holds `reset_time` (from before the Maintenance window) reads as
 `maintenance_time` two hours before it, when the version check ran, and `rebuild_time` is
 ignored; the next write leaves both out, and `set-settings` refuses them as unknown.

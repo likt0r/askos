@@ -50,6 +50,10 @@ see [SECURITY.md](SECURITY.md).
   what its projects use); for Builds in build VMs 16 GiB in all, with 8 GiB free while a
   Build runs (below that, Builds run as root on the Host on Fedora; on Ubuntu they fail, see
   [Builds in build VMs](#builds-in-build-vms))
+- Free disk space for a Build under `/var/lib/agentbox`: 46 GiB with the default
+  `system_disk_gib` of 30 (42 GiB for the first build VM, which builds the image, and 46 GiB
+  for the second, which makes the disk; one runs at a time), and more as that Setting is
+  raised: its value plus 16 GiB (see [Settings](#settings))
 - Orca on your laptops, and on the Host (`/opt/Orca`) for the Observer, which reads the agents'
   status (the Images take Orca from its GitHub release, not from the Host)
 - A GitHub App you own (see below) and a Claude subscription or API account
@@ -834,7 +838,10 @@ access but nothing of the Host, your home network or the other VMs to reach, run
 build`; the Host imports and checks the image it hands out; the second, without any network,
 makes the disk from exactly the image the Host checked. Each starts from Fedora's signed Cloud
 image (fetched and checked by the version check) with new, empty disks and is gone afterwards.
-The daily count of package updates runs in a build VM too. A build VM needs KVM and 8 GiB of
+The daily count of package updates runs in a build VM too. Their caps follow the Setting
+`system_disk_gib`: the image archive at most that, the disk 4 GiB more, each output filesystem
+2 GiB more, and a build VM starts only with 10 GiB besides (see [Settings](#settings)).
+A build VM needs KVM and 8 GiB of
 free memory while it runs, so `sudo agentbox setup` turns `build_vm` off on a Fedora Host
 without KVM or with less than 16 GiB of memory, and says so; on Ubuntu it never turns it off,
 and warns instead that Builds will fail there. A Build that cannot start a build VM (no KVM,
@@ -1019,6 +1026,7 @@ no longer counts; the next change writes the file without both.
 | `rebuild_day` | sun | mon…sun, the day the Maintenance window builds every Image; when that day's window did not, the next window does, once |
 | `builds_kept` | 3 | 1–20, Builds kept per Image (from the next Build) |
 | `build_vm` | true | true, false: Builds and the daily package count run in throwaway build VMs (see [Builds in build VMs](#builds-in-build-vms)); false runs them as root on the Host, which Ubuntu does not allow (Builds run only in build VMs there, [ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md)). `agentbox setup` sets it to false on a Fedora Host without KVM or 16 GiB of memory, and never on Ubuntu. Only `sudo agentbox set-settings build_vm=false` at the Host on Fedora turns it off, never the Control Room (from the next Build) |
+| `system_disk_gib` | 30 | 20–500: the System disk of every VM (the OS, the agent's home until the next Reset, `/var`; repositories, Container images and caches are on the Data disk). Every Build's root filesystem is this big, and the caps of the build VMs follow from it: the image archive at most this, the disk 4 GiB more, each output filesystem 2 GiB more, and a build VM needs 10 GiB besides (46 GiB free for a Build at 30). Applies at the next Build; VMs get the new size at their next Reset |
 | `default_memory_mib`, `default_data_disk_gib`, `default_image` | 26624, 300, base | defaults of `create` |
 | `default_container_image_cleanup`, `default_container_image_cleanup_days` | true, 7 | true, false and 1–365: the Container image cleanup a new VM starts with (for new VMs) |
 | `open_web_max_minutes` | 240 | 1–1440, longest Open web |
