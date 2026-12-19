@@ -97,6 +97,72 @@ sudo apt install ./agentbox_X.Y.Z_amd64.deb
 
 A new Host is set up afterwards with `sudo agentbox setup`.
 
+## Checking the whole Host on Ubuntu 26.04 by hand
+
+The `.deb`'s tests in CI (`deb/install-test.sh`, `deb/upgrade-test.sh`, in `ubuntu:26.04`
+containers) show that the package installs, updates and removes cleanly, and the Host steps a
+container can show. No container starts libvirt, a build VM or a VM, so the whole Host is
+checked by hand with [`deb/host-test.sh`](../deb/host-test.sh), on a throwaway VM: **before
+each Release that changes the Host side** (anything under `agentbox/`, `vm/`, `rpm/`, `deb/`
+or the AppArmor rule), so that a Release does not break an Ubuntu Host unnoticed (#318).
+
+1. Make a fresh Ubuntu 26.04 LTS VM with nested KVM, the memory a Base Build needs (16 GiB,
+   ADR 0025) and enough disk for it (172 GiB free, its free-space rule). Snapshot it: the
+   script expects a fresh Host and refuses one that is set up already.
+2. Build the `.deb` of the commit in an Ubuntu 26.04 container ([deb/build.sh](../deb/build.sh),
+   with the Control Room UI), copy it and `deb/host-test.sh` into the VM, and run it as root
+   inside `tmux`, so that a dropped SSH session does not end it (the Base Build alone takes
+   about 30 minutes, the whole run about an hour):
+
+   ```
+   tmux
+   sudo deb/host-test.sh --throwaway-vm agentbox_X.Y.Z_amd64.deb
+   ```
+
+   `--throwaway-vm` confirms that the VM may be changed, rebooted and powered off; without it
+   the script refuses, as it refuses anything but root on an Ubuntu 26.04 VM with `/dev/kvm`
+   that is not set up yet.
+
+   It installs the `.deb` with apt, runs `agentbox setup` in Local-only with ufw inactive and
+   again with ufw active, runs a Base Build in build VMs (recording the AppArmor evidence around
+   their virtiofsd and log sockets), creates and starts a VM and checks from inside it that DNS
+   answers every name with the Host, that the proxy allows `github.com` and holds or refuses
+   another name, that a direct IP is dropped and that a VM secret arrives; then Activity in its
+   journald namespace, the Control Room on loopback only, `agentbox import`, QEMU reading a
+   `0640` file of `agentbox-qemu`, the `libvirt-guests` and `nftables.service` facts, that the
+   `nftables.service` drop-in brings both own tables back after a restart, a reload and a stop,
+   a Host reboot and a Host poweroff. It stops at the first failed check.
+3. **SSH into the VM keeps working.** Before it enables ufw, the script allows the TCP ports the
+   VM's SSH server listens on (from `ssh.socket`, `sshd -T` and the listening sockets, since
+   `sudo` drops `SSH_CONNECTION`), with the comment `agentbox host-test: SSH into this VM`. A VM
+   without an SSH server is reached through its console.
+4. The reboot and the poweroff continue the run by themselves through a systemd unit that runs
+   once at the next boot (`agentbox-host-test-resume.service`); after the poweroff, start the
+   VM again by hand. The continued run writes to the same log; follow it with
+   `sudo tail -f /var/lib/agentbox-host-test/host-test.log` or
+   `journalctl -fu agentbox-host-test-resume.service`.
+5. Network mode is checked last: the Control Room is reached from a home network and refused
+   from another, with ufw active and then by the Own table alone (ufw off for that moment).
+   Both networks are network namespaces on the same VM (`hthome-<run>`, `htout-<run>`), not two
+   machines; `--home-network` and `--bind` choose the addresses.
+6. The result is the log's last line and the file `result` in the state directory: `PASSED`
+   (exit 0) only when every step ran and passed. `--no-reboot` leaves the reboot and the
+   poweroff out, for a quicker run while debugging; its result is `INCOMPLETE` (exit 3) and the
+   summary lists the skipped steps, so it is never a record. A failed check ends with
+   `host-test: FAIL:` and what was expected and found (exit 1); a failed run removes the
+   resume unit and its network namespaces, and its last lines say what it left (ufw's rules
+   after the drop-in check, Network mode). After a failure, start again from the snapshot.
+7. Attach the log, `/var/lib/agentbox-host-test/host-test.log`, and the AppArmor evidence,
+   `/var/lib/agentbox-host-test/apparmor-evidence.txt`, to the pull request. README.md names
+   Ubuntu 26.04 LTS as a Host on the strength of such a recorded run.
+
+The state directory (`--state`, default `/var/lib/agentbox-host-test`) must be an absolute path
+that does not exist yet, or one an earlier run of the script made: the script never changes the
+mode of a directory it did not make. It makes it `0711`, so the owner reaches the SSH key and the
+import folder that agentbox, run through sudo, reads with the owner's rights; the files with
+secrets in it are `0600`. The script runs only as root on Ubuntu 26.04 in a VM, and
+changes that VM: never run it on a real Host or laptop.
+
 ## Updating a Host
 
 A newer Release is downloaded and checked the same way and installed over the old one:
