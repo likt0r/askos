@@ -257,6 +257,8 @@ flowchart LR
   placeholder under `/etc`: there the files of that Release stay until the owner deletes them
   ([docs/releasing.md](docs/releasing.md)). The VM starts on its first `agentbox pair` or Orca
   connection.
+- A VM has as many vCPUs as the Host has, but at most 24; more than the Host has would only
+  slow it down.
 - `agentbox set-memory` changes a VM's memory limit (1024 MiB up to the Host's memory, as
   in `create`): it writes the record and defines the domain again (the `regenerate` step for
   that VM), holding the registry lock, the record's lock and the VM's lifecycle lock, so no
