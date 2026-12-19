@@ -43,8 +43,9 @@ see [SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-- Fedora, the current or the previous release (tested on Fedora 44), on a machine with KVM
-  (AMD-V/VT-x enabled in the firmware): a home server, or the laptop you work on
+- Fedora, the current or the previous release (tested on Fedora 44), or Ubuntu 26.04 LTS (the
+  whole Host checked by `deb/host-test.sh`), on a machine with KVM (AMD-V/VT-x enabled in the
+  firmware): a home server, or the laptop you work on
 - Enough memory for the VMs you want to run (each VM needs roughly 1 GB on top of
   what its projects use); for Builds in build VMs 16 GiB in all, with 8 GiB free while a
   Build runs (below that, Builds run as root on the Host on Fedora; on Ubuntu they fail, see
@@ -73,8 +74,7 @@ sudo dnf install ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm
 agentbox version
 ```
 
-On Ubuntu 26.04 LTS (the `.deb`; the Host is not supported yet, see [Unsupported
-platforms](#unsupported-platforms)):
+On Ubuntu 26.04 LTS (the `.deb`):
 
 ```sh
 gh release download vX.Y.Z -R likt0r/askos -p '*.deb' -p SHA256SUMS
@@ -186,13 +186,6 @@ Host](docs/releasing.md#updating-a-host) in docs/releasing.md.
 
 ### Unsupported platforms
 
-- **Ubuntu as the Host:** not supported yet. The `.deb` for Ubuntu 26.04 LTS ships with each
-  Release ([ADR 0031](docs/adr/0031-ubuntu-26-04-becomes-a-host-before-the-mac.md),
-  [#317](https://github.com/likt0r/askos/issues/317)), but the whole Host on Ubuntu is checked
-  only by [#318](https://github.com/likt0r/askos/issues/318): until that passes, Ubuntu stays
-  unsupported. The Host's facts are chosen per distribution from `/etc/os-release`: QEMU's
-  user and groups, Fedora's keys, the install hint, and the Control Room's reboot notice
-  (`dnf needs-restarting` on Fedora, `/var/run/reboot-required` on Ubuntu).
 - **Debian, Ubuntu releases other than 26.04 LTS and other distributions:** there is no package
   for them; each would add to the testing ([ADR
   0009](docs/adr/0009-agent-box-ships-as-a-fedora-rpm.md),
