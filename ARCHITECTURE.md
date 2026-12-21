@@ -355,7 +355,9 @@ flowchart LR
   on every **Reset**; its virtual size is that Build's disk, the root filesystem of the Setting
   `system_disk_gib` it was made with and /boot, so a VM's System disk changes size only with a
   Reset onto a Build made with another value.
-  **Data disk** keeps repositories, Orca's identity and pairings, agent transcripts, build
+  **Data disk** keeps repositories, Orca's identity and pairings, agent transcripts (Claude
+  Code's `~/.claude/projects`, codex's `~/.codex/sessions`, opencode's sessions and chosen
+  model in `~/.local/share/opencode` and `~/.local/state/opencode`), build
   caches and the agent's Podman storage ([ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)):
   the VM's containers with their Container images and volumes survive a Reset and come back
   stopped, and nothing else of Podman's user configuration is kept. Agent settings and hooks
@@ -367,7 +369,20 @@ flowchart LR
   meanwhile: `guest-setup` starts before the agent's user manager (and cron and at, should an
   Image have them), and the guest-agent wrappers that run as the agent run only once it has
   finished (`agentbox-inbox` waits up to 60 s, the Container image cleanup skips the VM for
-  that hour).
+  that hour). Logins made in the VM land next to opencode's sessions on the Data disk
+  (`auth.json` from `opencode auth login`, `mcp-auth.json` with MCP servers' OAuth tokens,
+  the login tables of `opencode.db`); `guest-setup` deletes them at every start, keeping the
+  sessions, so none outlives the next one, like a Codex login, which stays on the System
+  disk. So do approvals saved as "always" (`opencode.db`'s `permission` table and each
+  session's own rules) and the commands opencode runs when it creates a worktree
+  (`project.commands`, `workspace.extra`), like agent settings; triggers and views, which
+  opencode never makes, are dropped first, so none can put the rows back. Each step stands
+  alone, and the database is checked afterwards: when any of it is still there (a planted
+  constraint made a step fail, the file is no database), `opencode.db` is set aside as
+  `opencode.db.unclean` and opencode starts with a new one, without the sessions. A file it
+  cannot remove is reported, and a run past 60 seconds is ended: neither stops the start. This
+  covers `opencode.db` only, not a database opencode is pointed at otherwise (`OPENCODE_DB`,
+  another release channel).
 - A VM learns its name, Orca port, Pairing address, Claude placeholder, VM variables, secrets and
   SSH access from the Host at boot (QEMU fw_cfg); its Claude token never enters it (see
   Credentials). The placeholder (`/var/lib/agentbox/vm-claude/<vm>.placeholder`, entry
@@ -2471,7 +2486,8 @@ laptops.
   per VM, so a VM has only the ones set for it; the Allowlist limits where it can send them.
 - **Credentials you bring into a VM yourself** get none of this: a Codex or OpenCode login, an
   API key in a project's `.env`. Every agent in the VM can read them, and those on the Data disk
-  outlive a Reset; [Credentials](#credentials) covers GitHub, Claude and VM secrets only.
+  outlive a Reset (an OpenCode login only until the next start); [Credentials](#credentials)
+  covers GitHub, Claude and VM secrets only.
   Mitigation: keep them out of VMs; no package-publishing token exists on the box unless one is brought in.
 
 ### Inside a VM
@@ -2510,8 +2526,12 @@ laptops.
   (their code, a `CLAUDE.md`, a project's `.claude/settings.json`, `.npmrc` or `.git/config`),
   build caches (`target/`, `node_modules` in worktrees) that can carry tampered output, the VM's
   containers with their Container images and volumes, which come back stopped
-  ([ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)), and Claude Code's per-project
-  memory, kept with the transcripts under `~/.claude/projects`.
+  ([ADR 0017](docs/adr/0017-containers-live-on-the-data-disk.md)), Claude Code's per-project
+  memory, kept with the transcripts under `~/.claude/projects`, and opencode's data directory
+  `~/.local/share/opencode`: its sessions, and the Git directories of its snapshots and its
+  worktrees, whose own configuration (a filter, say) runs when opencode next uses them, as a
+  repository's `.git/config` does; only logins, saved approvals and start commands go at
+  each start ([VMs](#vms)).
   Mitigation: a VM deleted with its Data disk (`--delete-data-disk`) and created again starts
   clean.
 
