@@ -67,7 +67,7 @@ def _columns(con, table):
 def _clean(con):
     """Each step on its own, so one that fails (a planted constraint, say) undoes no other."""
     problems = []
-    wal_not_checkpointed = False
+    unclean = []          # what makes the database go aside although its rows are gone
 
     def step(sql):
         try:
@@ -78,9 +78,12 @@ def _clean(con):
 
     # overwrite freed pages so deleted rows are not left in the file
     try:
-        con.execute("PRAGMA secure_delete = ON")
+        on = con.execute("PRAGMA secure_delete = ON").fetchone()
+        if not on or on[0] != 1:
+            unclean.append("secure_delete off")
     except sqlite3.Error as e:
         problems.append(f"opencode.db: {e}")
+        unclean.append("secure_delete off")
     # opencode has no triggers or views: any there was planted, to put rows back, to stand
     # in for a table, or to keep this from ending
     for kind, name in con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchall():
@@ -103,12 +106,12 @@ def _clean(con):
         row = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         busy, log, checkpointed = row
         if busy != 0 or (log >= 0 and log != checkpointed):
-            wal_not_checkpointed = True
+            unclean.append("wal not checkpointed")
             problems.append("opencode.db: wal not checkpointed")
     except sqlite3.Error as e:
-        wal_not_checkpointed = True
+        unclean.append("wal not checkpointed")
         problems.append(f"opencode.db: wal checkpoint: {e}")
-    return problems, wal_not_checkpointed
+    return problems, unclean
 
 
 def _left(con):
@@ -193,11 +196,11 @@ def forget(folder):
         if not aside:
             problems.append("opencode.db set aside as opencode.db.unclean (not a regular file)")
         return problems, may_remain
-    wal_not_checkpointed = False
+    unclean = []
     try:
         con = sqlite3.connect(db, timeout=10)
         try:
-            clean_problems, wal_not_checkpointed = _clean(con)
+            clean_problems, unclean = _clean(con)
             problems += clean_problems
             left = _left(con)
         finally:
@@ -205,8 +208,7 @@ def forget(folder):
     except sqlite3.Error as e:
         problems.append(f"opencode.db: {e}")
         left = ["an unreadable database"]
-    if wal_not_checkpointed and "wal not checkpointed" not in left:
-        left.append("wal not checkpointed")
+    left += [u for u in unclean if u not in left]
     if left:
         # whatever kept it from being cleaned, opencode does not get it back
         aside, failed = _set_aside(db)

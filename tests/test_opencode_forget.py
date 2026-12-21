@@ -313,6 +313,20 @@ CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'pla
         self.assertEqual((code, out), (0, ""))
         self.assertIn("opencode-forget: opencode.db: Not a directory\n", err)
 
+    def test_without_secure_delete_the_database_goes_aside(self):
+        """Removed rows could stay readable in freed pages: the database goes aside instead."""
+        self.make_db()
+        script = os.path.join(self.tmp.name, "forget.py")
+        with open(SCRIPT) as f:
+            code = f.read()
+        # stands in for an SQLite that cannot switch secure_delete on
+        with open(script, "w") as f:
+            f.write(code.replace('"PRAGMA secure_delete = ON"', '"PRAGMA secure_delete = OFF"'))
+        r = subprocess.run([sys.executable, "-I", script, self.dir], capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assertIn("set aside as opencode.db.unclean (secure_delete off)", r.stderr)
+        self.assertFalse(os.path.exists(self.db))
+
     def test_needs_the_folder(self):
         code, _, err = self.run_script("a", "b")
         self.assertEqual((code, err), (2, "usage: opencode-forget <opencode data dir>\n"))
