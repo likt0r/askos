@@ -31,6 +31,7 @@ file never stops the VM.
 import os
 import shutil
 import sqlite3
+import stat
 import sys
 
 FILES = ("auth.json", "mcp-auth.json")
@@ -51,6 +52,15 @@ def _quoted(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def _tables(con):
+    return {name.lower(): name for (name,) in
+            con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def _columns(con, table):
+    return {r[1].lower(): r[1] for r in con.execute(f"PRAGMA table_xinfo({_quoted(table)})")}
+
+
 def _clean(con):
     """Each step on its own, so one that fails (a planted constraint, say) undoes no other."""
     problems = []
@@ -66,13 +76,18 @@ def _clean(con):
     # in for a table, or to keep this from ending
     for kind, name in con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchall():
         step(f"DROP {kind.upper()} IF EXISTS {_quoted(name)}")
-    have = {n for (n,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    have = _tables(con)
     for table in TABLES:
-        if table in have:
-            step(f"DELETE FROM {_quoted(table)}")
+        real = have.get(table)
+        if real is not None:
+            step(f"DELETE FROM {_quoted(real)}")
     for table, column in COLUMNS:
-        if table in have and column in {r[1] for r in con.execute(f"PRAGMA table_info({_quoted(table)})")}:
-            step(f"UPDATE {_quoted(table)} SET {_quoted(column)} = NULL")
+        real = have.get(table)
+        if real is None:
+            continue
+        columns = _columns(con, real)
+        if column in columns:
+            step(f"UPDATE {_quoted(real)} SET {_quoted(columns[column])} = NULL")
     return problems
 
 
@@ -80,24 +95,49 @@ def _left(con):
     """What of it is still there, checked afresh: none of it may be."""
     left = [f"{kind} {name}" for kind, name in
             con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')")]
-    have = {n for (n,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    have = _tables(con)
     for table in TABLES:
-        if table in have and con.execute(f"SELECT count(*) FROM {_quoted(table)}").fetchone()[0]:
+        real = have.get(table)
+        if real is not None and con.execute(f"SELECT count(*) FROM {_quoted(real)}").fetchone()[0]:
             left.append(f"rows in {table}")
     for table, column in COLUMNS:
-        if table not in have or column not in {r[1] for r in con.execute(f"PRAGMA table_info({_quoted(table)})")}:
+        real = have.get(table)
+        if real is None:
             continue
-        if con.execute(f"SELECT count(*) FROM {_quoted(table)} WHERE {_quoted(column)} IS NOT NULL").fetchone()[0]:
+        columns = _columns(con, real)
+        if column not in columns:
+            continue
+        if con.execute(f"SELECT count(*) FROM {_quoted(real)} "
+                       f"WHERE {_quoted(columns[column])} IS NOT NULL").fetchone()[0]:
             left.append(f"{table}.{column}")
     return left
 
 
 def _set_aside(db):
     """opencode starts with a new database; the old one stays as <name>.unclean (replacing an
-    earlier one), its journal files with it, for the owner to look at or delete."""
+    earlier one), its journal files with it, for the owner to look at or delete. Whatever is in
+    the way goes first; if the old one cannot be moved, it is removed instead."""
+    problems = []
     for suffix in ("", "-wal", "-shm", "-journal"):
-        if os.path.lexists(db + suffix):
-            os.replace(db + suffix, db + ".unclean" + suffix)
+        source = db + suffix
+        target = db + ".unclean" + suffix
+        if os.path.lexists(target):
+            try:
+                remove(target)
+            except OSError:
+                pass
+        if not os.path.lexists(source):
+            continue
+        try:
+            os.replace(source, target)
+        except OSError as e:
+            try:
+                remove(source)
+            except OSError as e2:
+                problems.append(f"opencode.db{suffix} could not be set aside: {e2.strerror}")
+            else:
+                problems.append(f"opencode.db{suffix} could not be moved aside and was removed: {e.strerror}")
+    return problems
 
 
 def forget(folder):
@@ -108,7 +148,20 @@ def forget(folder):
         except OSError as e:
             problems.append(f"{name}: {e.strerror}")
     db = os.path.join(folder, "opencode.db")
-    if not os.path.isfile(db):
+    try:
+        mode = os.lstat(db).st_mode
+    except FileNotFoundError:
+        return problems
+    except OSError as e:
+        problems.append(f"opencode.db: {e.strerror}")
+        return problems
+    if not stat.S_ISREG(mode):
+        # a directory, FIFO or link is not opened (a FIFO would block, a link goes elsewhere)
+        aside = _set_aside(db)
+        if aside:
+            problems += aside
+        else:
+            problems.append("opencode.db set aside as opencode.db.unclean (not a regular file)")
         return problems
     try:
         con = sqlite3.connect(db, timeout=10)
@@ -122,11 +175,11 @@ def forget(folder):
         left = ["an unreadable database"]
     if left:
         # whatever kept it from being cleaned, opencode does not get it back
-        try:
-            _set_aside(db)
+        aside = _set_aside(db)
+        if aside:
+            problems += aside
+        else:
             problems.append(f"opencode.db set aside as opencode.db.unclean ({', '.join(left)})")
-        except OSError as e:
-            problems.append(f"opencode.db could not be set aside: {e.strerror}")
     return problems
 
 

