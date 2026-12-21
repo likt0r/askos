@@ -322,6 +322,63 @@ CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'pla
             self.assertEqual(f.readline(), "#!/usr/bin/python3 -I\n")
         self.assertTrue(os.access(SCRIPT, os.X_OK))
 
+    def test_exit_1_when_logins_may_remain(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        self.write("auth.json", '{"opencode-go": {"type": "api", "key": "sk-SECRET"}}')
+        # a database that needs setting aside (not a regular file)
+        os.mkdir(self.db)
+        os.chmod(self.dir, 0o500)
+        try:
+            code, out, err = self.run_script()
+        finally:
+            os.chmod(self.dir, 0o700)
+        self.assertEqual(out, "")
+        self.assertEqual(code, 1)
+        self.assertIn("opencode-forget: auth.json:", err)
+        self.assertIn("could not be set aside", err)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "auth.json")))
+
+    def test_wal_checkpoint_leaves_no_deleted_login_in_wal(self):
+        con = sqlite3.connect(self.db)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA secure_delete=OFF")
+        con.executescript(SCHEMA + LOGINS + SESSIONS)
+        con.commit()
+        # keep a second connection open while writing so the WAL is not checkpointed
+        con2 = sqlite3.connect(self.db)
+        con2.execute("BEGIN")
+        con2.execute("SELECT count(*) FROM account").fetchone()
+        con.execute("UPDATE account SET access_token='at-SECRET2' WHERE id='a1'")
+        con.commit()
+        con.close()
+        # con2 still holds a read lock, so the WAL remains
+        self.assertTrue(os.path.exists(self.db + "-wal"))
+        wal = self.db + "-wal"
+        shm = self.db + "-shm"
+        with open(wal, "rb") as f:
+            wal_bytes = f.read()
+        shm_bytes = None
+        if os.path.exists(shm):
+            with open(shm, "rb") as f:
+                shm_bytes = f.read()
+        self.assertIn(b"rt-SECRET", wal_bytes)
+        con2.close()
+        # restore the WAL frames the reader held back
+        with open(wal, "wb") as f:
+            f.write(wal_bytes)
+        if shm_bytes is not None:
+            with open(shm, "wb") as f:
+                f.write(shm_bytes)
+        code, out, err = self.run_script()
+        self.assertEqual((code, out), (0, ""))
+        for suffix in ("", "-wal", "-shm"):
+            path = self.db + suffix
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    self.assertNotIn(b"rt-SECRET", f.read().replace(b"\0", b""))
+
+
 
 if __name__ == "__main__":
     unittest.main()
