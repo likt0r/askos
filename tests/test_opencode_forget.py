@@ -378,6 +378,58 @@ CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'pla
                 with open(path, "rb") as f:
                     self.assertNotIn(b"rt-SECRET", f.read().replace(b"\0", b""))
 
+    def test_reader_holding_wal_sets_database_aside(self):
+        con = sqlite3.connect(self.db)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA secure_delete=OFF")
+        con.executescript(SCHEMA + LOGINS + SESSIONS)
+        con.commit()
+        # a reader process holds a read transaction so the login rows stay in the WAL
+        reader = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sqlite3,sys,time\n"
+             "c=sqlite3.connect(sys.argv[1])\n"
+             "c.execute('BEGIN')\n"
+             "c.execute('SELECT count(*) FROM account').fetchone()\n"
+             "sys.stdout.write('ready\\n')\n"
+             "sys.stdout.flush()\n"
+             "time.sleep(30)\n", self.db],
+            stdout=subprocess.PIPE, text=True)
+        self.assertEqual(reader.stdout.readline(), "ready\n")
+        con.execute("UPDATE account SET access_token='at-SECRET2', refresh_token='rt-SECRET2' WHERE id='a1'")
+        con.commit()
+        con.close()
+        self.assertTrue(os.path.exists(self.db + "-wal"))
+        with open(self.db + "-wal", "rb") as f:
+            self.assertIn(b"rt-SECRET", f.read())
+        try:
+            code, out, err = self.run_script()
+            self.assertEqual((code, out), (0, ""))
+            self.assertIn("opencode-forget: opencode.db set aside as opencode.db.unclean", err)
+            for name in ("opencode.db", "opencode.db-wal"):
+                path = os.path.join(self.dir, name)
+                if os.path.exists(path):
+                    with open(path, "rb") as f:
+                        self.assertNotIn(b"rt-SECRET", f.read().replace(b"\0", b""), name)
+            unclean = [n for n in os.listdir(self.dir) if n.startswith("opencode.db.unclean")]
+            self.assertTrue(unclean)
+        finally:
+            reader.kill()
+            reader.wait(timeout=5)
+
+    def test_lstat_error_other_than_missing_exits_1(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        self.make_db()
+        os.chmod(self.dir, 0o600)
+        try:
+            code, out, err = self.run_script()
+        finally:
+            os.chmod(self.dir, 0o700)
+        self.assertEqual(out, "")
+        self.assertEqual(code, 1)
+        self.assertIn("opencode-forget: opencode.db:", err)
+
 
 
 if __name__ == "__main__":

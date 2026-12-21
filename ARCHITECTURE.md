@@ -381,11 +381,12 @@ flowchart LR
   constraint made a step fail, the file is no database or no regular file), `opencode.db` is set
   aside as `opencode.db.unclean`, replacing whatever stands there, or removed when it cannot be
   moved, and opencode starts with a new one, without the sessions. Table and column names count
-  in any case, generated columns included. Before the deletes it turns `secure_delete` on and,
-  after a clean run, checkpoints and truncates the WAL, so freed pages and old WAL frames do not
-  keep the removed rows. Whatever fails is reported, and a run past 60 seconds is ended: neither
-  stops the start. When a login file or the database could be neither removed nor set aside, so
-  that a login may remain, it exits 1 and `guest-setup` says so as well. This covers
+  in any case, generated columns included. Before the deletes it turns `secure_delete` on and
+  after them checkpoints and truncates the WAL, so freed pages and old WAL frames do not keep
+  the removed rows; a WAL that cannot be fully checkpointed is treated as still there and the
+  database is set aside the same way. Whatever fails is reported, and a run past 60 seconds is
+  ended: neither stops the start. When a login file or the database could be neither removed nor
+  set aside, so that a login may remain, it exits 1 and `guest-setup` says so as well. This covers
   `opencode.db` only, not a database opencode is pointed at otherwise (`OPENCODE_DB`, another
   release channel).
 - A VM learns its name, Orca port, Pairing address, Claude placeholder, VM variables, secrets and

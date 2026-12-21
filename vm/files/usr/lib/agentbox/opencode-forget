@@ -30,6 +30,7 @@ gone is left behind (a database set aside or removed, or nothing there); it is 1
 login file or the database could not be removed or set aside and may remain, and it never
 raises. guest-setup gives it a time limit so a hanging run does not stop the start.
 """
+import errno
 import os
 import shutil
 import sqlite3
@@ -66,6 +67,7 @@ def _columns(con, table):
 def _clean(con):
     """Each step on its own, so one that fails (a planted constraint, say) undoes no other."""
     problems = []
+    wal_not_checkpointed = False
 
     def step(sql):
         try:
@@ -95,12 +97,18 @@ def _clean(con):
         columns = _columns(con, real)
         if column in columns:
             step(f"UPDATE {_quoted(real)} SET {_quoted(columns[column])} = NULL")
-    # fold the WAL back so old frames do not keep the removed rows; not fatal
+    # fold the WAL back so old frames do not keep the removed rows; a blocked checkpoint
+    # means removed rows may still sit in the WAL, so the caller must set the db aside
     try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        row = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        busy, log, checkpointed = row
+        if busy != 0 or (log >= 0 and log != checkpointed):
+            wal_not_checkpointed = True
+            problems.append("opencode.db: wal not checkpointed")
     except sqlite3.Error as e:
+        wal_not_checkpointed = True
         problems.append(f"opencode.db: wal checkpoint: {e}")
-    return problems
+    return problems, wal_not_checkpointed
 
 
 def _left(con):
@@ -130,6 +138,7 @@ def _set_aside(db):
     earlier one), its journal files with it, for the owner to look at or delete. Whatever is in
     the way goes first; if the old one cannot be moved, it is removed instead."""
     problems = []
+    failed = False
     for suffix in ("", "-wal", "-shm", "-journal"):
         source = db + suffix
         target = db + ".unclean" + suffix
@@ -147,64 +156,65 @@ def _set_aside(db):
                 remove(source)
             except OSError as e2:
                 problems.append(f"opencode.db{suffix} could not be set aside: {e2.strerror}")
+                failed = True
             else:
                 problems.append(f"opencode.db{suffix} could not be moved aside and was removed: {e.strerror}")
-    return problems
-
-
-def _may_remain(problems):
-    for p in problems:
-        if p.startswith("auth.json:") or p.startswith("mcp-auth.json:"):
-            # a broken parent path means no login file remains there
-            if p.endswith(": Not a directory"):
-                continue
-            return True
-        if "could not be set aside" in p:
-            return True
-    return False
+    return problems, failed
 
 
 def forget(folder):
     problems = []
+    may_remain = False
     for name in FILES:
         try:
             remove(os.path.join(folder, name))
         except OSError as e:
             problems.append(f"{name}: {e.strerror}")
+            # a broken parent path means no login file remains there
+            if e.errno != errno.ENOTDIR:
+                may_remain = True
     db = os.path.join(folder, "opencode.db")
     try:
         mode = os.lstat(db).st_mode
     except FileNotFoundError:
-        return problems, _may_remain(problems)
+        return problems, may_remain
+    except NotADirectoryError as e:
+        # the parent path is broken, so no database remains there
+        problems.append(f"opencode.db: {e.strerror}")
+        return problems, may_remain
     except OSError as e:
         problems.append(f"opencode.db: {e.strerror}")
-        return problems, _may_remain(problems)
+        return problems, True
     if not stat.S_ISREG(mode):
         # a directory, FIFO or link is not opened (a FIFO would block, a link goes elsewhere)
-        aside = _set_aside(db)
-        if aside:
-            problems += aside
-        else:
+        aside, failed = _set_aside(db)
+        problems += aside
+        may_remain = may_remain or failed
+        if not aside:
             problems.append("opencode.db set aside as opencode.db.unclean (not a regular file)")
-        return problems, _may_remain(problems)
+        return problems, may_remain
+    wal_not_checkpointed = False
     try:
         con = sqlite3.connect(db, timeout=10)
         try:
-            problems += _clean(con)
+            clean_problems, wal_not_checkpointed = _clean(con)
+            problems += clean_problems
             left = _left(con)
         finally:
             con.close()
     except sqlite3.Error as e:
         problems.append(f"opencode.db: {e}")
         left = ["an unreadable database"]
+    if wal_not_checkpointed and "wal not checkpointed" not in left:
+        left.append("wal not checkpointed")
     if left:
         # whatever kept it from being cleaned, opencode does not get it back
-        aside = _set_aside(db)
-        if aside:
-            problems += aside
-        else:
+        aside, failed = _set_aside(db)
+        problems += aside
+        may_remain = may_remain or failed
+        if not aside:
             problems.append(f"opencode.db set aside as opencode.db.unclean ({', '.join(left)})")
-    return problems, _may_remain(problems)
+    return problems, may_remain
 
 
 def main(argv):
