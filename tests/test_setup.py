@@ -1660,6 +1660,53 @@ class DistributionTest(SetupTest):
         self.assertIn("libvirt does not confine QEMU with AppArmor", err)
         self.assertEqual(self.codes(), ["apparmor_not_confining"])
 
+    def fedora_selinux(self, module=True):
+        """A Fedora Host for build VMs (KVM, 32 GiB, so build_vm stays on) with SELinux enabled,
+        and selinuxfs's context file: a plain file takes any context, as the kernel takes one
+        the loaded policy knows; without the module a file that refuses one with EINVAL, as
+        selinuxfs does, which /proc/self/oom_score_adj does for anything but a number."""
+        for folder in ("proc", "dev", "sys/fs/selinux"):
+            os.makedirs(self.path(folder), exist_ok=True)
+        self.write("proc/meminfo", "MemTotal:       33554432 kB\nMemAvailable:   16777216 kB\n")
+        self.write("dev/kvm", "")
+        self.write("sys/fs/selinux/enforce", "1\n")
+        context = self.path("sys/fs/selinux/context")
+        if os.path.lexists(context):
+            os.remove(context)
+        if module:
+            self.write("sys/fs/selinux/context", "")
+        else:
+            os.symlink("/proc/self/oom_score_adj", context)
+
+    def test_on_fedora_with_selinux_a_missing_policy_module_warns(self):
+        """Without the module no build VM's QEMU may connect to its virtiofsd: every Build fails."""
+        self.fedora_selinux(module=False)
+        _, err = self.setup_warns()
+        self.assertIn("The SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                      "connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox installs it "
+                      "(sudo semodule -l lists the modules)", err)
+        self.assertEqual(self.codes(), ["selinux_module_missing"])
+
+    def test_with_the_policy_module_or_without_selinux_nothing_is_said(self):
+        self.fedora_selinux(module=True)
+        _, err = self.setup_warns()
+        self.assertNotIn("SELinux", err)
+        self.assertEqual(self.codes(), [])
+        # SELinux disabled: nothing confines QEMU by labels, nothing is needed
+        os.remove(self.path("sys/fs/selinux/enforce"))
+        self.fedora_selinux(module=False)
+        os.remove(self.path("sys/fs/selinux/enforce"))
+        _, err = self.setup_warns()
+        self.assertNotIn("SELinux", err)
+        self.assertEqual(self.codes(), [])
+
+    def test_with_build_vm_off_the_policy_module_is_not_needed(self):
+        self.fedora_selinux(module=False)
+        self.write("etc/agentbox/settings.json", json.dumps({"build_vm": False}))
+        _, err = self.setup_warns()
+        self.assertNotIn("SELinux", err)
+        self.assertEqual(self.codes(), ["builds_on_host"])
+
     def test_libvirt_not_answering_says_nothing_about_its_security_models(self):
         self.ubuntu()
         self.scenario(capabilities_fail=True)

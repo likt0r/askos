@@ -238,6 +238,10 @@ export default {
           title: 'AppArmor does not confine QEMU',
           description: 'On Ubuntu, one shared group separates no VM\'s QEMU from another\'s: only AppArmor\'s per-VM profile does. Enable the AppArmor module and set security_driver = "apparmor" in /etc/libvirt/qemu.conf.',
         },
+        selinux_module_missing: {
+          title: 'The SELinux policy module for the build VMs is missing',
+          description: 'On Fedora, the policy module agentbox lets a build VM\'s QEMU connect to its virtiofsd. It is not in the loaded SELinux policy, so every Build fails. Run sudo dnf reinstall agentbox on the Host.',
+        },
       },
     },
   },

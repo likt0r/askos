@@ -408,7 +408,8 @@ def warnings(cache=None):
     /etc/agentbox/ports.nft says (nothing where nft cannot be asked);
     `host_firewall_not_told` while an active Host firewall lacks an Agent Box opening; and
     `host_firewall_unknown` when the Adapter cannot read the firewall's state; what
-    hoststeps.qemu_files_warnings() finds about QEMU's files group and, on Ubuntu, AppArmor.
+    hoststeps.qemu_files_warnings() finds about QEMU's files group, on Ubuntu AppArmor, and on
+    Fedora with SELinux the policy module the build VMs need.
     Settings or the Host setup that cannot be read add nothing here (every command that reads
     them says so). The QEMU part runs programs (getent, virsh): a long-lived caller passes the
     same `cache` dict every time and gets a result at most a minute old."""

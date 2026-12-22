@@ -116,9 +116,10 @@ class OwnershipTest(unittest.TestCase):
     def test_a_build_vms_run_directory_gets_it(self):
         for distribution, gid in (("ubuntu", FILES_GID), ("fedora", QEMU_GID)):
             with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution), \
-                    mock.patch.object(build_vm_run, "RUN", os.path.join(self.tmp.name, distribution)):
+                    mock.patch.object(build_vm_run, "RUN", os.path.join(self.tmp.name, distribution)), \
+                    mock.patch.object(paths, "SELINUX_ENFORCE", os.path.join(os.devnull, "enforce")):
                 self.chowned.clear()
-                build_vm_run.run_directory({"run": os.path.join(self.tmp.name, distribution, "one")})
+                build_vm_run.run_directory({"run": os.path.join(self.tmp.name, distribution, "one")}, print)
                 self.assertEqual(self.chowned, [(0, gid)])
 
     def test_the_skopeo_hint_names_the_distributions_installer(self):
@@ -178,7 +179,9 @@ class GetentFailureTest(unittest.TestCase):
     def test_a_getent_that_cannot_tell_adds_no_warning_and_no_error(self):
         def broken(*args):
             raise Fail("getent: timed out", error="action_failed")
-        with mock.patch.object(paths, "DISTRIBUTION", "fedora"), mock.patch.object(hoststeps, "_getent", broken):
+        # SELinux off, whatever the machine running the test has: only getent is asked about here
+        with mock.patch.object(paths, "DISTRIBUTION", "fedora"), mock.patch.object(hoststeps, "_getent", broken), \
+                mock.patch.object(paths, "SELINUX_ENFORCE", os.path.join(os.devnull, "enforce")):
             self.assertEqual(hoststeps.qemu_files_warnings(), [])
 
 

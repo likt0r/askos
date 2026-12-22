@@ -130,8 +130,20 @@ LIBVIRT_GUESTS = host("/etc/sysconfig/libvirt-guests")
 LIBVIRT_GUESTS_UBUNTU = host("/etc/default/libvirt-guests")
 # whether the kernel's AppArmor module is enabled ("Y" or "N"): on Ubuntu libvirt confines each VM's QEMU with it
 APPARMOR_ENABLED = host("/sys/module/apparmor/parameters/enabled")
+# exists while SELinux is enabled (enforcing or permissive): on Fedora sVirt confines each VM's QEMU with it
+SELINUX_ENFORCE = host("/sys/fs/selinux/enforce")
+# selinuxfs's context file: the kernel refuses (EINVAL) a context written to it whose type the
+# loaded policy lacks, as libselinux's security_check_context asks (open to every user)
+SELINUX_CONTEXT = host("/sys/fs/selinux/context")
+# SELINUXTYPE: the Host's policy type; the package installs its module into targeted only
+SELINUX_CONFIG = host("/etc/selinux/config")
 # Ubuntu's reboot check: this file exists while a reboot is needed, and its .pkgs names the packages
 REBOOT_REQUIRED = host("/var/run/reboot-required")
+
+
+# the extended attribute that holds a file's SELinux label; tests name one a fake restorecon
+# can write without root (only read when AGENTBOX_ROOT is set, as tunable)
+SELINUX_XATTR = (os.environ.get("AGENTBOX_SELINUX_XATTR") if ROOT else None) or "security.selinux"
 
 
 def tunable(name, default):

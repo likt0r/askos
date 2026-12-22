@@ -19,6 +19,7 @@ the records and files with their owners and modes, and that the second run chang
 
 Run from the repo root: python3 -m unittest discover -s tests
 """
+import glob
 import grp
 import hashlib
 import json
@@ -68,6 +69,9 @@ SCRIPTLETS = ("pre", "post", "preun", "postun", "pretrans", "posttrans", "preunt
 # proxy code restarts the proxies that run and starts none, and removal has systemd forget the
 # units it deleted
 SYSTEMCTL_CALLS = ("systemctl try-restart 'agentbox-proxy-*.service'", "systemctl daemon-reload")
+# where semodule keeps the SELinux policy modules and writes the policy and file contexts it
+# compiles from them: installing the package's module changes them
+SELINUX_STORE = ("/etc/selinux/", "/var/lib/selinux/")
 
 
 def without_systemctl_calls(text):
@@ -318,6 +322,39 @@ class PackageTest(unittest.TestCase):
         # and what checks the build VMs' image (agentbox/build_vm.py)
         self.assertLessEqual({"/usr/bin/gpgv", "/usr/bin/setpriv", "/usr/bin/unshare", "fedora-gpg-keys", "qemu-img"},
                              requires)
+
+    def test_it_builds_installs_and_removes_the_selinux_policy_module(self):
+        """The module of the build VMs' virtiofsd (selinux/, tests/test_selinux.py): compiled
+        against the Fedora it is built for, installed into the targeted policy on install and
+        update and removed with the package, by selinux-policy's macros, not agentbox-package."""
+        self.assertIn("selinux-policy-devel", re.findall(r"^BuildRequires:\s+(\S+)", self.spec, re.MULTILINE))
+        self.assertIn("make -C selinux -f %{_datadir}/selinux/devel/Makefile NAME=targeted agentbox.pp",
+                      spec_sections(self.spec, ("build",)))
+        self.assertIn("install -D -m 0644 selinux/agentbox.pp "
+                      "%{buildroot}%{_datadir}/selinux/packages/targeted/agentbox.pp", self.spec)
+        self.assertIn("%{_datadir}/selinux/packages/targeted/agentbox.pp", spec_sections(self.spec, ("files",)))
+        selinux = [line for line in spec_sections(self.spec, SCRIPTLETS).splitlines() if "selinux" in line]
+        self.assertEqual(selinux, ["%selinux_modules_install -s targeted "
+                                   "%{_datadir}/selinux/packages/targeted/agentbox.pp",
+                                   "%selinux_modules_uninstall -s targeted agentbox"])
+        # in %post on install and update, in %postun, whose macro removes it only when the
+        # package goes ($1 = 0)
+        sections, current = {}, None
+        for line in self.spec.splitlines():
+            m = re.match(r"^%(\w+)$", line)
+            if m and m.group(1) in SCRIPTLETS + ("prep", "build", "install", "check", "files"):
+                current = m.group(1)
+            elif current:
+                sections.setdefault(current, []).append(line)
+        self.assertEqual([n for n, lines in sections.items() if any("%selinux_modules_install" in x for x in lines)],
+                         ["post"])
+        self.assertEqual([n for n, lines in sections.items()
+                          if any("%selinux_modules_uninstall" in x for x in lines)], ["postun"])
+        self.assertNotIn("semodule", read("rpm", "agentbox-package"))
+        requires = re.findall(r"^Requires(\([^)]*\))?:\s+(\S+)", self.spec, re.MULTILINE)
+        self.assertLessEqual({("", "selinux-policy-targeted"), ("", "policycoreutils"),
+                              ("(post)", "policycoreutils"), ("(post)", "libselinux-utils"),
+                              ("(postun)", "policycoreutils")}, set(requires))
 
     def test_it_carries_the_license_of_the_repository(self):
         self.assertRegex(self.spec, r"(?m)^License:\s+MIT$")
@@ -599,17 +636,19 @@ class InstalledTest(unittest.TestCase):
 
     def test_installing_wrote_no_host_setup_and_enabled_nothing(self):
         """Between the snapshots before and after `dnf install`: new or changed paths are the
-        package's own files, the user and group databases and the library cache (glibc's
-        trigger for anything installed in /usr/lib). Nothing else in /etc (no Host setup,
-        password, certificate, Settings or lists, no unit enabled, no firewall rule), nothing
-        in /var/lib/agentbox."""
+        package's own files, the user and group databases, the library cache (glibc's
+        trigger for anything installed in /usr/lib) and SELinux's policy store, with the policy
+        compiled from it (the package's policy module, test_the_selinux_policy_module_is_in_the_policy).
+        Nothing else in /etc (no Host setup, password, certificate, Settings or lists, no unit
+        enabled, no firewall rule), nothing in /var/lib/agentbox."""
         before, after = self.snapshot("before"), self.snapshot("after")
         system = {f"/etc/{name}{suffix}" for name in ("passwd", "group", "shadow", "gshadow")
                   for suffix in ("", "-")} | {"/etc/.pwd.lock", "/etc/ld.so.cache"}
         changed = sorted(path for path, entry in after.items()
-                         if before.get(path) != entry and path not in self.files and path not in system)
+                         if before.get(path) != entry and path not in self.files and path not in system
+                         and not path.startswith(SELINUX_STORE))
         self.assertEqual(changed, [])
-        self.assertEqual([path for path in before if path not in after], [])
+        self.assertEqual([path for path in before if path not in after and not path.startswith(SELINUX_STORE)], [])
         self.assertEqual(sorted(p for p in after if p.startswith("/etc/agentbox/")),
                          ["/etc/agentbox/claude", "/etc/agentbox/github", "/etc/agentbox/web"])
         self.assertEqual(sorted(p for p in after if p.startswith("/var/lib/agentbox/")),
@@ -628,6 +667,40 @@ class InstalledTest(unittest.TestCase):
                 out[path] = (kind, mode, owner, group) if kind == "d" else (kind, mode, owner, group, size, time,
                                                                           target)
         return out
+
+    def test_the_selinux_policy_module_is_in_the_policy(self):
+        """semodule compiled it into this Fedora's targeted policy (SELinux is disabled in a
+        container, so nothing loads it): its file context, and in the policy file the one new
+        rule for a VM's QEMU, svirt_t's connect to the build VMs' virtiofsd, and nothing more
+        of svirt_t's than towards unconfined_service_t, whose sockets stay closed to it."""
+        self.assertOwned("/usr/share/selinux/packages/targeted/agentbox.pp", "root", "root", 0o644)
+        modules = subprocess.run(["semodule", "-l"], capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn("agentbox", modules)
+        with open("/etc/selinux/targeted/contexts/files/file_contexts", encoding="utf-8") as f:
+            self.assertIn(f"{build_vm_run.SELINUX_RUN_FILES}\t{build_vm_run.SELINUX_RUN_LABEL}",
+                          f.read().splitlines())
+        import setools
+        policy = max(glob.glob("/etc/selinux/targeted/policy/policy.*"), key=lambda p: int(p.rsplit(".", 1)[1]))
+        found = setools.SELinuxPolicy(policy)
+        domain = build_vm_run.SELINUX_DOMAIN
+
+        def perms(source, target, tclass=None):
+            out = {}
+            for rule in setools.TERuleQuery(found, ruletype=("allow",), source=source, target=target,
+                                            tclass=[tclass] if tclass else None, source_indirect=True,
+                                            target_indirect=True).results():
+                out.setdefault(str(rule.tclass), set()).update(rule.perms)
+            return out
+
+        to_domain, to_unconfined = perms("svirt_t", domain), perms("svirt_t", "unconfined_service_t")
+        self.assertIn("connectto", to_domain["unix_stream_socket"])
+        self.assertNotIn("connectto", to_unconfined.get("unix_stream_socket", set()))
+        added = {c: p - to_unconfined.get(c, set()) for c, p in to_domain.items() if p - to_unconfined.get(c, set())}
+        self.assertEqual(added, {"unix_stream_socket": {"connectto"}})
+        # systemd starts it from virtiofsd's file, with NoNewPrivileges
+        self.assertLessEqual({"transition", "siginh"}, perms("init_t", domain, "process")["process"])
+        self.assertIn("nnp_transition", perms("init_t", domain, "process2")["process2"])
+        self.assertIn("entrypoint", perms(domain, "bin_t", "file")["file"])
 
     def test_the_scriptlets_start_and_open_nothing(self):
         """As rpm runs them (macros expanded): no preset on install, units stopped and disabled
