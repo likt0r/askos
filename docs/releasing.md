@@ -313,8 +313,11 @@ watch, the expiry timer and the timer of the Container image cleanup, and stops,
 deletes the units `agentbox regenerate` wrote to `/etc/systemd/system`: each VM's proxy, token
 service, Anthropic route, Orca port and SSH port, the Maintenance window, the Feeds, the version check and the Builds. So nothing is left enabled
 that would run a removed program, and the VMs lose their way out with their proxies. Then
-the package's files go, and on Fedora its SELinux policy module `agentbox` leaves the policy
-(`semodule -r`), so no build VM's QEMU may connect to a virtiofsd any more.
+the package's files go, and on Fedora its SELinux policy module `agentbox` leaves the targeted
+policy (`semodule -r`), so no build VM's QEMU may connect to a virtiofsd any more. selinux-policy's
+macro does that only while targeted is the Host's policy type (`SELINUXTYPE` in
+`/etc/selinux/config`); after a switch to another type the module stays in the targeted store,
+and `sudo semodule -s targeted -r agentbox` removes it.
 
 What stays:
 

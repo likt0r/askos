@@ -240,7 +240,7 @@ export default {
         },
         selinux_module_missing: {
           title: 'The SELinux policy module for the build VMs is missing',
-          description: 'On Fedora, the policy module agentbox lets a build VM\'s QEMU connect to its virtiofsd. Without it every Build fails where SELinux enforces. Run sudo dnf reinstall agentbox on the Host.',
+          description: 'On Fedora, the policy module agentbox lets a build VM\'s QEMU connect to its virtiofsd. It is not in the loaded SELinux policy, so every Build fails. Run sudo dnf reinstall agentbox on the Host.',
         },
       },
     },

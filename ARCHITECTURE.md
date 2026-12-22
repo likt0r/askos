@@ -1402,7 +1402,8 @@ Host after every Build
     a Fedora Host with SELinux the transient unit runs virtiofsd in the domain
     `agentbox_virtiofsd_t`, and `restorecon` labels the build VM's run directory
     `qemu_var_run_t`, both from the policy module of Agent Box's own
-    ([The boundary of a VM](#the-boundary-of-a-vm)).
+    ([The boundary of a VM](#the-boundary-of-a-vm)); a `restorecon` that fails stops the build
+    VM where SELinux enforces and is only said where it is permissive.
   - **Its log**: the virtio-serial channel `org.agentbox.build-log` reaches the Build run line
     by line; each line, cleaned like any text from a VM (control characters out, at most
     4 KiB), goes with `vm: ` in front into the Build's journal, so `agentbox build-log`,
@@ -1420,7 +1421,9 @@ Host after every Build
     unit's `TimeoutStopSec` covers every wait of that teardown and a minute more, so systemd
     does not kill the run first. The next Build run removes whatever a killed run left. A Host
     without KVM (`build_vm_no_kvm`), with less than 8 GiB of memory available
-    (`build_vm_memory`), or, for the first build VM, without the build network's rules loaded in
+    (`build_vm_memory`), with SELinux enabled but without the policy module `agentbox` in the
+    loaded policy (`selinux_module_missing`, which the kernel tells from the module's context
+    written to `/sys/fs/selinux/context`), or, for the first build VM, without the build network's rules loaded in
     the kernel (as `nft list chain` shows them), or one where libvirt refuses the VM, fails the
     Build with that reason, its code in the Build's Activity entry: it never falls back to the
     Host. A run with `build_vm` on that finds no checked image first runs the version check, as
@@ -2169,7 +2172,7 @@ capabilities) and does the Host steps, in this order
    user's primary group, and on Ubuntu also when AppArmor does not confine QEMU (the module
    not enabled, or no `apparmor` security model in `virsh capabilities`). On Fedora with
    SELinux enabled and `build_vm` on, it warns when the loaded policy lacks the SELinux policy
-   module `agentbox`, without which every Build fails where SELinux enforces. `agentbox status`
+   module `agentbox`, without which every Build fails. `agentbox status`
    and the Control Room's System page carry them as `host_warnings`
    (`qemu_files_group_shared`, `apparmor_not_confining`, `selinux_module_missing`).
 5. **Lists**: on a first setup (no Host setup yet, also after a first run that stopped before
@@ -2289,7 +2292,7 @@ need not be there or belong to another Release.
 | Containerfile and guest files ([ADR 0010](docs/adr/0010-images-are-built-from-the-installed-release.md)): `vm/…` and `github-app/…` as in the repository | `/usr/share/agentbox/vm/` | `VM_SOURCE` |
 | Lists a new Host starts with (Allowlist, Watchlist, Legitimate domains) | `/usr/share/agentbox/lists/` | `SEED_LISTS` |
 | On Ubuntu, the AppArmor rule for the build VMs' virtiofsd socket ([The boundary of a VM](#the-boundary-of-a-vm)); the repository has it as `apparmor/libvirt-qemu.d/agentbox` | `/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox` | |
-| On Fedora, the SELinux policy module `agentbox` for the build VMs' virtiofsd ([The boundary of a VM](#the-boundary-of-a-vm)), compiled from `selinux/agentbox.te` and `.fc` when the RPM is built; the RPM's `%post` installs it into the targeted policy (`semodule`) and its `%postun` removes it with the package | `/usr/share/selinux/packages/targeted/agentbox.pp` | |
+| On Fedora, the SELinux policy module `agentbox` for the build VMs' virtiofsd ([The boundary of a VM](#the-boundary-of-a-vm)), compiled from `selinux/agentbox.te` and `.fc` when the RPM is built; the RPM's `%post` installs it into the targeted policy (`semodule`) and its `%postun` removes it with the package, while targeted is the Host's policy type (docs/releasing.md) | `/usr/share/selinux/packages/targeted/agentbox.pp` | |
 | Units that come with the package (Control Room, command helper and its socket, VM network rules, Alert watch, expiry timer, Container image cleanup timer, journald socket drop-in) | `/usr/lib/systemd/system/` | |
 | The `nftables.service` drop-in (Ubuntu package, #316) | `/usr/lib/systemd/system/nftables.service.d/agentbox.conf` | |
 | Service users and groups | `/usr/lib/sysusers.d/agentbox.conf` | |

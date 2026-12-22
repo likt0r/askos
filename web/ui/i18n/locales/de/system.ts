@@ -240,7 +240,7 @@ export default {
         },
         selinux_module_missing: {
           title: 'Das SELinux-Richtlinienmodul für die Build-VMs fehlt',
-          description: 'Auf Fedora erlaubt das Richtlinienmodul agentbox QEMU einer Build-VM, sich mit ihrem virtiofsd zu verbinden. Ohne es schlägt jeder Build fehl, wo SELinux durchsetzt. Führe auf dem Host sudo dnf reinstall agentbox aus.',
+          description: 'Auf Fedora erlaubt das Richtlinienmodul agentbox QEMU einer Build-VM, sich mit ihrem virtiofsd zu verbinden. Es fehlt in der geladenen SELinux-Richtlinie, deshalb schlägt jeder Build fehl. Führe auf dem Host sudo dnf reinstall agentbox aus.',
         },
       },
     },
