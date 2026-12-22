@@ -1,0 +1,51 @@
+policy_module(agentbox, 1.0.0)
+
+# Agent Box's SELinux policy module (#345), with agentbox.fc. The Fedora package compiles it
+# with selinux-policy-devel when it is built and installs it with semodule as the module
+# "agentbox" (rpm/agentbox.spec, /usr/share/selinux/packages/targeted/agentbox.pp).
+#
+# On Fedora, SELinux (sVirt) confines each VM's QEMU as svirt_t. A build VM's QEMU connects to
+# the socket of the virtiofsd that serves its output directory (agentbox/build_vm_run.py:
+# virtiofsd_argv, run_directory). Without this module two denials stop it:
+#
+# 1. The socket file. systemd makes it, by socket activation, in the build VM's run directory
+#    /run/agentbox/build-vm/<id>, which is var_run_t like all of /run, and svirt_t may not
+#    write a sock_file of var_run_t. agentbox.fc labels that directory and what lies in it
+#    qemu_var_run_t, libvirt's label for QEMU's runtime files (/run/libvirt/qemu), which
+#    svirt_t may already write and make sockets in, and init_t (systemd) make sockets in.
+#
+# 2. The connect. systemd gives the listening socket the context of the service it starts.
+#    virtiofsd (/usr/libexec/virtiofsd, bin_t) would run as unconfined_service_t, and svirt_t
+#    may not connect to that domain's sockets, which must stay so: every VM's QEMU could then
+#    reach the socket of every unconfined service on the Host. So the build VMs' virtiofsd
+#    runs in a domain of its own, agentbox_virtiofsd_t, which the transient unit names with
+#    SELinuxContext= (build_vm_run.SELINUX_CONTEXT), and svirt_t may connect to that domain's
+#    sockets only. libvirt runs every VM's QEMU as svirt_t, each with categories of its own,
+#    and the socket has none, so any VM's QEMU may connect to a build VM's socket while it
+#    exists (ARCHITECTURE.md, "The boundary of a VM").
+#
+# agentbox_virtiofsd_t is an unconfined domain (unconfined_domain), as unconfined_service_t,
+# which virtiofsd would run as otherwise: what confines virtiofsd is its own sandbox, the
+# unprivileged user agentbox-buildvm and the unit's restrictions.
+
+gen_require(`
+	role system_r;
+	type init_t, bin_t, svirt_t;
+')
+
+type agentbox_virtiofsd_t;
+domain_type(agentbox_virtiofsd_t)
+role system_r types agentbox_virtiofsd_t;
+unconfined_domain(agentbox_virtiofsd_t)
+
+# systemd starts it from virtiofsd's file through the unit's SELinuxContext=, with
+# NoNewPrivileges=, and makes its listening socket, as it may for unconfined_service_t; no
+# type_transition, so nothing else that runs a program of bin_t enters it
+allow agentbox_virtiofsd_t bin_t:file entrypoint;
+allow init_t agentbox_virtiofsd_t:process { transition siginh };
+allow init_t agentbox_virtiofsd_t:process2 { nnp_transition nosuid_transition };
+allow init_t agentbox_virtiofsd_t:unix_stream_socket { accept append bind connect create getattr getopt ioctl listen lock read setattr setopt shutdown write };
+allow init_t agentbox_virtiofsd_t:fifo_file { append getattr ioctl lock open write };
+
+# the one new permission of a VM's QEMU
+allow svirt_t agentbox_virtiofsd_t:unix_stream_socket connectto;

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The installation test of the RPM: installs it as root in a fresh Fedora container and
 # checks the result with tests/test_rpm.py (installed paths, owners and modes, the
-# `python3 -I` starters, the version, and that installing wrote no Host setup and enabled,
-# started or opened nothing). Then it runs `agentbox setup` there twice and checks the Host
+# `python3 -I` starters, the version, that installing wrote no Host setup and enabled,
+# started or opened nothing, and the SELinux policy module in the policy semodule compiled,
+# read with setools). Then it runs `agentbox setup` there twice and checks the Host
 # steps a container can show (InstalledSetupTest). CI runs it on every push to main
 # and every pull request that changes more than documentation (.github/workflows/rpm.yml).
 #
@@ -30,7 +31,7 @@ state=$(mktemp -d)
 # differ only by what installing it did. The users and groups it creates itself.
 mapfile -t needs < <(rpm -qp --requires "$package" | grep -Ev '^(rpmlib|config|user|group)\(' \
                      | awk '{print $1}' | sort -u)
-dnf_run install --setopt=install_weak_deps=False "${needs[@]}" findutils
+dnf_run install --setopt=install_weak_deps=False "${needs[@]}" findutils python3-setools
 
 # every path of the root file system with its type, mode, owner, size, time and link target;
 # the package databases, caches, logs and this test's own files left out

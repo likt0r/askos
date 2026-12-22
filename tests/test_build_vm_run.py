@@ -617,6 +617,38 @@ class BuildInVmTest(BuildVmTest):
         self.in_vm()
         argv = self.calls("systemd-run")[0]["argv"]
         self.assertIn("--socket-property=SocketGroup=agentbox-qemu", argv)
+        # AppArmor's Host: no SELinux context, no label
+        self.assertEqual([a for a in argv if "SELinux" in a], [])
+        self.assertEqual(self.calls("restorecon"), [])
+
+    def test_on_fedora_virtiofsd_runs_in_the_domain_a_build_vms_qemu_may_connect_to(self):
+        """selinux/agentbox.te: svirt_t may connect to agentbox_virtiofsd_t, which systemd gives
+        the socket too; "-" so that a Host where the context cannot be set still starts it."""
+        self.in_vm()
+        argv = self.calls("systemd-run")[0]["argv"]
+        self.assertEqual([a for a in argv if "SELinux" in a],
+                         ["--property=SELinuxContext=-system_u:system_r:agentbox_virtiofsd_t:s0"])
+        self.assertLess(argv.index("--property=SELinuxContext=-system_u:system_r:agentbox_virtiofsd_t:s0"),
+                        argv.index("--"))
+
+    def test_with_selinux_each_run_directory_is_labelled_before_virtiofsd_starts(self):
+        """restorecon gives RUN/<id> the module's file context (qemu_var_run_t), where QEMU may
+        make and use sockets; once per build VM, before systemd-run makes the socket in it."""
+        fake(os.path.join(self.dir, "bin", "restorecon"), "fake_restorecon.py")
+        self.write("sys/fs/selinux/enforce", "1")
+        self.ok_in_vm()
+        new = self.newest("base")
+        order = [c["cmd"] for c in self.calls() if c["cmd"] in ("restorecon", "systemd-run")]
+        self.assertEqual(order, ["restorecon", "systemd-run"] * 2)
+        self.assertEqual([c["argv"] for c in self.calls("restorecon")],
+                         [[self.path(f"{RUN}/{self.ident(build=new['build'], step=step)}")] for step in ("build", "disk")])
+
+    def test_without_selinux_nothing_is_labelled(self):
+        """SELinux disabled (no selinuxfs): restorecon is not run; the context stays in the
+        unit, which systemd ignores then."""
+        fake(os.path.join(self.dir, "bin", "restorecon"), "fake_restorecon.py")
+        self.ok_in_vm()
+        self.assertEqual(self.calls("restorecon"), [])
 
     def test_the_log_reaches_the_builds_journal_cleaned_with_vm_in_front(self):
         self.scenario(build_vm={"lines": ["boot \x1b[31mred\x07 done\r\n", "x" * 5000 + "\n"]})

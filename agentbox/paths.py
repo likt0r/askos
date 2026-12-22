@@ -130,6 +130,11 @@ LIBVIRT_GUESTS = host("/etc/sysconfig/libvirt-guests")
 LIBVIRT_GUESTS_UBUNTU = host("/etc/default/libvirt-guests")
 # whether the kernel's AppArmor module is enabled ("Y" or "N"): on Ubuntu libvirt confines each VM's QEMU with it
 APPARMOR_ENABLED = host("/sys/module/apparmor/parameters/enabled")
+# exists while SELinux is enabled (enforcing or permissive): on Fedora sVirt confines each VM's QEMU with it
+SELINUX_ENFORCE = host("/sys/fs/selinux/enforce")
+# the file contexts of the loaded targeted policy, the policy module of Agent Box's own among them
+# (selinux/agentbox.fc, which the RPM installs)
+SELINUX_FILE_CONTEXTS = host("/etc/selinux/targeted/contexts/files/file_contexts")
 # Ubuntu's reboot check: this file exists while a reboot is needed, and its .pkgs names the packages
 REBOOT_REQUIRED = host("/var/run/reboot-required")
 

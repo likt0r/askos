@@ -49,6 +49,9 @@ PENDING = "/run/agentbox-proxy-restart"      # a restart of the proxies that fai
 # systemd's own file triggers: daemon-reload and the restart of what the scriptlets marked
 SYSTEMD_TRIGGERS = {"system-reload-restart", "system-reload", "system-restart", "user-reload-restart",
                     "user-reload", "user-restart"}
+# SELinux's policy store and the policy compiled from it, which semodule writes again on every
+# install and update of the package's policy module and on its removal
+SELINUX_STORE = ("/etc/selinux/", "/var/lib/selinux/")
 
 
 def read(*parts):
@@ -104,6 +107,10 @@ class GeneratedUnitsTest(unittest.TestCase):
 def load(name):
     with open(os.path.join(STATE, name), encoding="utf-8") as f:
         return json.load(f)
+
+
+def selinux_modules():
+    return subprocess.run(["semodule", "-l"], capture_output=True, text=True, check=True).stdout.split()
 
 
 def lines(name):
@@ -167,10 +174,12 @@ class StepTest(unittest.TestCase):
     def assertNothingElseChanged(self, beside=()):
         """Outside the package's own files (and the paths named), nothing on the file system
         changed: no file written, no unit enabled or disabled, no user added. Only the library
-        cache, which glibc's trigger writes again for anything installed in /usr/lib."""
+        cache, which glibc's trigger writes again for anything installed in /usr/lib, and SELinux's
+        policy store, where the package's policy module is installed again or removed."""
         everything = self.before.keys() | self.after.keys()
         self.assertEqual([p for p in self.changed(everything)
-                          if p not in self.package and p not in beside and p != "/etc/ld.so.cache"], [])
+                          if p not in self.package and p not in beside and p != "/etc/ld.so.cache"
+                          and not p.startswith(SELINUX_STORE)], [])
 
     def assertNoVmOperation(self, programs):
         """Nothing ran virsh, virt-install, qemu-img, podman, nft or firewall-cmd: no VM started,
@@ -194,6 +203,9 @@ class UpgradedTest(StepTest):
 
     def test_the_records_and_state_of_the_host_are_untouched(self):
         self.assertRecordsUntouched()
+
+    def test_the_selinux_policy_module_stays_installed(self):
+        self.assertIn("agentbox", selinux_modules())
 
     def test_nothing_is_enabled_disabled_or_rewritten(self):
         """Units, the links that enable them, the journald namespace: as before."""
@@ -237,6 +249,9 @@ class ReinstalledTest(StepTest):
         self.assertEqual(self.restarted(), (sorted(RESTARTED), []))
         self.assertFalse(os.path.exists(PENDING))
 
+    def test_the_selinux_policy_module_stays_installed(self):
+        self.assertIn("agentbox", selinux_modules())
+
     def test_the_host_is_untouched(self):
         self.assertRecordsUntouched()
         self.assertEqual(self.changed(self.under((SYSTEMD,))), [])
@@ -260,6 +275,11 @@ class RemovedTest(StepTest):
         # the directories that hold the Host's records stay with them
         left = sorted(p for p in lines("files-current") if os.path.lexists(p) and not p.startswith(RECORDS))
         self.assertEqual(left, [])
+
+    def test_the_selinux_policy_module_goes_with_it(self):
+        self.assertNotIn("agentbox", selinux_modules())
+        with open("/etc/selinux/targeted/contexts/files/file_contexts", encoding="utf-8") as f:
+            self.assertNotIn("/run/agentbox/build-vm/", f.read())
 
     def test_the_records_and_state_of_the_host_stay(self):
         self.assertRecordsUntouched(beside=HELPER_DIRS)

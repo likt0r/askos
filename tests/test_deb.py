@@ -84,7 +84,8 @@ FEDORA_KEY_FINGERPRINTS = {"44": "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6",
                            "45": "4F50A6114CD5C6976A7F1179655A4B02F577861E"}
 # Depends, mapped from each of the spec's requirements (the issue's table): firewalld has no
 # Ubuntu counterpart (an Ubuntu Host needs none, ADR 0030), fedora-gpg-keys neither (the .deb
-# carries Fedora's keys itself)
+# carries Fedora's keys itself), nor SELinux and the tools of its policy module (on Ubuntu
+# AppArmor confines QEMU, and the .deb brings the rule of #314 instead)
 RPM_TO_DEB = {"python3": {"python3"}, "systemd": {"systemd"},
               "libvirt-daemon-kvm": {"libvirt-daemon-system", "qemu-system-x86"},
               "libvirt-client": {"libvirt-clients"}, "qemu-img": {"qemu-utils"}, "virt-install": {"virtinst"},
@@ -92,7 +93,8 @@ RPM_TO_DEB = {"python3": {"python3"}, "systemd": {"systemd"},
               "shadow-utils": {"passwd"}, "fedora-gpg-keys": set(), "firewalld": set(),
               "podman": {"podman"}, "skopeo": {"skopeo"}, "/usr/bin/gpgv": {"gpgv"}, "virtiofsd": {"virtiofsd"},
               "xorriso": {"xorriso"}, "nftables": {"nftables"}, "socat": {"socat"}, "openssl": {"openssl"},
-              "curl": {"curl"}, "e2fsprogs": {"e2fsprogs"}}
+              "curl": {"curl"}, "e2fsprogs": {"e2fsprogs"}, "selinux-policy-targeted": set(),
+              "policycoreutils": set(), "libselinux-utils": set()}
 # and the .deb's own: libvirt's confinement and the rule of #314, and dnsmasq for libvirt's
 # networks, which libvirt-daemon-system only recommends
 DEB_ONLY = {"apparmor", "dnsmasq-base"}

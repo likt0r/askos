@@ -11,7 +11,9 @@
 # runs finish), the Alert watch, the expiry and cleanup timers and, when their code changed, the
 # proxies of the VMs, and never a VM. Removal also takes the units
 # agentbox regenerate wrote (docs/releasing.md). rpm/upgrade-test.sh checks both. What the
-# scriptlets do beyond rpm's macros is in rpm/agentbox-package; they only call it.
+# scriptlets do beyond rpm's macros is in rpm/agentbox-package; they only call it. Install and
+# update also install the SELinux policy module of the build VMs' virtiofsd (selinux/), and
+# removal removes it, with the macros of selinux-policy.
 
 Name:           agentbox
 Version:        @VERSION@
@@ -26,6 +28,8 @@ BuildArch:      noarch
 
 BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
+# compiles the SELinux policy module (selinux/agentbox.te) and brings the macros that install it
+BuildRequires:  selinux-policy-devel
 
 Requires:       python3
 Requires:       systemd
@@ -48,6 +52,16 @@ Requires:       fedora-gpg-keys
 # agentbox-buildvm, their cloud-init seed written by xorrisofs, their images handed in by skopeo
 Requires:       virtiofsd
 Requires:       xorriso
+# the build VMs on a Host with SELinux: the policy module of Agent Box's own lets their QEMU
+# connect to virtiofsd (selinux/agentbox.te), semodule installs and removes it, restorecon
+# labels a build VM's run directory by its file context (agentbox/build_vm_run.py)
+Requires:       selinux-policy-targeted
+Requires:       policycoreutils
+Requires(post): selinux-policy-targeted
+Requires(post): policycoreutils
+Requires(post): libselinux-utils
+Requires(postun): policycoreutils
+Requires(postun): libselinux-utils
 # the rules of the VM networks (agentbox-vmnet.service) and of Network mode (agentbox setup)
 Requires:       nftables
 Requires:       firewalld
@@ -88,7 +102,9 @@ tar -xzf %{SOURCE1} -C web/ui/dist
 test -f web/ui/dist/index.html
 
 %build
-# nothing to build: Python without dependencies (ADR 0006), the UI comes built
+# Python without dependencies (ADR 0006), the UI comes built; only the SELinux policy module
+# is compiled, against this Fedora's policy (selinux-policy-devel)
+make -C selinux -f %{_datadir}/selinux/devel/Makefile NAME=targeted agentbox.pp
 
 %install
 # The layout of agentbox/paths.py under the prefix /usr (ARCHITECTURE.md, "Where the files live").
@@ -107,6 +123,8 @@ install -m 0755 proxy/agentbox-proxy proxy/agentbox-suspicious proxy/agentbox-fe
 install -m 0644 web/agentbox-readings %{buildroot}%{_libexecdir}/
 # run by the scriptlets
 install -m 0755 rpm/agentbox-package %{buildroot}%{_libexecdir}/
+# the SELinux policy module of the build VMs' virtiofsd, which %%post installs
+install -D -m 0644 selinux/agentbox.pp %{buildroot}%{_datadir}/selinux/packages/targeted/agentbox.pp
 
 # the Control Room UI
 install -d -m 0755 %{buildroot}%{_datadir}/agentbox/web/ui
@@ -175,6 +193,10 @@ fi
 if [ $1 -eq 1 ]; then
     %{_libexecdir}/agentbox-package nocow-directories
 fi
+# install and update: the SELinux policy module of the build VMs' virtiofsd into the targeted
+# policy, loaded where SELinux is enabled; where it fails the install goes on, and agentbox
+# status and setup say so (selinux_module_missing)
+%selinux_modules_install -s targeted %{_datadir}/selinux/packages/targeted/agentbox.pp
 # the Activity journal's runtime directory, owned as journald owns it, the directory of the
 # Control Room's sign-in links and the command helper's socket directory (agentbox.tmpfiles)
 %tmpfiles_create agentbox.conf
@@ -207,6 +229,8 @@ fi
 # helper only its service: its socket stays bound, and connections made meanwhile wait for the new
 # helper; the commands the old one started finish (KillMode=process).
 %systemd_postun_with_restart agentbox-web.service agentbox-command.service agentbox-alert-watch.service agentbox-allowlist-expire.timer agentbox-container-image-cleanup.timer
+# removal only: the SELinux policy module goes with the package
+%selinux_modules_uninstall -s targeted agentbox
 
 %posttrans
 # update only: the proxies of the VMs that run restart when this Release brings other proxy
@@ -228,6 +252,7 @@ fi
 %{_libexecdir}/agentbox-readings
 %{_libexecdir}/agentbox-package
 %{_datadir}/agentbox/
+%{_datadir}/selinux/packages/targeted/agentbox.pp
 %{_unitdir}/agentbox-web.service
 %{_unitdir}/agentbox-command.socket
 %{_unitdir}/agentbox-command.service

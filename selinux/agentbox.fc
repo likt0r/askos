@@ -1,0 +1,6 @@
+# The file contexts of Agent Box's SELinux policy module (agentbox.te): each build VM's run
+# directory, /run/agentbox/build-vm/<id> (build_vm_run.RUN), and what lies in it, virtiofsd's
+# socket and the log channel's, as QEMU's runtime files. Agent Box labels the directory with
+# restorecon when it makes it; systemd labels the socket it binds by this context, which is
+# also the directory's that a new file inherits. Nothing above <id> changes.
+/run/agentbox/build-vm/[^/]+(/.*)?	gen_context(system_u:object_r:qemu_var_run_t,s0)

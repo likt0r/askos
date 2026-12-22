@@ -40,7 +40,10 @@ A build VM, named DOMAIN_PREFIX + its id (<image>-<build>-<pass>, the pass "buil
            RUN/<id>, the same group, 0770) and hands it as fd 3, so root never touches a file USER
            could replace; in its own sandbox (namespace) as the root of a user namespace that
            maps only USER, every guest uid and gid squashed onto it, so every file the VM
-           writes is USER's on the Host whatever uid or setuid bit the VM gives it
+           writes is USER's on the Host whatever uid or setuid bit the VM gives it. On Fedora
+           with SELinux, restorecon labels RUN/<id> qemu_var_run_t and virtiofsd runs in
+           SELINUX_DOMAIN, both from the policy module of Agent Box's own (selinux/), so that
+           QEMU (svirt_t) may connect to its socket
   the domain: virt-install --print-xml (as every VM, ADR 0004) of MEMORY_MIB, as many vCPUs as
            the Host has but at most MAX_VCPUS, memfd shared memory (virtiofs), no balloon, no
            graphics, no console, no guest agent, the log channel (LOG_CHANNEL, a Unix socket
@@ -131,6 +134,13 @@ SCRATCH_SERIAL = "agentbox-scratch"
 OUT_TAG = "agentbox-out"
 SEED_LABEL = "cidata"
 RUN = paths.host("/run/agentbox/build-vm")
+# On Fedora, the policy module of Agent Box's own (selinux/agentbox.te and .fc, installed by the
+# RPM): the domain of the build VMs' virtiofsd, which the only new rule for a VM's QEMU (svirt_t)
+# may connect to, and the file context that labels each RUN/<id> and its sockets qemu_var_run_t
+SELINUX_DOMAIN = "agentbox_virtiofsd_t"
+SELINUX_CONTEXT = f"system_u:system_r:{SELINUX_DOMAIN}:s0"
+SELINUX_RUN_FILES = "/run/agentbox/build-vm/[^/]+(/.*)?"
+SELINUX_RUN_LABEL = "system_u:object_r:qemu_var_run_t:s0"
 SOURCE = os.path.join("vm", "build-vm")   # the seed's files in the Release
 FEDORA_BOOTC = "localhost/agentbox-input/fedora-bootc:{}"   # its name in a build VM, by Build
 BUILDER = "localhost/agentbox-input/bootc-image-builder:{}"
@@ -645,13 +655,32 @@ def _prepare(vm, image, job, context, hand_in, src, ids, say):
 
 def run_directory(vm):
     """The build VM's run directory, which holds virtiofsd's socket: writable by the group
-    that reads QEMU's files (hostfacts)."""
+    that reads QEMU's files (hostfacts); with SELinux, labelled by restorecon from the module's
+    file context (SELINUX_RUN_FILES), so that QEMU may make and use sockets in it."""
     facts = hostfacts.of(paths.DISTRIBUTION)
     missing = "the agentbox package creates it" if paths.DISTRIBUTION == "ubuntu" else "is libvirt installed?"
     qemu_gid = state_files.group_id(facts["qemu_files_group"], missing)
     state_files.directory(os.path.dirname(RUN), 0o755)
     state_files.directory(RUN, 0o755)
     state_files.directory(vm["run"], 0o770, qemu_gid)
+    if selinux():
+        _run(["restorecon", vm["run"]], 60, "restorecon of the build VM's run directory")
+
+
+def selinux():
+    """Whether SELinux confines the build VMs' QEMU here: a Fedora Host with SELinux enabled
+    (enforcing or permissive). Ubuntu's QEMU is AppArmor's (apparmor/)."""
+    return paths.DISTRIBUTION != "ubuntu" and os.path.exists(paths.SELINUX_ENFORCE)
+
+
+def selinux_module_installed():
+    """Whether the loaded policy has the module of Agent Box's own, by its file context in the
+    policy's file_contexts; None when that cannot be read."""
+    try:
+        with open(paths.SELINUX_FILE_CONTEXTS, encoding="utf-8", errors="replace") as f:
+            return any(line.split()[:2] == [SELINUX_RUN_FILES, SELINUX_RUN_LABEL] for line in f)
+    except OSError:
+        return None
 
 
 def _free():
@@ -727,6 +756,11 @@ def virtiofsd_argv(vm, ids):
     """systemd-run of virtiofsd as USER, socket-activated: systemd makes the socket (root and
     the group that reads QEMU's files, 0660) and hands it over as fd 3.
 
+    On Fedora it runs in SELINUX_DOMAIN, the one a VM's QEMU may connect to (selinux/agentbox.te),
+    and systemd gives the socket the same context. The "-" lets it start where that context
+    cannot be set: with SELinux disabled systemd ignores it anyway, and a permissive Host
+    without the module then runs virtiofsd as before.
+
     Unprivileged, virtiofsd's namespace sandbox makes a user namespace of its own; --uid-map and
     --gid-map map USER, and only it, to root there (virtiofsd README, "--uid-map ... map your own
     UID to a single UID in the namespace: --uid-map=:0:1000:1: would map UID 1000 to root's UID in
@@ -736,6 +770,7 @@ def virtiofsd_argv(vm, ids):
     maps USER to itself and cannot become root in the namespace ("Couldn't set the process uid as
     root", virtiofsd 1.14)."""
     uid, gid = ids
+    selinux_context = [] if paths.DISTRIBUTION == "ubuntu" else [f"--property=SELinuxContext=-{SELINUX_CONTEXT}"]
     return ["systemd-run", "--quiet", "--collect", f"--unit={vm['unit']}",
             f"--socket-property=ListenStream={vm['fs_socket']}", "--socket-property=SocketUser=root",
             f"--socket-property=SocketGroup={hostfacts.of(paths.DISTRIBUTION)['qemu_files_group']}",
@@ -743,7 +778,7 @@ def virtiofsd_argv(vm, ids):
             f"--property=User={USER}", f"--property=Group={USER}", "--property=NoNewPrivileges=yes",
             "--property=ProtectSystem=strict", f"--property=ReadWritePaths={vm['out']}", "--property=ProtectHome=yes",
             "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_UNIX", "--property=MemoryMax=2G",
-            "--", paths.VIRTIOFSD, "--fd=3", f"--shared-dir={vm['out']}", "--sandbox=namespace",
+            *selinux_context, "--", paths.VIRTIOFSD, "--fd=3", f"--shared-dir={vm['out']}", "--sandbox=namespace",
             f"--uid-map=:0:{uid}:1:", f"--gid-map=:0:{gid}:1:",
             "--translate-uid=squash-guest:0:0:4294967295", "--translate-gid=squash-guest:0:0:4294967295"]
 

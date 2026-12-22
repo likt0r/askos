@@ -432,10 +432,30 @@ def _apparmor_warnings():
     return []
 
 
+def _selinux_warnings():
+    """On Fedora with SELinux enabled and the Setting build_vm on: [{"code", "message"}] when the
+    policy module of Agent Box's own is missing, without which no build VM's QEMU may connect to
+    its virtiofsd. Says nothing when the policy's file contexts cannot be read."""
+    if not build_vm_run.selinux():
+        return []
+    try:
+        if not settings.load()["build_vm"]:
+            return []
+    except Fail:            # Settings that cannot be read: every command that reads them says so
+        pass
+    if build_vm_run.selinux_module_installed() is not False:
+        return []
+    return [{"code": "selinux_module_missing",
+             "message": "The SELinux policy module agentbox is not installed, so where SELinux enforces no build VM's "
+                        "QEMU may connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox "
+                        "installs it"}]
+
+
 def qemu_files_warnings():
     """What is wrong with the group that reads QEMU's files (a member besides QEMU's user, or
-    another user's primary group, which getent group does not list), and on Ubuntu with
-    AppArmor's confinement of QEMU, as [{"code", "message"}] (stable codes, ADR 0012)."""
+    another user's primary group, which getent group does not list), on Ubuntu with
+    AppArmor's confinement of QEMU, and on Fedora with SELinux the missing policy module the
+    build VMs' QEMU needs, as [{"code", "message"}] (stable codes, ADR 0012)."""
     facts = hostfacts.of(paths.DISTRIBUTION)
     user, group = facts["qemu_user"], facts["qemu_files_group"]
     found = []
@@ -459,13 +479,15 @@ def qemu_files_warnings():
                                  f"only QEMU's user {user} may be in it"})
     if paths.DISTRIBUTION == "ubuntu":
         found.extend(_apparmor_warnings())
+    found.extend(_selinux_warnings())
     return found
 
 
 def host_facts(warn):
     """Warns about what does not fit this Host's distribution: an Ubuntu release other than
-    26.04 LTS, a shared group that reads QEMU's files, and on Ubuntu AppArmor not confining
-    QEMU (qemu_files_warnings). Changes nothing."""
+    26.04 LTS, a shared group that reads QEMU's files, on Ubuntu AppArmor not confining QEMU,
+    and on Fedora with SELinux a missing policy module for the build VMs
+    (qemu_files_warnings). Changes nothing."""
     if paths.DISTRIBUTION == "ubuntu" and paths.VERSION_ID != "26.04":
         warn(f"WARNING: Ubuntu {paths.VERSION_ID or 'without a version'} is not supported: only Ubuntu 26.04 LTS is")
     for w in qemu_files_warnings():
