@@ -178,7 +178,9 @@ class GetentFailureTest(unittest.TestCase):
     def test_a_getent_that_cannot_tell_adds_no_warning_and_no_error(self):
         def broken(*args):
             raise Fail("getent: timed out", error="action_failed")
-        with mock.patch.object(paths, "DISTRIBUTION", "fedora"), mock.patch.object(hoststeps, "_getent", broken):
+        # SELinux off, whatever the machine running the test has: only getent is asked about here
+        with mock.patch.object(paths, "DISTRIBUTION", "fedora"), mock.patch.object(hoststeps, "_getent", broken), \
+                mock.patch.object(paths, "SELINUX_ENFORCE", os.path.join(os.devnull, "enforce")):
             self.assertEqual(hoststeps.qemu_files_warnings(), [])
 
 
