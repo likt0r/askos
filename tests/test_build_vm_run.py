@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -44,6 +45,9 @@ from agentbox import archive_import, build_vm, build_vm_run, build_ways, disk_ta
 BUILD_VM = "var/lib/agentbox/build-vm"
 IMAGE_44 = "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
 RUN = "run/agentbox/build-vm"
+# where fake_restorecon.py writes a label and agentbox reads it in tests: not security.selinux,
+# which only the kernel's SELinux keeps
+SELINUX_XATTR = "user.agentbox-test-selinux"
 # `nft list chain inet agentbox_vm <chain>` of a real nft 1.1 with generate.nft_rules([]) loaded
 # (in a user and network namespace of its own): its priority words, its merged ranges
 KERNEL = {
@@ -101,6 +105,7 @@ class BuildVmTest(ImagesTest):
 
     def environment(self):
         return {"PATH": os.path.join(self.dir, "bin") + ":" + os.environ["PATH"], "FAKE_VIRSH_DIR": self.dir,
+                "AGENTBOX_SELINUX_XATTR": SELINUX_XATTR,
                 "FAKE_DIR": self.dir, "AGENTBOX_ROOT": self.root, "LANG": "C.UTF-8", "TZ": "UTC", **self.env}
 
     def run_agentbox(self, *args):
@@ -699,6 +704,31 @@ class BuildInVmTest(BuildVmTest):
         self.assertIn("SELinux is permissive, so the build VM starts anyway", out)
         self.assertEqual(len(self.calls("systemd-run")), 2)
 
+    def test_a_run_directory_restorecon_left_without_the_modules_label_counts_as_its_failure(self):
+        """restorecon succeeds but changes nothing where the loaded policy has no such file
+        context: the label read back decides, as for a restorecon that fails."""
+        self.scenario(restorecon_unchanged=True)
+        self.selinux(enforcing=True)
+        new, out = self.in_vm()
+        self.assertEqual(new["status"], "failed")
+        self.assertIn("is not labelled qemu_var_run_t after restorecon (unlabelled)", new["error"])
+        self.assertEqual(self.calls("systemd-run"), [])
+        time.sleep(1.1)
+        self.selinux(enforcing=False)
+        new, out = self.ok_in_vm()
+        self.assertIn("not labelled qemu_var_run_t after restorecon (unlabelled): the loaded policy lacks the file "
+                      "context of the policy module agentbox; SELinux is permissive, so the build VM starts anyway", out)
+
+    def test_a_policy_type_other_than_targeted_is_named_instead_of_a_reinstall(self):
+        """The package installs the module into the targeted policy only."""
+        self.selinux(loaded=False)
+        self.write("etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=mls\n")
+        new, out = self.in_vm()
+        self.assertTrue(new["error"].startswith(
+            "the SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may connect to "
+            "its virtiofsd: the Host's SELinux policy type is mls (SELINUXTYPE in /etc/selinux/config), and the "
+            "package installs the module for targeted only"), new["error"])
+
     def test_the_log_reaches_the_builds_journal_cleaned_with_vm_in_front(self):
         self.scenario(build_vm={"lines": ["boot \x1b[31mred\x07 done\r\n", "x" * 5000 + "\n"]})
         new, out = self.in_vm()
@@ -735,6 +765,21 @@ class BuildInVmTest(BuildVmTest):
                 self.assertTrue(new["error"].startswith("the build VM handed out no image archive"), new["error"])
                 self.assertEqual(self.leftover(self.ident()), [])
                 time.sleep(1.1)        # the next Build gets another id
+
+
+class SelinuxLabelTest(unittest.TestCase):
+    """The run directory's type as the kernel's SELinux keeps it (security.selinux), on a
+    directory of the machine running the test; skips where SELinux labels nothing."""
+
+    def test_the_type_is_read_from_the_label(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, folder)
+        try:
+            label = os.getxattr(folder, "security.selinux")
+        except OSError:
+            self.skipTest("no SELinux label here")
+        self.assertEqual(build_vm_run._selinux_type(folder), label.rstrip(b"\0").decode().split(":")[2])
+        self.assertIsNone(build_vm_run._selinux_type(os.path.join(folder, "missing")))
 
 
 class UserProbeTest(unittest.TestCase):

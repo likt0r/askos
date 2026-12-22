@@ -447,8 +447,7 @@ def _selinux_warnings():
         return []
     return [{"code": "selinux_module_missing",
              "message": "The SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
-                        "connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox installs it "
-                        "(sudo semodule -l lists the modules)"}]
+                        f"connect to its virtiofsd and every Build fails: {build_vm_run.selinux_remedy()}"}]
 
 
 def qemu_files_warnings():

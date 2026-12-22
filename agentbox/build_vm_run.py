@@ -486,9 +486,8 @@ def _host_ready(online):
     if not os.path.exists(paths.host("/dev/kvm")):
         raise Failed("the Host has no KVM (/dev/kvm): no build VM can run", error="build_vm_no_kvm")
     if selinux() and selinux_module_loaded() is False:
-        raise Failed(f"the SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
-                     f"connect to its virtiofsd: sudo dnf reinstall agentbox installs it (sudo semodule -l lists "
-                     f"the modules)", error="selinux_module_missing")
+        raise Failed("the SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                     f"connect to its virtiofsd: {selinux_remedy()}", error="selinux_module_missing")
     image = build_vm.current()
     if not image:
         raise Failed("there is no checked build VM image yet (the version check fetches and checks it: "
@@ -674,6 +673,11 @@ def run_directory(vm, say):
     if selinux():
         try:
             _run(["restorecon", vm["run"]], 60, "restorecon of the build VM's run directory")
+            found = _selinux_type(vm["run"])
+            if found != SELINUX_RUN_LABEL.split(":")[2]:
+                raise Failed(f"the build VM's run directory {vm['run']} is not labelled qemu_var_run_t after "
+                             f"restorecon ({found or 'unlabelled'}): the loaded policy lacks the file context "
+                             f"of the policy module agentbox")
         except Failed as f:
             if _selinux_enforcing():
                 raise
@@ -684,6 +688,34 @@ def selinux():
     """Whether SELinux confines the build VMs' QEMU here: a Fedora Host with SELinux enabled
     (enforcing or permissive). Ubuntu's QEMU is AppArmor's (apparmor/)."""
     return paths.DISTRIBUTION != "ubuntu" and os.path.exists(paths.SELINUX_ENFORCE)
+
+
+def _selinux_type(path):
+    """The type of path's SELinux label, None when it has none or it cannot be read."""
+    try:
+        label = os.getxattr(path, paths.SELINUX_XATTR, follow_symlinks=False)
+    except OSError:
+        return None
+    parts = label.rstrip(b"\0").decode("ascii", "replace").split(":")
+    return parts[2] if len(parts) > 3 else None
+
+
+def selinux_remedy():
+    """What installs the policy module on this Host: reinstalling the package, which installs
+    it into the targeted policy, or nothing, where the Host's policy type is another."""
+    kind = None
+    try:
+        with open(paths.SELINUX_CONFIG, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                name, _, value = line.strip().partition("=")
+                if name.strip() == "SELINUXTYPE":
+                    kind = value.strip().strip("'\"")
+    except OSError:
+        pass
+    if kind and kind != "targeted":
+        return (f"the Host's SELinux policy type is {kind} (SELINUXTYPE in /etc/selinux/config), and the package "
+                "installs the module for targeted only")
+    return "sudo dnf reinstall agentbox installs it (sudo semodule -l lists the modules)"
 
 
 def _selinux_enforcing():
