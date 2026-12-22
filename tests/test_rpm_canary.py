@@ -57,7 +57,10 @@ class CanaryVersionTest(unittest.TestCase):
         try:
             import rpm
         except ImportError:
-            self.skipTest("no rpm module")
+            rpm = None
+        # from the repository root, `rpm` may be the directory rpm/ (a namespace package)
+        if not hasattr(rpm, "labelCompare"):
+            self.skipTest("no rpm Python bindings")
         release = open(os.path.join(REPO, "VERSION")).read().strip()
         major, minor, patch = (int(x) for x in release.split("-")[0].split("."))
         canary = self.version().replace("-", "~")
