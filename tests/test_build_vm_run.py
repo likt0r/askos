@@ -29,7 +29,6 @@ import signal
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import unittest
 from unittest import mock
@@ -719,6 +718,21 @@ class BuildInVmTest(BuildVmTest):
         self.assertIn("not labelled qemu_var_run_t after restorecon (unlabelled): the loaded policy lacks the file "
                       "context of the policy module agentbox; SELinux is permissive, so the build VM starts anyway", out)
 
+    def test_the_label_is_read_from_the_kernels_selinux_attribute(self):
+        """security.selinux as the machine running the test keeps it, read back from a run
+        directory restorecon left as it was; skips where SELinux labels nothing."""
+        try:
+            label = os.getxattr(self.dir, "security.selinux")
+        except OSError:
+            self.skipTest("no SELinux label here")
+        kind = label.rstrip(b"\0").decode().split(":")[2]
+        self.env["AGENTBOX_SELINUX_XATTR"] = "security.selinux"
+        self.scenario(restorecon_unchanged=True)
+        self.selinux(enforcing=True)
+        new, out = self.in_vm()
+        self.assertEqual(new["status"], "failed")
+        self.assertIn(f"is not labelled qemu_var_run_t after restorecon ({kind})", new["error"])
+
     def test_a_policy_type_other_than_targeted_is_named_instead_of_a_reinstall(self):
         """The package installs the module into the targeted policy only."""
         self.selinux(loaded=False)
@@ -765,21 +779,6 @@ class BuildInVmTest(BuildVmTest):
                 self.assertTrue(new["error"].startswith("the build VM handed out no image archive"), new["error"])
                 self.assertEqual(self.leftover(self.ident()), [])
                 time.sleep(1.1)        # the next Build gets another id
-
-
-class SelinuxLabelTest(unittest.TestCase):
-    """The run directory's type as the kernel's SELinux keeps it (security.selinux), on a
-    directory of the machine running the test; skips where SELinux labels nothing."""
-
-    def test_the_type_is_read_from_the_label(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(os.rmdir, folder)
-        try:
-            label = os.getxattr(folder, "security.selinux")
-        except OSError:
-            self.skipTest("no SELinux label here")
-        self.assertEqual(build_vm_run._selinux_type(folder), label.rstrip(b"\0").decode().split(":")[2])
-        self.assertIsNone(build_vm_run._selinux_type(os.path.join(folder, "missing")))
 
 
 class UserProbeTest(unittest.TestCase):
