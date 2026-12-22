@@ -358,8 +358,9 @@ rpm/canary.sh [--fedora N]... <out-dir>
 `--fedora` is repeatable and defaults to this machine's release (`rpm -E %fedora`). The script
 builds the UI in a Node 22 container as CI does, then the RPM with `rpm/build.sh` in a Fedora
 container, and prints each RPM's path and SHA256 and the install line. Only the committed state
-of `HEAD` is built: the script warns when the working tree has uncommitted changes.
-`rpm/canary.sh --print-version` prints the version and builds nothing.
+of `HEAD` is built, its `VERSION` too: the script warns when the working tree has uncommitted changes.
+A `VERSION` with a pre-release suffix (`0.16.0-rc.1`) is refused: a canary of it would sort above
+the Release `0.16.0`. `rpm/canary.sh --print-version` prints the version and builds nothing.
 
 The version is the next PATCH of `VERSION` with a pre-release suffix,
 `MAJOR.MINOR.PATCH+1-canary.<UTC yyyymmddHHMM>.g<short sha>`; `0.15.0` gives

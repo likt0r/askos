@@ -8,7 +8,7 @@
 #   rpm/canary.sh --print-version
 #
 # Builds the committed state of HEAD only (git archive); uncommitted changes are not in it.
-# The version is the next PATCH of VERSION with a pre-release suffix,
+# The version is the next PATCH of VERSION at HEAD (a pre-release VERSION is refused) with a pre-release suffix,
 # <MAJOR>.<MINOR>.<PATCH+1>-canary.<UTC yyyymmddHHMM>.g<short sha>, in the RPM with "~"
 # for "-" (as rpm/build.sh does): it sorts above the installed Release and below every
 # later Release, and a later canary sorts above an earlier one.
@@ -19,9 +19,12 @@ usage() { echo "Usage: rpm/canary.sh [--fedora N]... <out-dir>   |   rpm/canary.
 src=$(cd "$(dirname "$0")/.." && pwd)
 
 canary_version() { # <release> <stamp> <sha>
-  local release=$1 core
-  core=${release%%-*}
-  [[ $core =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+  local release=$1
+  [[ $release != *-* ]] || {
+    echo "rpm/canary.sh: VERSION '$release' is a pre-release: no canary between pre-releases." >&2
+    return 1
+  }
+  [[ $release =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
     echo "rpm/canary.sh: VERSION '$release' is not MAJOR.MINOR.PATCH." >&2
     return 1
   }
@@ -29,7 +32,7 @@ canary_version() { # <release> <stamp> <sha>
 }
 
 current_version() {
-  canary_version "$(tr -d '[:space:]' < "$src/VERSION")" "$(date -u +%Y%m%d%H%M)" \
+  canary_version "$(git -C "$src" show HEAD:VERSION | tr -d '[:space:]')" "$(date -u +%Y%m%d%H%M)" \
     "$(git -C "$src" rev-parse --short HEAD)"
 }
 
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$out" ] || usage
+[[ $out != *:* ]] || { echo "rpm/canary.sh: the out-dir may not contain ':' (podman's -v syntax)." >&2; exit 2; }
 
 if [ ${#fedoras[@]} -eq 0 ]; then
   here=$(rpm -E %fedora 2>/dev/null || true)

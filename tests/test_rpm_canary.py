@@ -5,6 +5,7 @@ that stands in for the Node and Fedora containers.
 """
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -69,6 +70,39 @@ class CanaryVersionTest(unittest.TestCase):
         self.assertEqual(cmp(canary, earlier), 1)
 
 
+class CanaryRepoVersionTest(unittest.TestCase):
+    """--print-version in a small repository of its own, with the VERSION it commits."""
+
+    def repo(self, committed, working=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.mkdir(os.path.join(tmp.name, "rpm"))
+        shutil.copy(CANARY, os.path.join(tmp.name, "rpm", "canary.sh"))
+        git = lambda *a: subprocess.run(["git", "-C", tmp.name, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                        check=True, capture_output=True)
+        git("init", "-q")
+        with open(os.path.join(tmp.name, "VERSION"), "w") as f:
+            f.write(committed + "\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+        if working:
+            with open(os.path.join(tmp.name, "VERSION"), "w") as f:
+                f.write(working + "\n")
+        return subprocess.run([os.path.join(tmp.name, "rpm", "canary.sh"), "--print-version"],
+                              capture_output=True, text=True)
+
+    def test_a_pre_release_version_is_refused(self):
+        r = self.repo("0.16.0-rc.1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("pre-release", r.stderr)
+
+    def test_the_version_is_that_of_head_not_of_the_working_tree(self):
+        r = self.repo("1.2.3", working="9.9.9")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith("1.2.4-canary."), r.stdout)
+
+
 class CanaryBuildTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -104,6 +138,12 @@ class CanaryBuildTest(unittest.TestCase):
         self.assertIn("npm ci --no-audit --no-fund && npm run generate", ui)
         self.assertIn("quay.io/fedora/fedora:44 /src/rpm/build.sh /out /src/web/ui/dist", build)
         self.assertNotIn("sudo", open(CANARY).read().replace("sudo dnf upgrade", ""))
+
+    def test_an_out_dir_with_a_colon_is_refused(self):
+        r = run("--fedora", "44", os.path.join(self.tmp.name, "a:b"), path=self.bin)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("':'", r.stderr)
+        self.assertFalse(os.path.exists(self.calls))
 
     def test_it_asks_for_a_number_and_an_out_dir(self):
         self.assertEqual(run("--fedora", "x", self.out, path=self.bin).returncode, 2)
