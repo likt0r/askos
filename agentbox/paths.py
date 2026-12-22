@@ -132,9 +132,9 @@ LIBVIRT_GUESTS_UBUNTU = host("/etc/default/libvirt-guests")
 APPARMOR_ENABLED = host("/sys/module/apparmor/parameters/enabled")
 # exists while SELinux is enabled (enforcing or permissive): on Fedora sVirt confines each VM's QEMU with it
 SELINUX_ENFORCE = host("/sys/fs/selinux/enforce")
-# the file contexts of the loaded targeted policy, the policy module of Agent Box's own among them
-# (selinux/agentbox.fc, which the RPM installs)
-SELINUX_FILE_CONTEXTS = host("/etc/selinux/targeted/contexts/files/file_contexts")
+# selinuxfs's context file: the kernel refuses (EINVAL) a context written to it whose type the
+# loaded policy lacks, as libselinux's security_check_context asks (open to every user)
+SELINUX_CONTEXT = host("/sys/fs/selinux/context")
 # Ubuntu's reboot check: this file exists while a reboot is needed, and its .pkgs names the packages
 REBOOT_REQUIRED = host("/var/run/reboot-required")
 

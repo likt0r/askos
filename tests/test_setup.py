@@ -1662,24 +1662,29 @@ class DistributionTest(SetupTest):
 
     def fedora_selinux(self, module=True):
         """A Fedora Host for build VMs (KVM, 32 GiB, so build_vm stays on) with SELinux enabled,
-        and the loaded policy's file contexts, with the module's (selinux/agentbox.fc) or without."""
-        for folder in ("proc", "dev", "sys/fs/selinux", "etc/selinux/targeted/contexts/files"):
+        and selinuxfs's context file: a plain file takes any context, as the kernel takes one
+        the loaded policy knows; without the module a file that refuses one with EINVAL, as
+        selinuxfs does, which /proc/self/oom_score_adj does for anything but a number."""
+        for folder in ("proc", "dev", "sys/fs/selinux"):
             os.makedirs(self.path(folder), exist_ok=True)
         self.write("proc/meminfo", "MemTotal:       33554432 kB\nMemAvailable:   16777216 kB\n")
         self.write("dev/kvm", "")
         self.write("sys/fs/selinux/enforce", "1\n")
-        lines = ["/run/libvirt/qemu(/.*)?\tsystem_u:object_r:qemu_var_run_t:s0"]
+        context = self.path("sys/fs/selinux/context")
+        if os.path.lexists(context):
+            os.remove(context)
         if module:
-            lines.append("/run/agentbox/build-vm/[^/]+(/.*)?\tsystem_u:object_r:qemu_var_run_t:s0")
-        self.write("etc/selinux/targeted/contexts/files/file_contexts", "\n".join(lines) + "\n")
+            self.write("sys/fs/selinux/context", "")
+        else:
+            os.symlink("/proc/self/oom_score_adj", context)
 
     def test_on_fedora_with_selinux_a_missing_policy_module_warns(self):
         """Without the module no build VM's QEMU may connect to its virtiofsd: every Build fails."""
         self.fedora_selinux(module=False)
         _, err = self.setup_warns()
-        self.assertIn("The SELinux policy module agentbox is not installed, so where SELinux enforces no build "
-                      "VM's QEMU may connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox "
-                      "installs it", err)
+        self.assertIn("The SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                      "connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox installs it "
+                      "(sudo semodule -l lists the modules)", err)
         self.assertEqual(self.codes(), ["selinux_module_missing"])
 
     def test_with_the_policy_module_or_without_selinux_nothing_is_said(self):

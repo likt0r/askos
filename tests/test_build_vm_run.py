@@ -31,6 +31,7 @@ import sys
 import tarfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_images import BUILDER_DIGEST, BUILDER_REF, FEDORA_REF, IMAGES, OLD, ImagesTest  # noqa: E402
@@ -614,28 +615,45 @@ class BuildInVmTest(BuildVmTest):
 
     def test_ubuntu_gives_virtiofsds_socket_the_group_that_reads_qemus_files(self):
         self.write("etc/os-release", 'ID=ubuntu\nVERSION_ID="26.04"\n')
+        self.selinux()
         self.in_vm()
         argv = self.calls("systemd-run")[0]["argv"]
         self.assertIn("--socket-property=SocketGroup=agentbox-qemu", argv)
-        # AppArmor's Host: no SELinux context, no label
+        # AppArmor's Host: no SELinux context, no label, even with selinuxfs
         self.assertEqual([a for a in argv if "SELinux" in a], [])
         self.assertEqual(self.calls("restorecon"), [])
 
-    def test_on_fedora_virtiofsd_runs_in_the_domain_a_build_vms_qemu_may_connect_to(self):
+    def selinux(self, enforcing=True, loaded=True):
+        """SELinux enabled on this Fedora Host (selinuxfs's enforce file), and its context file:
+        a plain file takes any context, as the kernel takes one the loaded policy knows; without
+        the module, a file the kernel refuses a context with, as selinuxfs does (EINVAL), which
+        /proc/self/oom_score_adj does for anything but a number."""
+        fake(os.path.join(self.dir, "bin", "restorecon"), "fake_restorecon.py")
+        self.write("sys/fs/selinux/enforce", "1" if enforcing else "0")
+        context = self.path("sys/fs/selinux/context")
+        if os.path.lexists(context):
+            os.remove(context)
+        if loaded:
+            self.write("sys/fs/selinux/context", "")
+        else:
+            os.symlink("/proc/self/oom_score_adj", context)
+
+    def test_with_selinux_virtiofsd_runs_in_the_domain_a_build_vms_qemu_may_connect_to(self):
         """selinux/agentbox.te: svirt_t may connect to agentbox_virtiofsd_t, which systemd gives
-        the socket too; "-" so that a Host where the context cannot be set still starts it."""
-        self.in_vm()
+        the socket too. No "-" in front: a transient unit would keep it as part of the context
+        (UserProbeTest)."""
+        self.selinux()
+        self.ok_in_vm()
         argv = self.calls("systemd-run")[0]["argv"]
         self.assertEqual([a for a in argv if "SELinux" in a],
-                         ["--property=SELinuxContext=-system_u:system_r:agentbox_virtiofsd_t:s0"])
-        self.assertLess(argv.index("--property=SELinuxContext=-system_u:system_r:agentbox_virtiofsd_t:s0"),
+                         ["--property=SELinuxContext=system_u:system_r:agentbox_virtiofsd_t:s0"])
+        self.assertLess(argv.index("--property=SELinuxContext=system_u:system_r:agentbox_virtiofsd_t:s0"),
                         argv.index("--"))
 
     def test_with_selinux_each_run_directory_is_labelled_before_virtiofsd_starts(self):
         """restorecon gives RUN/<id> the module's file context (qemu_var_run_t), where QEMU may
         make and use sockets; once per build VM, before systemd-run makes the socket in it."""
-        fake(os.path.join(self.dir, "bin", "restorecon"), "fake_restorecon.py")
-        self.write("sys/fs/selinux/enforce", "1")
+        self.selinux()
         self.ok_in_vm()
         new = self.newest("base")
         order = [c["cmd"] for c in self.calls() if c["cmd"] in ("restorecon", "systemd-run")]
@@ -643,12 +661,43 @@ class BuildInVmTest(BuildVmTest):
         self.assertEqual([c["argv"] for c in self.calls("restorecon")],
                          [[self.path(f"{RUN}/{self.ident(build=new['build'], step=step)}")] for step in ("build", "disk")])
 
-    def test_without_selinux_nothing_is_labelled(self):
-        """SELinux disabled (no selinuxfs): restorecon is not run; the context stays in the
-        unit, which systemd ignores then."""
+    def test_without_selinux_nothing_is_labelled_and_the_unit_has_no_context(self):
+        """SELinux disabled (no selinuxfs): no restorecon, no SELinuxContext=."""
         fake(os.path.join(self.dir, "bin", "restorecon"), "fake_restorecon.py")
         self.ok_in_vm()
         self.assertEqual(self.calls("restorecon"), [])
+        self.assertEqual([a for c in self.calls("systemd-run") for a in c["argv"] if "SELinux" in a], [])
+
+    def test_without_the_policy_module_loaded_no_build_vm_starts(self):
+        """Enforcing or permissive: the unit's context would be no context the kernel takes, so
+        the Build fails before anything is made, with its code in Activity."""
+        for enforcing in (True, False):
+            with self.subTest(enforcing=enforcing):
+                self.forget_calls()
+                self.selinux(enforcing=enforcing, loaded=False)
+                new, out = self.in_vm()
+                self.assertEqual((new["status"], new["step"]), ("failed", "build"))
+                self.assertTrue(new["error"].startswith(
+                    "the SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                    "connect to its virtiofsd: sudo dnf reinstall agentbox installs it"), new["error"])
+                entry = self.activity()[-1]
+                self.assertEqual((entry["AGENTBOX_ACTION"], entry["AGENTBOX_ERROR"]),
+                                 ("build.failed", "selinux_module_missing"))
+                self.assertEqual(self.calls("create") + self.calls("systemd-run") + self.calls("restorecon"), [])
+                time.sleep(1.1)        # the next Build gets another id
+
+    def test_a_restorecon_that_fails_stops_the_build_vm_only_where_selinux_enforces(self):
+        self.scenario(restorecon_fails=True)
+        self.selinux(enforcing=True)
+        new, out = self.in_vm()
+        self.assertEqual(new["status"], "failed")
+        self.assertIn("restorecon of the build VM's run directory", new["error"])
+        self.assertEqual(self.calls("systemd-run"), [])
+        time.sleep(1.1)
+        self.selinux(enforcing=False)
+        new, out = self.ok_in_vm()
+        self.assertIn("SELinux is permissive, so the build VM starts anyway", out)
+        self.assertEqual(len(self.calls("systemd-run")), 2)
 
     def test_the_log_reaches_the_builds_journal_cleaned_with_vm_in_front(self):
         self.scenario(build_vm={"lines": ["boot \x1b[31mred\x07 done\r\n", "x" * 5000 + "\n"]})
@@ -686,6 +735,43 @@ class BuildInVmTest(BuildVmTest):
                 self.assertTrue(new["error"].startswith("the build VM handed out no image archive"), new["error"])
                 self.assertEqual(self.leftover(self.ident()), [])
                 time.sleep(1.1)        # the next Build gets another id
+
+
+class UserProbeTest(unittest.TestCase):
+    """The SELinuxContext= of virtiofsd's transient unit as a real systemd keeps it: a transient
+    unit takes the value as it is (systemd's dbus-execute.c), "-" included, which only a unit
+    file's parser strips. Asks the user's own systemd manager (systemd-run --user) for a unit
+    of /bin/true with that property, and reads it back over D-Bus, where systemctl show would
+    print a "-" either way. Skips where there is no user manager to ask (CI)."""
+
+    def test_a_transient_unit_keeps_the_context_without_a_dash(self):
+        if not (shutil.which("systemd-run") and shutil.which("busctl") and shutil.which("systemctl")):
+            self.skipTest("no systemd-run, busctl or systemctl")
+        env = {**os.environ, "LC_ALL": "C"}
+        if subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, env=env,
+                          timeout=30).returncode != 0:
+            self.skipTest("no systemd user manager")
+        vm = build_vm_run.names("base", "20260101-1530", system_disk_gib=30)
+        with mock.patch.object(build_vm_run, "selinux", lambda: True):
+            argv = build_vm_run.virtiofsd_argv(vm, (os.getuid(), os.getgid()))
+        given = [a.removeprefix("--property=") for a in argv if a.startswith("--property=SELinuxContext=")]
+        self.assertEqual(len(given), 1)
+        unit = f"agentbox-selinux-probe-{os.getpid()}-{time.monotonic_ns()}.service"
+        self.addCleanup(lambda: [subprocess.run(["systemctl", "--user", verb, unit], capture_output=True, timeout=30)
+                                 for verb in ("stop", "reset-failed")])
+        # whether /bin/true starts depends on the machine's SELinux; the property is kept either way
+        subprocess.run(["systemd-run", "--user", "--quiet", f"--unit={unit}", "--remain-after-exit",
+                        f"--property={given[0]}", "/bin/true"], capture_output=True, env=env, timeout=30)
+        r = subprocess.run(["busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                            "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        path = r.stdout.split('"')[1]
+        r = subprocess.run(["busctl", "--user", "get-property", "org.freedesktop.systemd1", path,
+                            "org.freedesktop.systemd1.Service", "SELinuxContext"],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f'(bs) false "{build_vm_run.SELINUX_CONTEXT}"')
 
 
 class NetworkTest(BuildVmTest):

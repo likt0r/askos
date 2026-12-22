@@ -83,6 +83,7 @@ releases the lock after the teardown. The kernel drops a waiter's hold when it e
 or killed Build leaves no claim.
 """
 import contextlib
+import errno
 import ipaddress
 import json
 import os
@@ -218,7 +219,8 @@ def limits(step, system_disk_gib):
 class Failed(Exception):
     """A build VM that could not run or did not hand out what it was to: the Build fails with
     this reason. `error`: the stable code (ADR 0012) of what the Host lacks to run one at all
-    (build_vm_no_kvm, build_vm_no_image, build_vm_memory, with `params`), else None."""
+    (build_vm_no_kvm, build_vm_no_image, build_vm_memory, selinux_module_missing, with
+    `params`), else None."""
 
     def __init__(self, message, error=None, **params):
         super().__init__(message)
@@ -483,6 +485,10 @@ def _host_ready(online):
     build network's rules loaded and the network there."""
     if not os.path.exists(paths.host("/dev/kvm")):
         raise Failed("the Host has no KVM (/dev/kvm): no build VM can run", error="build_vm_no_kvm")
+    if selinux() and selinux_module_loaded() is False:
+        raise Failed(f"the SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                     f"connect to its virtiofsd: sudo dnf reinstall agentbox installs it (sudo semodule -l lists "
+                     f"the modules)", error="selinux_module_missing")
     image = build_vm.current()
     if not image:
         raise Failed("there is no checked build VM image yet (the version check fetches and checks it: "
@@ -650,13 +656,15 @@ def _prepare(vm, image, job, context, hand_in, src, ids, say):
         os.umask(umask)
     _give_way(vm)
     _out_fs(vm, ids, say)
-    run_directory(vm)
+    run_directory(vm, say)
 
 
-def run_directory(vm):
+def run_directory(vm, say):
     """The build VM's run directory, which holds virtiofsd's socket: writable by the group
     that reads QEMU's files (hostfacts); with SELinux, labelled by restorecon from the module's
-    file context (SELINUX_RUN_FILES), so that QEMU may make and use sockets in it."""
+    file context (SELINUX_RUN_FILES), so that QEMU may make and use sockets in it. A restorecon
+    that fails fails the build VM where SELinux enforces; where it is permissive it is said,
+    and the build VM starts anyway, as SELinux denies nothing there."""
     facts = hostfacts.of(paths.DISTRIBUTION)
     missing = "the agentbox package creates it" if paths.DISTRIBUTION == "ubuntu" else "is libvirt installed?"
     qemu_gid = state_files.group_id(facts["qemu_files_group"], missing)
@@ -664,7 +672,12 @@ def run_directory(vm):
     state_files.directory(RUN, 0o755)
     state_files.directory(vm["run"], 0o770, qemu_gid)
     if selinux():
-        _run(["restorecon", vm["run"]], 60, "restorecon of the build VM's run directory")
+        try:
+            _run(["restorecon", vm["run"]], 60, "restorecon of the build VM's run directory")
+        except Failed as f:
+            if _selinux_enforcing():
+                raise
+            say(f"{f.message}; SELinux is permissive, so the build VM starts anyway")
 
 
 def selinux():
@@ -673,14 +686,31 @@ def selinux():
     return paths.DISTRIBUTION != "ubuntu" and os.path.exists(paths.SELINUX_ENFORCE)
 
 
-def selinux_module_installed():
-    """Whether the loaded policy has the module of Agent Box's own, by its file context in the
-    policy's file_contexts; None when that cannot be read."""
+def _selinux_enforcing():
+    """Enforcing, unless selinuxfs says permissive ("0")."""
     try:
-        with open(paths.SELINUX_FILE_CONTEXTS, encoding="utf-8", errors="replace") as f:
-            return any(line.split()[:2] == [SELINUX_RUN_FILES, SELINUX_RUN_LABEL] for line in f)
+        with open(paths.SELINUX_ENFORCE, encoding="ascii", errors="replace") as f:
+            return f.read().strip() != "0"
+    except OSError:
+        return True
+
+
+def selinux_module_loaded():
+    """Whether the loaded policy has the module of Agent Box's own: the kernel takes
+    SELINUX_CONTEXT, whose type only the module defines, from selinuxfs's context file, and
+    refuses it (EINVAL) when the policy lacks it, as libselinux's security_check_context
+    asks; None when that cannot be asked."""
+    try:
+        fd = os.open(paths.SELINUX_CONTEXT, os.O_WRONLY | os.O_CLOEXEC)
     except OSError:
         return None
+    try:
+        os.write(fd, SELINUX_CONTEXT.encode() + b"\0")
+        return True
+    except OSError as e:
+        return False if e.errno == errno.EINVAL else None
+    finally:
+        os.close(fd)
 
 
 def _free():
@@ -756,10 +786,12 @@ def virtiofsd_argv(vm, ids):
     """systemd-run of virtiofsd as USER, socket-activated: systemd makes the socket (root and
     the group that reads QEMU's files, 0660) and hands it over as fd 3.
 
-    On Fedora it runs in SELINUX_DOMAIN, the one a VM's QEMU may connect to (selinux/agentbox.te),
-    and systemd gives the socket the same context. The "-" lets it start where that context
-    cannot be set: with SELinux disabled systemd ignores it anyway, and a permissive Host
-    without the module then runs virtiofsd as before.
+    With SELinux (selinux()) it runs in SELINUX_DOMAIN, the one a VM's QEMU may connect to
+    (selinux/agentbox.te), and systemd gives the socket the same context. The context has no
+    "-" in front: systemd ignores a failure for that only in unit files, while a transient
+    unit keeps the "-" as part of the context, which then is no context at all. Without
+    SELinux the unit has none; with SELinux but without the module the build VM never gets
+    here (_host_ready, selinux_module_missing).
 
     Unprivileged, virtiofsd's namespace sandbox makes a user namespace of its own; --uid-map and
     --gid-map map USER, and only it, to root there (virtiofsd README, "--uid-map ... map your own
@@ -770,7 +802,7 @@ def virtiofsd_argv(vm, ids):
     maps USER to itself and cannot become root in the namespace ("Couldn't set the process uid as
     root", virtiofsd 1.14)."""
     uid, gid = ids
-    selinux_context = [] if paths.DISTRIBUTION == "ubuntu" else [f"--property=SELinuxContext=-{SELINUX_CONTEXT}"]
+    selinux_context = [f"--property=SELinuxContext={SELINUX_CONTEXT}"] if selinux() else []
     return ["systemd-run", "--quiet", "--collect", f"--unit={vm['unit']}",
             f"--socket-property=ListenStream={vm['fs_socket']}", "--socket-property=SocketUser=root",
             f"--socket-property=SocketGroup={hostfacts.of(paths.DISTRIBUTION)['qemu_files_group']}",

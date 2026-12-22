@@ -434,8 +434,8 @@ def _apparmor_warnings():
 
 def _selinux_warnings():
     """On Fedora with SELinux enabled and the Setting build_vm on: [{"code", "message"}] when the
-    policy module of Agent Box's own is missing, without which no build VM's QEMU may connect to
-    its virtiofsd. Says nothing when the policy's file contexts cannot be read."""
+    policy module of Agent Box's own is not in the loaded policy, without which no build VM's
+    QEMU may connect to its virtiofsd. Says nothing when selinuxfs cannot be asked."""
     if not build_vm_run.selinux():
         return []
     try:
@@ -443,12 +443,12 @@ def _selinux_warnings():
             return []
     except Fail:            # Settings that cannot be read: every command that reads them says so
         pass
-    if build_vm_run.selinux_module_installed() is not False:
+    if build_vm_run.selinux_module_loaded() is not False:
         return []
     return [{"code": "selinux_module_missing",
-             "message": "The SELinux policy module agentbox is not installed, so where SELinux enforces no build VM's "
-                        "QEMU may connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox "
-                        "installs it"}]
+             "message": "The SELinux policy module agentbox is not in the loaded policy, so no build VM's QEMU may "
+                        "connect to its virtiofsd and every Build fails: sudo dnf reinstall agentbox installs it "
+                        "(sudo semodule -l lists the modules)"}]
 
 
 def qemu_files_warnings():

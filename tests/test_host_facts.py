@@ -116,9 +116,10 @@ class OwnershipTest(unittest.TestCase):
     def test_a_build_vms_run_directory_gets_it(self):
         for distribution, gid in (("ubuntu", FILES_GID), ("fedora", QEMU_GID)):
             with self.subTest(distribution), mock.patch.object(paths, "DISTRIBUTION", distribution), \
-                    mock.patch.object(build_vm_run, "RUN", os.path.join(self.tmp.name, distribution)):
+                    mock.patch.object(build_vm_run, "RUN", os.path.join(self.tmp.name, distribution)), \
+                    mock.patch.object(paths, "SELINUX_ENFORCE", os.path.join(os.devnull, "enforce")):
                 self.chowned.clear()
-                build_vm_run.run_directory({"run": os.path.join(self.tmp.name, distribution, "one")})
+                build_vm_run.run_directory({"run": os.path.join(self.tmp.name, distribution, "one")}, print)
                 self.assertEqual(self.chowned, [(0, gid)])
 
     def test_the_skopeo_hint_names_the_distributions_installer(self):
