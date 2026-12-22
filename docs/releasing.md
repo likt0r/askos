@@ -344,6 +344,38 @@ and does the Host steps again: it writes and enables the units of the VMs, the M
 window, the Feeds and the Builds from the Host's records as they were, and starts the Control
 Room, the Alert watch, the expiry timer and the timer of the Container image cleanup.
 
+## A canary from a branch
+
+A **canary** is an RPM of one commit that no Release has cut, to try an unmerged change on a
+Host before a Release: what CI cannot show, SELinux behaviour for one. On a maintainer's machine
+with podman (no root, never on a Host, since it builds the Control Room UI, ADR 0003), from the
+checked-out commit:
+
+```
+rpm/canary.sh [--fedora N]... <out-dir>
+```
+
+`--fedora` is repeatable and defaults to this machine's release (`rpm -E %fedora`). The script
+builds the UI in a Node 22 container as CI does, then the RPM with `rpm/build.sh` in a Fedora
+container, and prints each RPM's path and SHA256 and the install line. Only the committed state
+of `HEAD` is built: the script warns when the working tree has uncommitted changes.
+`rpm/canary.sh --print-version` prints the version and builds nothing.
+
+The version is the next PATCH of `VERSION` with a pre-release suffix,
+`MAJOR.MINOR.PATCH+1-canary.<UTC yyyymmddHHMM>.g<short sha>`; `0.15.0` gives
+`0.15.1-canary.202612221140.g365f4bb`, in the RPM `0.15.1~canary.202612221140.g365f4bb`. In rpm's
+ordering `~` sorts before everything, so a canary is above the Release it came from (`dnf upgrade`
+takes it), below every later Release, patch or minor (that Release replaces it with a plain
+`dnf upgrade`), and above an earlier canary.
+
+```
+sudo dnf upgrade ./agentbox-0.15.1~canary.<stamp>.g<sha>-1.fc$(rpm -E %fedora).noarch.rpm
+```
+
+To go back, `sudo dnf downgrade ./agentbox-X.Y.Z-1.fc$(rpm -E %fedora).noarch.rpm` with the
+Release's RPM (see "Installing a Release on a Host"), or wait for the next Release and upgrade.
+A canary is unsigned, never attached to a GitHub release and never published.
+
 ## On a maintainer's machine
 
 The button is the way to cut a Release. release-it also runs locally, for a dry run or when CI
