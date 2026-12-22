@@ -80,19 +80,28 @@ mountpoint -q "$DATA" || { echo "guest-setup: the Data disk is not mounted" >&2;
 # what is listed here, bound from the Data disk. The agent's Podman storage (Container
 # images, containers, volumes, build cache) is among it (ADR 0017); Podman's user
 # configuration (~/.config/containers) stays on the System disk and goes with every Reset.
+# opencode keeps its sessions in .local/share/opencode/opencode.db, the chosen model and
+# prompt history in .local/state/opencode.
 PERSIST=(code orca .config/orca .claude/projects .codex/sessions .cargo/registry .cargo/git
-         .gradle .android .local/share/android-sdk .local/share/containers)
+         .gradle .android .local/share/android-sdk .local/share/containers
+         .local/share/opencode .local/state/opencode)
 install -d -o agent -g agent -m 700 "$HOME_DIR"
 # The home survives a restart, so the agent can leave links in it: root here follows none of
 # them (#142). home-paths removes every link on the paths below before they are used.
 /usr/lib/agentbox/home-paths "$HOME_DIR" "${PERSIST[@]/%//}" .config/ .claude/ .codex/ .cargo/ \
-  .local/share/ .claude.json .bunfig.toml
+  .local/share/ .local/state/ .claude.json .bunfig.toml
 for p in "${PERSIST[@]}"; do
   install -d -o agent -g agent -m 700 "$DATA/home/$p" "$HOME_DIR/$p"
   mountpoint -q "$HOME_DIR/$p" || mount --bind "$DATA/home/$p" "$HOME_DIR/$p"
 done
 chown -h agent:agent "$HOME_DIR"/.config "$HOME_DIR"/.claude "$HOME_DIR"/.codex "$HOME_DIR"/.cargo \
-  "$HOME_DIR"/.local "$HOME_DIR"/.local/share
+  "$HOME_DIR"/.local "$HOME_DIR"/.local/share "$HOME_DIR"/.local/state
+# Logins made in the VM land next to opencode's sessions (auth.json, mcp-auth.json, login
+# tables in opencode.db), and so do approvals saved as "always": they must not outlive the
+# next start, like a Codex login, which stays on the System disk, and agent settings. As the
+# agent, so opencode.db and its journal stay the agent's; a failure is reported, never fatal.
+timeout 60 runuser -u agent -- /usr/lib/agentbox/opencode-forget "$DATA/home/.local/share/opencode" \
+  || echo "guest-setup: opencode logins and approvals not removed" >&2
 
 # The Android emulator (SwiftShader) needs an executable heap. The boundary here
 # is the VM, not SELinux inside it; lasts only until the next start.

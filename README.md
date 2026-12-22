@@ -716,7 +716,9 @@ Fedora's registries first.
 
 The agent's Podman storage lives on the VM's Data disk, so Container images, containers and
 volumes survive a Reset; containers that ran before it come back stopped, and `docker compose
-up` reuses what is there instead of downloading every Container image again.
+up` reuses what is there instead of downloading every Container image again. The Data disk
+keeps the agents' transcripts too, so opencode's sessions survive a Reset; its logins do not
+and are removed at every start.
 
 Containers and builds need no settings. They resolve names through the VM's resolver, the
 Host, so every connection they open goes to the Host's proxy like the rest of the VM's, and

@@ -748,6 +748,28 @@ class SafeguardTest(ImagesTest):
         self.assertIn('mountpoint -q "$HOME_DIR/$p" || mount --bind "$DATA/home/$p" "$HOME_DIR/$p"',
                       setup)
 
+    def test_a_changed_opencode_forget_is_rejected(self):
+        self.image("weak", DERIVED + "COPY noop /usr/lib/agentbox/opencode-forget\n", noop="#!/bin/sh\nexit 0\n")
+        self.rejected("weak", "/usr/lib/agentbox/opencode-forget differs from the Base image")
+
+    def test_opencode_sessions_live_on_the_data_disk_without_a_login(self):
+        """opencode's sessions (opencode.db) and its chosen model outlive a Reset like Claude
+        Code's transcripts; logins made in the VM do not outlive the next start
+        (test_opencode_forget.py)."""
+        with open(os.path.join(REPO, "vm/files/usr/lib/agentbox/guest-setup")) as f:
+            setup = f.read()
+        persist = setup.split("PERSIST=(", 1)[1].split(")", 1)[0].split()
+        self.assertIn(".local/share/opencode", persist)
+        self.assertIn(".local/state/opencode", persist)
+        self.assertNotIn(".config/opencode", persist)
+        paths = setup.replace("\\\n", " ").split("/usr/lib/agentbox/home-paths ", 1)[1].splitlines()[0].split()
+        self.assertIn(".local/state/", paths)
+        # as the agent, after the bind and before orca serve; a failure or a hang never stops the start
+        forget = ('timeout 60 runuser -u agent -- /usr/lib/agentbox/opencode-forget "$DATA/home/.local/share/opencode" \\\n'
+                  '  || echo "guest-setup: opencode logins and approvals not removed" >&2\n')
+        self.assertIn(forget, setup)
+        self.assertLess(setup.index("PERSIST=("), setup.index(forget))
+
     def test_a_proxy_variable_or_option_is_rejected(self):
         self.image("weak", DERIVED + "COPY zz.conf /etc/systemd/system.conf.d/zz.conf\n"
                    "COPY proxy.sh /etc/profile.d/proxy.sh\nCOPY node.sh /etc/profile.d/node.sh\n"

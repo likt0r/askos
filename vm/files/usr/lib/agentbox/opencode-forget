@@ -1,0 +1,237 @@
+#!/usr/bin/python3 -I
+"""opencode-forget <opencode data dir>: what opencode keeps of logins made in the VM, and
+its saved permission approvals.
+
+guest-setup runs it as the agent at every start, before orca serve. opencode's data
+directory lies on the Data disk so that its sessions (opencode.db) outlive a Reset;
+the logins in it should not, like any login made in the VM: the OpenCode key comes
+from the Host (OPENCODE_API_KEY). Nor should approvals saved as "always" or the commands
+opencode runs when it creates a worktree, or a session's own permission rules: like agent
+settings, nothing planted there survives a Reset. So it removes
+
+- auth.json (`opencode auth login`) and mcp-auth.json (MCP servers' OAuth tokens),
+  also when something made either a directory or a link;
+- the rows of opencode.db's login tables (`opencode console login` and the
+  credentials of integrations) and of its permission table, the start commands of its
+  projects and workspaces and the permission rules of its sessions, leaving sessions,
+  messages and projects otherwise alone;
+- first of all, every trigger and view in opencode.db: opencode makes none, so any there
+  was planted to undo or stall the rest.
+
+Only opencode.db: a database opencode is pointed at otherwise (OPENCODE_DB, another
+release channel) is not looked at.
+
+A table opencode does not have (yet) is skipped. Each step stands on its own, and
+afterwards the database is checked afresh: when anything of the above is still there
+(a planted constraint made a step fail, the file is no database), opencode.db is set
+aside as opencode.db.unclean and opencode starts with a new one, without the sessions.
+Whatever fails is reported on stderr. The exit status is 0 when nothing that should be
+gone is left behind (a database set aside or removed, or nothing there); it is 1 when a
+login file or the database could not be removed or set aside and may remain, and it never
+raises. guest-setup gives it a time limit so a hanging run does not stop the start.
+"""
+import errno
+import os
+import shutil
+import sqlite3
+import stat
+import sys
+
+FILES = ("auth.json", "mcp-auth.json")
+TABLES = ("account_state", "account", "control_account", "credential", "permission")
+# columns opencode runs as shell commands when it creates a worktree, and a session's own
+# permission rules, which opencode puts after (above) the agent's
+COLUMNS = (("project", "commands"), ("workspace", "extra"), ("session", "permission"))
+
+
+def remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
+def _quoted(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _tables(con):
+    return {name.lower(): name for (name,) in
+            con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def _columns(con, table):
+    return {r[1].lower(): r[1] for r in con.execute(f"PRAGMA table_xinfo({_quoted(table)})")}
+
+
+def _clean(con):
+    """Each step on its own, so one that fails (a planted constraint, say) undoes no other."""
+    problems = []
+    unclean = []          # what makes the database go aside although its rows are gone
+
+    def step(sql):
+        try:
+            with con:
+                con.execute(sql)
+        except sqlite3.Error as e:
+            problems.append(f"opencode.db: {e}")
+
+    # overwrite freed pages so deleted rows are not left in the file
+    try:
+        on = con.execute("PRAGMA secure_delete = ON").fetchone()
+        if not on or on[0] != 1:
+            unclean.append("secure_delete off")
+    except sqlite3.Error as e:
+        problems.append(f"opencode.db: {e}")
+        unclean.append("secure_delete off")
+    # opencode has no triggers or views: any there was planted, to put rows back, to stand
+    # in for a table, or to keep this from ending
+    for kind, name in con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchall():
+        step(f"DROP {kind.upper()} IF EXISTS {_quoted(name)}")
+    have = _tables(con)
+    for table in TABLES:
+        real = have.get(table)
+        if real is not None:
+            step(f"DELETE FROM {_quoted(real)}")
+    for table, column in COLUMNS:
+        real = have.get(table)
+        if real is None:
+            continue
+        columns = _columns(con, real)
+        if column in columns:
+            step(f"UPDATE {_quoted(real)} SET {_quoted(columns[column])} = NULL")
+    # fold the WAL back so old frames do not keep the removed rows; a blocked checkpoint
+    # means removed rows may still sit in the WAL, so the caller must set the db aside
+    try:
+        row = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        busy, log, checkpointed = row
+        if busy != 0 or (log >= 0 and log != checkpointed):
+            unclean.append("wal not checkpointed")
+            problems.append("opencode.db: wal not checkpointed")
+    except sqlite3.Error as e:
+        unclean.append("wal not checkpointed")
+        problems.append(f"opencode.db: wal checkpoint: {e}")
+    return problems, unclean
+
+
+def _left(con):
+    """What of it is still there, checked afresh: none of it may be."""
+    left = [f"{kind} {name}" for kind, name in
+            con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')")]
+    have = _tables(con)
+    for table in TABLES:
+        real = have.get(table)
+        if real is not None and con.execute(f"SELECT count(*) FROM {_quoted(real)}").fetchone()[0]:
+            left.append(f"rows in {table}")
+    for table, column in COLUMNS:
+        real = have.get(table)
+        if real is None:
+            continue
+        columns = _columns(con, real)
+        if column not in columns:
+            continue
+        if con.execute(f"SELECT count(*) FROM {_quoted(real)} "
+                       f"WHERE {_quoted(columns[column])} IS NOT NULL").fetchone()[0]:
+            left.append(f"{table}.{column}")
+    return left
+
+
+def _set_aside(db):
+    """opencode starts with a new database; the old one stays as <name>.unclean (replacing an
+    earlier one), its journal files with it, for the owner to look at or delete. Whatever is in
+    the way goes first; if the old one cannot be moved, it is removed instead."""
+    problems = []
+    failed = False
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        source = db + suffix
+        target = db + ".unclean" + suffix
+        if os.path.lexists(target):
+            try:
+                remove(target)
+            except OSError:
+                pass
+        if not os.path.lexists(source):
+            continue
+        try:
+            os.replace(source, target)
+        except OSError as e:
+            try:
+                remove(source)
+            except OSError as e2:
+                problems.append(f"opencode.db{suffix} could not be set aside: {e2.strerror}")
+                failed = True
+            else:
+                problems.append(f"opencode.db{suffix} could not be moved aside and was removed: {e.strerror}")
+    return problems, failed
+
+
+def forget(folder):
+    problems = []
+    may_remain = False
+    for name in FILES:
+        try:
+            remove(os.path.join(folder, name))
+        except OSError as e:
+            problems.append(f"{name}: {e.strerror}")
+            # a broken parent path means no login file remains there
+            if e.errno != errno.ENOTDIR:
+                may_remain = True
+    db = os.path.join(folder, "opencode.db")
+    try:
+        mode = os.lstat(db).st_mode
+    except FileNotFoundError:
+        return problems, may_remain
+    except NotADirectoryError as e:
+        # the parent path is broken, so no database remains there
+        problems.append(f"opencode.db: {e.strerror}")
+        return problems, may_remain
+    except OSError as e:
+        problems.append(f"opencode.db: {e.strerror}")
+        return problems, True
+    if not stat.S_ISREG(mode):
+        # a directory, FIFO or link is not opened (a FIFO would block, a link goes elsewhere)
+        aside, failed = _set_aside(db)
+        problems += aside
+        may_remain = may_remain or failed
+        if not aside:
+            problems.append("opencode.db set aside as opencode.db.unclean (not a regular file)")
+        return problems, may_remain
+    unclean = []
+    try:
+        con = sqlite3.connect(db, timeout=10)
+        try:
+            clean_problems, unclean = _clean(con)
+            problems += clean_problems
+            left = _left(con)
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        problems.append(f"opencode.db: {e}")
+        left = ["an unreadable database"]
+    left += [u for u in unclean if u not in left]
+    if left:
+        # whatever kept it from being cleaned, opencode does not get it back
+        aside, failed = _set_aside(db)
+        problems += aside
+        may_remain = may_remain or failed
+        if not aside:
+            problems.append(f"opencode.db set aside as opencode.db.unclean ({', '.join(left)})")
+    return problems, may_remain
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: opencode-forget <opencode data dir>", file=sys.stderr)
+        return 2
+    try:
+        problems, may_remain = forget(argv[1])
+    except Exception as e:
+        print(f"opencode-forget: {e}", file=sys.stderr)
+        return 1
+    for p in problems:
+        print(f"opencode-forget: {p}", file=sys.stderr)
+    return 1 if may_remain else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
