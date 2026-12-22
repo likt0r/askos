@@ -1398,7 +1398,11 @@ Host after every Build
     exactly `result.json` and `image.oci.tar` (the first build VM) or `disk.qcow2` (the second)
     in it, never through a link: regular files of `agentbox-buildvm` with one link, at most
     64 KiB, and the pass's cap. A failed VM's reason comes from `result.json`, as text. The
-    filesystem is unmounted and deleted once the Host took the file, and after a failure.
+    filesystem is unmounted and deleted once the Host took the file, and after a failure. On
+    a Fedora Host with SELinux the transient unit runs virtiofsd in the domain
+    `agentbox_virtiofsd_t`, and `restorecon` labels the build VM's run directory
+    `qemu_var_run_t`, both from the policy module of Agent Box's own
+    ([The boundary of a VM](#the-boundary-of-a-vm)).
   - **Its log**: the virtio-serial channel `org.agentbox.build-log` reaches the Build run line
     by line; each line, cleaned like any text from a VM (control characters out, at most
     4 KiB), goes with `vm: ` in front into the Build's journal, so `agentbox build-log`,
@@ -2163,9 +2167,11 @@ capabilities) and does the Host steps, in this order
 4. **Host facts**: on Ubuntu, a warning when the release is not 26.04 LTS; on every Host,
    one when the group that reads QEMU's files has a member besides QEMU's user or is another
    user's primary group, and on Ubuntu also when AppArmor does not confine QEMU (the module
-   not enabled, or no `apparmor` security model in `virsh capabilities`). `agentbox status`
+   not enabled, or no `apparmor` security model in `virsh capabilities`). On Fedora with
+   SELinux enabled and `build_vm` on, it warns when the loaded policy lacks the SELinux policy
+   module `agentbox`, without which every Build fails where SELinux enforces. `agentbox status`
    and the Control Room's System page carry them as `host_warnings`
-   (`qemu_files_group_shared`, `apparmor_not_confining`).
+   (`qemu_files_group_shared`, `apparmor_not_confining`, `selinux_module_missing`).
 5. **Lists**: on a first setup (no Host setup yet, also after a first run that stopped before
    writing it) the Allowlist, Watchlist and Legitimate domains of the Release, each only where
    the Host has no record of it; on a Host set up already a missing record stays missing, with a
@@ -2283,6 +2289,7 @@ need not be there or belong to another Release.
 | Containerfile and guest files ([ADR 0010](docs/adr/0010-images-are-built-from-the-installed-release.md)): `vm/…` and `github-app/…` as in the repository | `/usr/share/agentbox/vm/` | `VM_SOURCE` |
 | Lists a new Host starts with (Allowlist, Watchlist, Legitimate domains) | `/usr/share/agentbox/lists/` | `SEED_LISTS` |
 | On Ubuntu, the AppArmor rule for the build VMs' virtiofsd socket ([The boundary of a VM](#the-boundary-of-a-vm)); the repository has it as `apparmor/libvirt-qemu.d/agentbox` | `/etc/apparmor.d/abstractions/libvirt-qemu.d/agentbox` | |
+| On Fedora, the SELinux policy module `agentbox` for the build VMs' virtiofsd ([The boundary of a VM](#the-boundary-of-a-vm)), compiled from `selinux/agentbox.te` and `.fc` when the RPM is built; the RPM's `%post` installs it into the targeted policy (`semodule`) and its `%postun` removes it with the package | `/usr/share/selinux/packages/targeted/agentbox.pp` | |
 | Units that come with the package (Control Room, command helper and its socket, VM network rules, Alert watch, expiry timer, Container image cleanup timer, journald socket drop-in) | `/usr/lib/systemd/system/` | |
 | The `nftables.service` drop-in (Ubuntu package, #316) | `/usr/lib/systemd/system/nftables.service.d/agentbox.conf` | |
 | Service users and groups | `/usr/lib/sysusers.d/agentbox.conf` | |
@@ -2537,7 +2544,18 @@ laptops.
   boundary. libvirt confines each VM's QEMU process with SELinux (sVirt) where SELinux enforces,
   as on Fedora by default; on Ubuntu, where sVirt's per-VM labels do not exist, it confines each
   with AppArmor, by the profile `virt-aa-helper` writes for its domain from its XML. Agent Box
-  writes no profile of its own. On Ubuntu every QEMU runs as one user, so those per-domain
+  writes no profile of its own. On Fedora its SELinux policy module `agentbox`
+  (`selinux/agentbox.te` and `.fc`, which the RPM compiles and installs) lets a build VM's QEMU
+  reach its virtiofsd: the build VMs' virtiofsd runs in a domain of its own,
+  `agentbox_virtiofsd_t`, which only systemd enters, through the transient unit's
+  `SELinuxContext=`, and the one rule the module adds for a VM's QEMU (`svirt_t`) is that it
+  may connect to that domain's sockets; it may not connect to those of `unconfined_service_t`,
+  which virtiofsd would run as otherwise. The module labels each build VM's run directory
+  `/run/agentbox/build-vm/<id>` and its sockets `qemu_var_run_t`, libvirt's label for QEMU's
+  own runtime files. Every VM's QEMU is `svirt_t`, and a socket of no category does not
+  separate them, so every VM's QEMU may reach a build VM's socket while it exists, as on
+  Ubuntu. `agentbox_virtiofsd_t` is unconfined, as `unconfined_service_t` is: virtiofsd's own
+  sandbox and its unprivileged user confine it, not SELinux. On Ubuntu every QEMU runs as one user, so those per-domain
   AppArmor path rules are all that separates one VM's QEMU from another's: what keeps one from
   reading another VM's fw_cfg files (its VM secrets) is them alone. The rule of Agent Box's own,
   `/run/agentbox/build-vm/*/virtiofs.sock rw,` in
@@ -2728,8 +2746,10 @@ laptops.
   documentation, not from a test), asks quay.io or pulls by digest (a fake plays quay.io's tag API), downloads the build VMs'
   image or checks a real Fedora signature or qcow2 header (fakes play `gpgv`, `setpriv` and
   `qemu-img`; a test runs the Host's own `gpg` and `gpgv`, when there are, on a throwaway key),
-  boots a build VM (that libvirt and SELinux let QEMU use the socket of an unprivileged
-  virtiofsd and the log channel's socket, that virtiofsd's sandbox works as `agentbox-buildvm`
+  boots a build VM (that libvirt and SELinux, with the policy module `agentbox` loaded, let
+  QEMU use the socket of an unprivileged virtiofsd and the log channel's socket: the
+  installation test reads the module's rules only from the policy `semodule` compiles in a
+  container, where SELinux is disabled; that virtiofsd's sandbox works as `agentbox-buildvm`
   with its uid and gid maps on the loop-mounted output filesystem (whose SELinux labels it must
   accept), that `restorecon` labels the scratch disk as podman needs it,
   that the Fedora Cloud image runs `build-vm-run` from its seed with podman, btrfs and virtiofs,
