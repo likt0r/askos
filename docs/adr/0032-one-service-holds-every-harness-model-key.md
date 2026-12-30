@@ -1,6 +1,6 @@
 # One service on the Host holds every harness's model key, the OpenCode key beside the Claude token
 
-Status: Proposed. The owner decided its shape on 2026-12-30 ("Decided by the owner"). The proposals ("Follows from it, or proposed") are open to refinement, and the open questions at the end wait for the owner. Nothing is implemented. Once accepted, this replaces two points of [ADR 0023](0023-the-claude-token-stays-on-the-host.md): its listener on `:9101` that serves only the Anthropic route, and its decision 1, the route's own user `agentbox-claude`. The rest of ADR 0023 stays. ARCHITECTURE.md, GLOSSARY.md and docs/claims.md change with the code.
+Status: Proposed. The owner decided its shape and every open question on 2026-12-30 ("Decided by the owner"). The proposals ("Follows from it, or proposed") are open to refinement on #342. Nothing is implemented. Once accepted, this replaces two points of [ADR 0023](0023-the-claude-token-stays-on-the-host.md): its listener on `:9101` that serves only the Anthropic route, and its decision 1, the route's own user `agentbox-claude`. The rest of ADR 0023 stays. ARCHITECTURE.md, GLOSSARY.md and docs/claims.md change with the code.
 
 ## Context
 
@@ -38,6 +38,10 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
 1. **One service for every harness.** The requests of Claude Code, of opencode and of harnesses added later to their model providers go to one service of a VM's token service, run as one service user. It replaces the Anthropic route's program and user of its own.
 2. **One port, one route per provider.** The service tells its routes apart by the request's path.
 3. **One shared core.** The HTTP parsing, the forwarding and the removal of the real key are written once; a route adds only what belongs to its provider.
+4. **The OpenCode route serves OpenCode Go and Zen.** The same key works for both, and opencode also uses Zen models on its own for titles.
+5. **The managed config `/etc/opencode/opencode.json` is a plain default of the Image**, not a Safeguard, as [ADR 0023](0023-the-claude-token-stays-on-the-host.md) decided for `ANTHROPIC_BASE_URL`: an Image or a VM that sends opencode elsewhere leaks nothing, the placeholder only stops working there.
+6. **`set-opencode-key` checks only that opencode.ai accepts the key**, with a model list, which uses no quota. It cannot tell whether the account has a Go subscription; a one-token request to a Go model, which would, is not sent.
+7. **One Activity kind per route:** `claude` as today, and `opencode`. A refusal the service cannot place counts as the Anthropic route's (Port and routes, below). Activity and its filter stay as they are for Claude Code, and each harness is one filter.
 
 ## Follows from it, or proposed
 
@@ -118,7 +122,7 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
   - `[<vm>] opencode POST /opencode/go/chat/completions 200 model=<model> <seconds>s <bytes>B request-id=<id>[ interrupted]`, the model taken from the body, or from the path for the Google family;
   - `[<vm>] refused: <reason> route=<route>[ <name>=<value>...]: <text>`, with the reasons of the Anthropic route.
 - `activity.py`'s parser learns the route name and the `:` of the Google paths, which it does not take in a path today.
-- Which Activity kind an entry gets is open question 4.
+- An entry's Activity kind is its route's name (`claude`, `opencode`), as the owner decided; a refusal counts as the kind its `route=` names.
 - Activity keeps reading the entries of `agentbox-claude-<vm>` written before the update, so they stay visible until the journal's retention drops them.
 
 ### Moving the Anthropic route
@@ -163,10 +167,3 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
 - **Per-model URLs in the managed config** instead of path mapping in the route: opencode would send each model to its own prefix. Rejected: the list would need every model of the catalogue, and a new model would bypass it.
 - **A route per provider with a port, a user and a program of its own** (this ADR's first version): not taken by the owner; see Trade-offs.
 - **One placeholder per VM for every route:** fewer files, but the Claude placeholder would change, so Claude Code in older Images would stop working. Not taken.
-
-## Open questions for the owner
-
-1. **Which providers the OpenCode route serves.** (a) OpenCode Go and Zen; (b) only OpenCode Go. *Recommended: (a)*: the same key works for both, and opencode also uses Zen models on its own for titles.
-2. **The managed config `/etc/opencode/opencode.json`.** (a) A plain default of the Image; (b) a Safeguard, checked after every Build. *Recommended: (a)*, as [ADR 0023](0023-the-claude-token-stays-on-the-host.md) decided for `ANTHROPIC_BASE_URL`: an Image or a VM that sends opencode elsewhere leaks nothing, the placeholder only stops working there.
-3. **The check in `set-opencode-key`.** It cannot tell whether the account has a Go subscription, only that opencode.ai accepts the key. (a) Accept that; (b) also send a one-token request to a Go model, which uses a little quota. *Recommended: (a).*
-4. **The Activity kind of the model routes' entries.** (a) One kind per route: `claude` as today, and `opencode`; a refusal the service cannot place counts as the Anthropic route's (Port and routes, above). (b) One kind `models` for every route, with the route named in each entry; the kind `claude` goes, and older entries read as `models`. *Recommended: (a)*: Activity and its filter stay as they are for Claude Code, and each harness is one filter.
