@@ -98,12 +98,12 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
   - The key reaches curl on stdin, never on a command line. When opencode.ai refuses it or answers unexpectedly, at most 200 characters of the answer are shown, with the exact bytes of the key replaced, as `set-claude-token` does; the key never appears in output, an error message, a log or Activity.
   - The key goes to `/etc/agentbox/opencode/key-<vm>`, owner `agentbox-models` and mode 0400, in one rename. `agentbox remove-opencode-key <vm>` writes `none`.
   - Both take effect at the VM's next request, without a Restart. They are Activity entries of kind `credentials`, without the key.
-  - The VM gets a placeholder `agentbox-opencode-<random>` through fw_cfg, made once per VM and kept until the VM is deleted. `generate.domain()` makes it when it is missing, as `regenerate` does, since `set-memory`, `set-env`, `set-secret` and the SSH commands define a domain without `regenerate`: a Host updated from a Release without it would otherwise name an fw_cfg file that does not exist, and QEMU would not start the VM (draft PR #83 met exactly this). `guest-setup` writes it as `OPENCODE_API_KEY` into `/run/agentbox/env` and `agent-env`. `OPENCODE_API_KEY` becomes a reserved name for VM variables and VM secrets.
+  - The VM gets a placeholder `agentbox-opencode-<random>` through fw_cfg, made once per VM and kept until the VM is deleted. `generate.domain()` makes it when it is missing, as `regenerate` does, since `set-memory`, `set-env`, `set-secret` and the SSH commands define a domain without `regenerate`: a Host updated from a Release without it would otherwise name an fw_cfg file that does not exist, and QEMU would not start the VM (draft PR #83 met exactly this). `guest-setup` writes it as `OPENCODE_API_KEY` into `/run/agentbox/env` and `agent-env`. It reads the entry as it reads the Claude placeholder: a domain defined before the entry existed (one an update left without `regenerate`) has none, and the VM then starts without `OPENCODE_API_KEY` instead of failing. `OPENCODE_API_KEY` becomes a reserved name for VM variables and VM secrets.
   - The Image ships `/etc/opencode/opencode.json`, which sets the base URLs `http://host.agentbox:9101/opencode/go` (provider `opencode-go`) and `http://host.agentbox:9101/opencode/zen` (provider `opencode`).
 - **What the route accepts.** The OpenCode placeholder of this VM, in exactly one of `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`. A request with none of them, or another value, gets `401` (`wrong-placeholder`), as in the Anthropic route. A request with two of these headers, the same one twice, or the placeholder in one and anything in another, gets `400`: the route never decides between credentials. Then only:
   - `POST /opencode/go/chat/completions`, `/opencode/go/responses`, `/opencode/go/messages`, `/opencode/go/models/<model>:streamGenerateContent` and `/opencode/go/models/<model>:generateContent`, with their query, and the same under `/opencode/zen/`;
   - mapped to `https://opencode.ai/inference/go/openai/v1/…`, `…/anthropic/v1/…`, `…/google/v1beta/…` (and without `go/` for Zen).
-  - In the Google paths the last segment is `<model>:streamGenerateContent` or `<model>:generateContent`, where `<model>` is `[A-Za-z0-9._-]+` and neither `.` nor `..`. The core has already refused a target that is not canonical (`%` escapes, dot segments, an empty or repeated `/`, `\`). The upstream URL is built from the fixed prefix and the checked parts only, never from the raw target.
+  - In the Google paths the last segment is `<model>:streamGenerateContent` or `<model>:generateContent`, where `<model>` is 1 to 100 characters of `[A-Za-z0-9._-]` and neither `.` nor `..`. The core has already refused a target that is not canonical (`%` escapes, dot segments, an empty or repeated `/`, `\`). The upstream URL is built from the fixed prefix, the checked parts and the query, never from the raw target. The query goes on unchanged, as with the Anthropic route, once the core has checked its characters: opencode's Google requests need their `alt=sse`.
   - Every other path or method under `/opencode/` gets `404`.
 - **How a request goes upstream.**
   - The route reads the key file at each request; `none` is a `401` whose message names `agentbox set-opencode-key`.
@@ -121,19 +121,25 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
   - `[<vm>] claude POST /v1/messages 200 model=<model> <seconds>s <bytes>B request-id=<id>[ interrupted]`;
   - `[<vm>] opencode POST /opencode/go/chat/completions 200 model=<model> <seconds>s <bytes>B request-id=<id>[ interrupted]`, the model taken from the body, or from the path for the Google family;
   - `[<vm>] refused: <reason> route=<route>[ <name>=<value>...]: <text>`, with the reasons of the Anthropic route.
-- `activity.py`'s parser learns the route name and the `:` of the Google paths, which it does not take in a path today.
+- The form of the path the service logs, and `activity.py`'s parser, learn the route name, the `:` of the Google paths and paths of up to 160 characters. Today both take neither a `:` nor more than 64 characters, and the parser drops a line it cannot read, so a Google request with a long model name would be missing from Activity.
 - An entry's Activity kind is its route's name (`claude`, `opencode`), as the owner decided; a refusal counts as the kind its `route=` names.
 - Activity keeps reading the entries of `agentbox-claude-<vm>` written before the update, so they stay visible until the journal's retention drops them.
 
 ### Moving the Anthropic route
 
-- The package adds the user `agentbox-models`. The user `agentbox-claude` stays on the system (sysusers never removes a user), but nothing runs as it or belongs to it once `regenerate` has run.
-- The package's scriptlets never run `agentbox` (`rpm/agentbox-package`), so an update cannot rewrite a VM's units. Until the owner runs `regenerate` after the update, each VM keeps its `agentbox-claude-<vm>` socket and service. For one Release, `/usr/libexec/agentbox-claude-route` therefore stays as a starter of the new program, and the Claude token files keep their owner until `regenerate`:
-  - gives `/etc/agentbox/claude` and its files to `agentbox-models`;
-  - writes the `agentbox-models-<vm>` socket and service;
-  - removes the `agentbox-claude-<vm>` ones.
+- The package adds the user `agentbox-models`. `/etc/agentbox/claude` gets group `agentbox-models` and mode 0750, as `/etc/agentbox/opencode` does: in the RPM's `%attr` and in the `.deb`'s `postinst`, which today sets the group `agentbox-claude` at every update.
+- The package's scriptlets never run `agentbox` (`rpm/agentbox-package`), so an update cannot rewrite a VM's units. Until the owner runs `regenerate` after the update, each VM keeps its `agentbox-claude-<vm>` socket and service, run as `agentbox-claude`. So that Claude Code keeps working in between, for one Release:
+  - `/usr/libexec/agentbox-claude-route` stays, as a starter of the new program;
+  - `agentbox-claude` is a member of the group `agentbox-models` (in the sysusers file both packages ship), so the old units still enter `/etc/agentbox/claude` after its group changed. They read no OpenCode key: those files are mode 0400 and belong to `agentbox-models`;
+  - the Claude token and placeholder files keep their owner `agentbox-claude` until `regenerate`.
+- `regenerate` then, per VM:
+  1. stops the `agentbox-claude-<vm>` socket and the connections it serves, before anything else of the move, so no old process is left to find a file it can no longer read;
+  2. gives the Claude token and placeholder files to `agentbox-models`;
+  3. writes and starts the `agentbox-models-<vm>` socket and service;
+  4. removes the old units.
 
-  So Claude Code keeps working between the update and `regenerate`. The OpenCode route comes with the new units only.
+  A stream that runs at that moment breaks off, and until the new socket listens a request finds no listener; Claude Code's next request reaches the new units. The OpenCode route comes with the new units only.
+- The next Release drops the starter and the membership. The user `agentbox-claude` stays on the system (sysusers never removes a user), but nothing runs as it or belongs to it.
 - **Two steps.**
   1. The Anthropic route becomes the first route of the model routes, on the shared core, with the new names and this move. Claude Code sees no change.
   2. The OpenCode route.
@@ -154,7 +160,7 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
 ## Consequences
 
 - Agent Box puts no real OpenCode key into a VM. A test reads the generated `agent-env` and the fw_cfg arguments, as for the Claude token.
-- `OPENCODE_API_KEY` becomes reserved. A VM variable or VM secret of that name, which owners may use today, is kept in the record but no longer passed in (as for every name a later Release refuses), so the owner enters the key once more with `set-opencode-key`. Today only `regenerate` and the commands that change them rewrite the files QEMU reads for a VM's variables and secrets, and an update runs neither. So that no VM boots with the old value after the update, this change also has them written before every start (`start` and `wake`). A VM variable of that name stays visible in the record until the owner unsets it. Nothing is migrated: the Host never shows a VM secret's value, and the key gets its check with opencode.ai.
+- `OPENCODE_API_KEY` becomes reserved. A VM variable or VM secret of that name, which owners may use today, is kept in the record but no longer passed in (as for every name a later Release refuses), so the owner enters the key once more with `set-opencode-key`. Today only `regenerate` and the commands that change them rewrite the files QEMU reads for a VM's variables and secrets, and an update runs neither. So that no VM boots with the old value after the update, this change also has them written before every `virsh start` of a VM, in the step every start goes through already (`ssh_access.before_start`: `start`, `wake`, Restart, Reset and the automatic Reset, `pair`, `import`). A VM variable of that name stays visible in the record until the owner unsets it. Nothing is migrated: the Host never shows a VM secret's value, and the key gets its check with opencode.ai.
 - Images built before this have neither the managed config nor a `guest-setup` that writes the OpenCode placeholder: opencode in them loses its key at the next start once the name is reserved, until a new Build and a Reset. There is no compatibility shim, as in [ADR 0023](0023-the-claude-token-stays-on-the-host.md). Claude Code in them keeps working: same port, same paths, same placeholder.
 - ARCHITECTURE.md (Credentials, the service users, Activity's table of identifiers, Where the files live), GLOSSARY.md ("Anthropic route", and new: "model routes", "OpenCode route", "OpenCode key", "OpenCode placeholder") and docs/claims.md change with the code, among them the claim "The route runs per connection as `agentbox-claude`, its own user". No port list changes.
 - When this is accepted, ADR 0023's status names the two points this replaces.
