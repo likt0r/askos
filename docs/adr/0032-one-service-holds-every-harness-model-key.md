@@ -1,0 +1,172 @@
+# One service on the Host holds every harness's model key, the OpenCode key beside the Claude token
+
+Status: Proposed. The owner decided its shape on 2026-12-30 ("Decided by the owner"). The proposals ("Follows from it, or proposed") are open to refinement, and the open questions at the end wait for the owner. Nothing is implemented. Once accepted, this replaces two points of [ADR 0023](0023-the-claude-token-stays-on-the-host.md): its listener on `:9101` that serves only the Anthropic route, and its decision 1, the route's own user `agentbox-claude`. The rest of ADR 0023 stays. ARCHITECTURE.md, GLOSSARY.md and docs/claims.md change with the code.
+
+## Context
+
+opencode in a VM needs an API key from opencode.ai (OpenCode Go, the subscription, or Zen, paid from a balance). On `main` the owner can only bring it in as a VM secret named `OPENCODE_API_KEY` (draft PR #83, which passed a checked key in through fw_cfg, was never merged). That puts the real key in the VM's environment, where every process can read it and send it out through any allowed service, and it works from anywhere until it is deleted in the opencode.ai console. [ADR 0023](0023-the-claude-token-stays-on-the-host.md) took the Claude token out of the VM for that reason: the VM gets a placeholder, and the Anthropic route on the Host swaps it for the real token.
+
+The first version of this ADR proposed a second route of the same kind beside the Anthropic route, with a port (9102), a user and a program of its own. The owner chose one service instead: every harness (Claude Code, opencode, and those added later) reaches its model provider through one service, run as one user, on one port, with one route per provider, on one shared core.
+
+Keeping opencode's sessions across Resets is a separate change (opencode's data and state directories, `~/.local/share/opencode` and `~/.local/state/opencode`, on the Data disk, logins removed at every start; #344). It does not depend on this ADR.
+
+## What opencode does with a base URL and a placeholder
+
+Tested on 2026-12-21 with opencode 1.19.6. Each run had a fresh `HOME` and the model catalogue copied into its cache. `OPENCODE_API_KEY` held a placeholder, and `OPENCODE_CONFIG_CONTENT` set `provider.opencode-go.options.baseURL` and `provider.opencode.options.baseURL` to a local Python server that logged every request and answered `401`. A refusing CONNECT proxy in `HTTPS_PROXY` logged every connection that bypassed the base URL.
+
+**One base URL serves every model of a provider.** opencode uses the provider's `baseURL` option before the URL each model has in the catalogue (`options.baseURL || model.api.url`, read in the binary). opencode.ai serves its models through three APIs under different prefixes, so the request path alone shows which API a request belongs to:
+
+| OpenCode Go models (examples) | SDK | Request to the base URL | Credential header | opencode.ai's prefix |
+| :- | :- | :- | :- | :- |
+| kimi-k3, deepseek-v4.1-flash | `@ai-sdk/openai-compatible` | `POST /chat/completions` | `Authorization: Bearer` | `/inference/go/openai/v1` |
+| gpt-6-luna, grok-4.7 | `@ai-sdk/openai` | `POST /responses` | `Authorization: Bearer` | `/inference/go/openai/v1` |
+| minimax-m3, qwen3.8-max | `@ai-sdk/anthropic` | `POST /messages` (`anthropic-version: 2023-06-01`) | `x-api-key` | `/inference/go/anthropic/v1` |
+| gemini-4-argon | `@ai-sdk/google` | `POST /models/<model>:streamGenerateContent?alt=sse` | `x-goog-api-key` | `/inference/go/google/v1beta` |
+
+Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, `/inference/anthropic/v1` and `/inference/google/v1beta`; its one Mistral model also posts to `/chat/completions`. Which API a model uses is the catalogue's choice per provider and model (minimax-m3, say, uses `/messages` under Go but `/chat/completions` under Zen); the route needs no list of models, since the path alone names the API. Every request carried the placeholder, and none went anywhere else: the title of a session, made with a small Zen model, also went to the base URL. For the Google family the model is in the path; the body names none.
+
+**opencode's own headers.** Every request carries `x-opencode-client`, `x-opencode-project`, `x-opencode-request`, `x-opencode-session` and `x-opencode-session-id`, and none of Claude Code's `x-stainless-*`. OpenCode Go needs `x-opencode-session`: without it, opencode.ai answers each of the four paths with `400 MissingSessionID` before it looks at the key (checked with a fake key). Zen does not need it.
+
+**What bypasses the base URL**, through the Allowlist proxy as today: `models.opencode.ai` (the model catalogue, fetched without a key as far as the binary shows) and `registry.npmjs.org` (opencode's update and plugin checks). Neither carries the key.
+
+**Where the base URL can come from.** opencode reads a managed configuration from `/etc/opencode` on Linux and merges it last, above `OPENCODE_CONFIG_CONTENT`, the user's and the project's own: its `baseURL` for `opencode-go` won over both in every trial. The Image can ship `/etc/opencode/opencode.json` with the two base URLs. Code in the VM can still define a provider of its own, or run opencode with `OPENCODE_TEST_MANAGED_CONFIG_DIR` pointing elsewhere, but the placeholder works nowhere else, as with Claude Code.
+
+**A key from a login in the VM** (`opencode auth login`, `auth.json`) replaces the environment variable for that provider. It then reaches the route, which refuses it, because it is not the placeholder.
+
+## Decided by the owner (2026-12-30)
+
+1. **One service for every harness.** The requests of Claude Code, of opencode and of harnesses added later to their model providers go to one service of a VM's token service, run as one service user. It replaces the Anthropic route's program and user of its own.
+2. **One port, one route per provider.** The service tells its routes apart by the request's path.
+3. **One shared core.** The HTTP parsing, the forwarding and the removal of the real key are written once; a route adds only what belongs to its provider.
+
+## Follows from it, or proposed
+
+### Names
+
+- The service is a VM's **model routes**: one program, `/usr/libexec/agentbox-models`, and per VM a socket `agentbox-models-<vm>.socket` and a service `agentbox-models-<vm>@.service`, run as the system user `agentbox-models`, which logs under `agentbox-models-<vm>`. Its routes are the **Anthropic route** (as today) and the **OpenCode route**.
+- `agentbox-models` replaces `agentbox-claude` as the one user that reads the Claude tokens, and is the one user that reads the OpenCode keys.
+
+### What stays apart
+
+- The GitHub part of the token service (`:9100`, user `agentbox-gh`) stays a program and a user of its own. Its App keys issue tokens for every repository of an Installation, which is worth more than any one model key, and it speaks a line protocol, not HTTP ([ADR 0023](0023-the-claude-token-stays-on-the-host.md)'s decision 2).
+
+### Port and routes
+
+- The service listens where the Anthropic route listens today: `<Host address on the VM network>:9101`, `Accept=yes`. No port is added: nftables, `host_firewall.VM_PORTS` and the port lists of ARCHITECTURE.md and the ADRs stay as they are.
+- **The Anthropic route keeps its paths at the root** (`POST /v1/messages`, `POST /v1/messages/count_tokens`, `HEAD /api/hello`), and `ANTHROPIC_BASE_URL` stays `http://host.agentbox:9101`, so Claude Code in Images built before keeps working without a Build. The Anthropic route owns every path that no other route's prefix claims, as it did alone before; a path of the root it does not serve gets its `404`.
+- **Every other route has a prefix of its own**, its provider's name. The OpenCode route serves `/opencode/go/…` and `/opencode/zen/…`; a later provider gets `/<name>/…`. Many providers serve the same paths (`/chat/completions`, `/responses`, `/messages`), so only the prefix keeps them apart.
+- The service chooses the route from the canonical path alone, before it looks at any credential. A request whose path it cannot read (a malformed request line, a target that is not canonical) is refused before any route is chosen, and counts as the Anthropic route's, which owns the root.
+
+### Placeholders and keys
+
+- **One placeholder per route and VM.** The Claude placeholder stays as it is: `agentbox-claude-…`, fw_cfg `opt/agentbox/claude_placeholder`, `CLAUDE_CODE_OAUTH_TOKEN`. The OpenCode route gets `agentbox-opencode-…` (below). A route accepts only its own placeholder of this VM: the Claude placeholder on an OpenCode path, or the other way round, gets `401` (`wrong-placeholder`). So the Claude placeholder of older Images keeps working, each route's rule stands alone, and a placeholder found anywhere names what it was for. Both placeholders are in the same environment of the VM, so this separates the routes, not the processes.
+- **One key file per route and VM**, read at each request and readable only by root and `agentbox-models`: the Claude token stays at `/etc/agentbox/claude/token-<vm>`, and the OpenCode key goes to `/etc/agentbox/opencode/key-<vm>`. Both directories have group `agentbox-models` and mode 0750.
+
+### The shared core and a route's description
+
+- **The core**, written once, does:
+  - the HTTP/1.1 parsing, with the limits and timeouts of today's Anthropic route;
+  - `400` for `CONNECT`, an `Upgrade` header, `Expect`, a body over the route's limit and an ambiguous request, as the Anthropic route refuses them today;
+  - the canonical-target check and the choice of the route;
+  - the slots;
+  - the verified TLS connection to the route's upstream, with no redirect followed and no proxy taken from the environment;
+  - dropping every request header the route does not name, among them hop-by-hop headers, `Proxy-*`, `Forwarded`, `X-Forwarded-*`, `Cookie` and `Accept-Encoding`, so the answer comes back uncompressed;
+  - the answer chunk by chunk, each flushed as it arrives;
+  - the removal of the exact bytes of the real key from headers and body, also across chunk boundaries;
+  - the refusals and the Activity line.
+- **A route describes** only what is its own:
+  - its paths, and the upstream host and path each maps to;
+  - its body limit (32 MB for both routes, Anthropic's limit for the Messages API);
+  - which credential headers may carry its placeholder, and how the real key goes in;
+  - the request headers it forwards and the answer headers it returns;
+  - the shape of its error bodies;
+  - its key file, its placeholder file and the forms of both;
+  - what it answers itself (the Anthropic route's `HEAD /api/hello`).
+- **A new harness** then needs a route description, its `set-…`/`remove-…` commands, a card on the Access tab and an ADR for its provider. It needs no new port, user, socket or firewall rule.
+- **Where the code lives:** stdlib only ([ADR 0006](0006-agentbox-is-a-dependency-free-python-package.md)). The core and the route descriptions are modules of the `agentbox` package, root-owned under `/usr/lib/agentbox`, which the program imports under `python3 -I` as `bin/agentbox` does. `set-claude-token`, `set-opencode-key` and `sanitize` take a provider's key and placeholder forms from the same description; today `agentbox-claude-route` keeps a copy of `credentials.py`'s token form.
+- **Slots:** at most 64 connections of one VM at once, across all routes, and the socket's `MaxConnections=65`, so that the one over the limit is let in and refused with `503`, which Activity shows, as today. Each connection keeps the unit limits of today's Anthropic route (256 MB of memory, 8 tasks, 50 % of a CPU).
+
+### The OpenCode route
+
+- **The OpenCode key never enters the VM.**
+  - `agentbox set-opencode-key <vm>` reads the key on stdin and checks its form only as far as it must: characters that cannot end a header line, at most 500 of them, and no Claude token or key (`sk-ant-`). The keys the owner used in draft PR #83 started with `sk-`, but opencode.ai does not document the form, so the check with opencode.ai decides, not a prefix. The form is confirmed with a real key when this is implemented.
+  - It then asks opencode.ai for a model list with it, which uses no quota: first OpenCode Go's (`GET https://opencode.ai/inference/go/openai/v1/models`), and when that refuses the key, Zen's (`GET https://opencode.ai/inference/openai/v1/models`), so a key of an account without Go but with a Zen balance is taken too. A list accepts the key, `authentication_error` or `permission_error` from both refuses it, and any other answer stores nothing. Without a key both endpoints answer with their list, so the check means something only because the key goes with it. Whether both refuse the same keys is confirmed with real keys when this is implemented.
+  - The key reaches curl on stdin, never on a command line. When opencode.ai refuses it or answers unexpectedly, at most 200 characters of the answer are shown, with the exact bytes of the key replaced, as `set-claude-token` does; the key never appears in output, an error message, a log or Activity.
+  - The key goes to `/etc/agentbox/opencode/key-<vm>`, owner `agentbox-models` and mode 0400, in one rename. `agentbox remove-opencode-key <vm>` writes `none`.
+  - Both take effect at the VM's next request, without a Restart. They are Activity entries of kind `credentials`, without the key.
+  - The VM gets a placeholder `agentbox-opencode-<random>` through fw_cfg, made once per VM and kept until the VM is deleted. `generate.domain()` makes it when it is missing, as `regenerate` does, since `set-memory`, `set-env`, `set-secret` and the SSH commands define a domain without `regenerate`: a Host updated from a Release without it would otherwise name an fw_cfg file that does not exist, and QEMU would not start the VM (draft PR #83 met exactly this). `guest-setup` writes it as `OPENCODE_API_KEY` into `/run/agentbox/env` and `agent-env`. `OPENCODE_API_KEY` becomes a reserved name for VM variables and VM secrets.
+  - The Image ships `/etc/opencode/opencode.json`, which sets the base URLs `http://host.agentbox:9101/opencode/go` (provider `opencode-go`) and `http://host.agentbox:9101/opencode/zen` (provider `opencode`).
+- **What the route accepts.** The OpenCode placeholder of this VM, in exactly one of `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`. A request with none of them, or another value, gets `401` (`wrong-placeholder`), as in the Anthropic route. A request with two of these headers, the same one twice, or the placeholder in one and anything in another, gets `400`: the route never decides between credentials. Then only:
+  - `POST /opencode/go/chat/completions`, `/opencode/go/responses`, `/opencode/go/messages`, `/opencode/go/models/<model>:streamGenerateContent` and `/opencode/go/models/<model>:generateContent`, with their query, and the same under `/opencode/zen/`;
+  - mapped to `https://opencode.ai/inference/go/openai/v1/…`, `…/anthropic/v1/…`, `…/google/v1beta/…` (and without `go/` for Zen).
+  - In the Google paths the last segment is `<model>:streamGenerateContent` or `<model>:generateContent`, where `<model>` is `[A-Za-z0-9._-]+` and neither `.` nor `..`. The core has already refused a target that is not canonical (`%` escapes, dot segments, an empty or repeated `/`, `\`). The upstream URL is built from the fixed prefix and the checked parts only, never from the raw target.
+  - Every other path or method under `/opencode/` gets `404`.
+- **How a request goes upstream.**
+  - The route reads the key file at each request; `none` is a `401` whose message names `agentbox set-opencode-key`.
+  - The core opens its own TLS connection to `opencode.ai:443`, verified, and follows no redirect.
+  - The credential header the request came with gets the real key; the other two are never sent.
+  - Only the headers opencode.ai needs go on: `content-type`, `accept`, `user-agent`, `anthropic-*` (the Anthropic family) and `x-opencode-*` (OpenCode Go routes by `x-opencode-session`).
+- **How the answer comes back.** The status, `content-type`, `retry-after` and `x-should-retry` and whichever request id the answer carries (`request-id`, `x-request-id`; which ones opencode.ai sends per family is recorded when this is implemented).
+- **The route's own refusals** (no key, wrong placeholder, unknown path, …) are written in the error shape of the family the path belongs to, so opencode shows the text instead of raw JSON: `{"error": {"type", "message"}}` for the OpenAI paths, `{"type": "error", "error": {"type", "message"}}` for `/messages`, `{"error": {"code", "status", "message"}}` for the Google paths. A path under `/opencode/` the route does not know gets the OpenAI shape.
+- **Redaction:** `sanitize.SECRET` learns the OpenCode placeholder's form (`agentbox-opencode-` and 43 characters of base64url, made like the Claude placeholder, and redacted from 40 characters on as `sanitize` does for that one) and the form of OpenCode keys as confirmed with a real key (`sk-` followed by 16 or more key characters, if that holds), so neither shows in the journal, Activity or a Build log should something copy one there.
+- **Control Room:** `PUT` and `DELETE /api/v1/vms/<vm>/opencode-key`, a card on the Access tab, and `opencode_key_since` in `describe`, as for the Claude token.
+
+### Activity
+
+- The service writes one line per request under `agentbox-models-<vm>`, never a key, a placeholder, a header value or a body. The route's name leads the line, which otherwise keeps the form of the Anthropic route's:
+  - `[<vm>] claude POST /v1/messages 200 model=<model> <seconds>s <bytes>B request-id=<id>[ interrupted]`;
+  - `[<vm>] opencode POST /opencode/go/chat/completions 200 model=<model> <seconds>s <bytes>B request-id=<id>[ interrupted]`, the model taken from the body, or from the path for the Google family;
+  - `[<vm>] refused: <reason> route=<route>[ <name>=<value>...]: <text>`, with the reasons of the Anthropic route.
+- `activity.py`'s parser learns the route name and the `:` of the Google paths, which it does not take in a path today.
+- Which Activity kind an entry gets is open question 4.
+- Activity keeps reading the entries of `agentbox-claude-<vm>` written before the update, so they stay visible until the journal's retention drops them.
+
+### Moving the Anthropic route
+
+- The package adds the user `agentbox-models`. The user `agentbox-claude` stays on the system (sysusers never removes a user), but nothing runs as it or belongs to it once `regenerate` has run.
+- The package's scriptlets never run `agentbox` (`rpm/agentbox-package`), so an update cannot rewrite a VM's units. Until the owner runs `regenerate` after the update, each VM keeps its `agentbox-claude-<vm>` socket and service. For one Release, `/usr/libexec/agentbox-claude-route` therefore stays as a starter of the new program, and the Claude token files keep their owner until `regenerate`:
+  - gives `/etc/agentbox/claude` and its files to `agentbox-models`;
+  - writes the `agentbox-models-<vm>` socket and service;
+  - removes the `agentbox-claude-<vm>` ones.
+
+  So Claude Code keeps working between the update and `regenerate`. The OpenCode route comes with the new units only.
+- **Two steps.**
+  1. The Anthropic route becomes the first route of the model routes, on the shared core, with the new names and this move. Claude Code sees no change.
+  2. The OpenCode route.
+
+## What the service does not protect
+
+- **One user holds every VM's key of every provider.** A flaw in the service's process exposes the Claude tokens and the OpenCode keys of every VM, and the keys of later providers. The GitHub App keys stay out of its reach.
+- **The VM can still spend what the keys pay for**: the owner's Claude subscription, OpenCode Go limits or Zen balance, for as long as the routes exist, and send whatever it reads to Anthropic or opencode.ai. Only the keys themselves stay out.
+- **The providers' APIs change.** A new API family of opencode.ai (a fourth prefix) gets `404` from the route until Agent Box learns it. The models using it fail in the VM with that message, and the others keep working.
+- **A login in the VM** (`opencode auth login` with someone's opencode.ai key) still writes that key to `auth.json`, where every process in the VM can read it and send it out. The route refuses it, but it works anywhere else, as a `/login` does for Claude Code in [ADR 0023](0023-the-claude-token-stays-on-the-host.md). It does not outlive the next start: `opencode-forget` removes `auth.json` at every start (#344). Logins to other providers (Anthropic, OpenAI, OpenRouter, …) are untouched, as with Codex today.
+- **Processes on the Host** can connect to the service's address. Without a placeholder they get nothing, as with the Anthropic route.
+
+## Trade-offs
+
+- **One user against a user per route.** A user per route would keep a flaw in one route's own code from reaching another provider's keys. With a shared core, most of the code the VM can reach is the same in every route: a flaw in the parser would be in every process, and each port would be open to the VM. Separate users would contain only flaws in a route's own description, at the cost of a user, a socket, a port and a firewall rule per provider, and an entry in the port lists of ARCHITECTURE.md and [ADR 0014](0014-the-proxy-is-transparent.md), [ADR 0025](0025-builds-run-in-a-throwaway-build-vm.md), [ADR 0028](0028-a-mac-becomes-a-host-natively.md) and [ADR 0030](0030-own-nft-rules-carry-every-port-rule-an-adapter-tells-the-host-firewall.md). The owner took one service.
+- **The Anthropic route at the root.** It keeps Claude Code in older Images working, at the cost of one route without a prefix. Every later route has a prefix, so none collides with it.
+
+## Consequences
+
+- Agent Box puts no real OpenCode key into a VM. A test reads the generated `agent-env` and the fw_cfg arguments, as for the Claude token.
+- `OPENCODE_API_KEY` becomes reserved. A VM variable or VM secret of that name, which owners may use today, is kept in the record but no longer passed in (as for every name a later Release refuses), so the owner enters the key once more with `set-opencode-key`. Today only `regenerate` and the commands that change them rewrite the files QEMU reads for a VM's variables and secrets, and an update runs neither. So that no VM boots with the old value after the update, this change also has them written before every start (`start` and `wake`). A VM variable of that name stays visible in the record until the owner unsets it. Nothing is migrated: the Host never shows a VM secret's value, and the key gets its check with opencode.ai.
+- Images built before this have neither the managed config nor a `guest-setup` that writes the OpenCode placeholder: opencode in them loses its key at the next start once the name is reserved, until a new Build and a Reset. There is no compatibility shim, as in [ADR 0023](0023-the-claude-token-stays-on-the-host.md). Claude Code in them keeps working: same port, same paths, same placeholder.
+- ARCHITECTURE.md (Credentials, the service users, Activity's table of identifiers, Where the files live), GLOSSARY.md ("Anthropic route", and new: "model routes", "OpenCode route", "OpenCode key", "OpenCode placeholder") and docs/claims.md change with the code, among them the claim "The route runs per connection as `agentbox-claude`, its own user". No port list changes.
+- When this is accepted, ADR 0023's status names the two points this replaces.
+- The Allowlist proxy no longer sees opencode's inference as connections to `opencode.ai`; Activity shows route lines instead.
+
+## Considered Options
+
+- **The key as a VM secret (`OPENCODE_API_KEY`)**: works today without code. Rejected for the reason [ADR 0023](0023-the-claude-token-stays-on-the-host.md) gives for the Claude token: the real key would be readable in the VM and valid anywhere.
+- **The key in the VM through fw_cfg, checked by the Host** (draft PR #83): rejected for the same reason.
+- **Per-model URLs in the managed config** instead of path mapping in the route: opencode would send each model to its own prefix. Rejected: the list would need every model of the catalogue, and a new model would bypass it.
+- **A route per provider with a port, a user and a program of its own** (this ADR's first version): not taken by the owner; see Trade-offs.
+- **One placeholder per VM for every route:** fewer files, but the Claude placeholder would change, so Claude Code in older Images would stop working. Not taken.
+
+## Open questions for the owner
+
+1. **Which providers the OpenCode route serves.** (a) OpenCode Go and Zen; (b) only OpenCode Go. *Recommended: (a)*: the same key works for both, and opencode also uses Zen models on its own for titles.
+2. **The managed config `/etc/opencode/opencode.json`.** (a) A plain default of the Image; (b) a Safeguard, checked after every Build. *Recommended: (a)*, as [ADR 0023](0023-the-claude-token-stays-on-the-host.md) decided for `ANTHROPIC_BASE_URL`: an Image or a VM that sends opencode elsewhere leaks nothing, the placeholder only stops working there.
+3. **The check in `set-opencode-key`.** It cannot tell whether the account has a Go subscription, only that opencode.ai accepts the key. (a) Accept that; (b) also send a one-token request to a Go model, which uses a little quota. *Recommended: (a).*
+4. **The Activity kind of the model routes' entries.** (a) One kind per route: `claude` as today, and `opencode`; a refusal the service cannot place counts as the Anthropic route's (Port and routes, above). (b) One kind `models` for every route, with the route named in each entry; the kind `claude` goes, and older entries read as `models`. *Recommended: (a)*: Activity and its filter stay as they are for Claude Code, and each harness is one filter.
