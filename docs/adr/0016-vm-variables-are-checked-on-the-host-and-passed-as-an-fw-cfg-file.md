@@ -14,6 +14,8 @@ Only what a Safeguard or Agent Box itself reads is blocked, no broad prefixes su
 
 The values reach the VM like its Claude token: as a file QEMU passes in as the fw_cfg entry `opt/agentbox/env` (`/var/lib/agentbox/vm-env/<vm>.env`, `root:qemu`, mode 0640), one line `NAME=<base64 of the value>` per variable, or `none` without any. `regenerate` and `set-env` write it when it changed; the domain names the file once and is not defined again for a change of the variables. `set-env` and `unset-env` still define the VM again when its definition differs from the saved one, as `set-memory` does, so a domain from before this decision gets the entry without a `regenerate`. In the VM, `guest-setup` hands the entry to `/usr/lib/agentbox/fwcfg-env`, which checks only the form of each name again (refused names never reach the file: the Host leaves them out when it writes it), decodes with `base64 -d`, evaluates nothing, and writes the variables quoted into `/run/agentbox/env` and `/run/agentbox/agent-env`, before the fixed values of Agent Box, so those win.
 
+_Amended by [ADR 0032](0032-one-service-holds-every-harness-model-key.md) (accepted 2026-12-31, not implemented yet):_ the files of a VM's variables and secrets are also written before every start, in a step of their own, so a name a later Release reserves, such as `OPENCODE_API_KEY`, never reaches a VM after an update.
+
 ## Consequences
 
 - A change applies at the VM's next start (Restart or Reset), as the memory limit does; a paused VM is not refused, since a change of the variables leaves its definition as it is. Only a domain that still lacks the entry waits for the VM to have no Pause, then for `regenerate`.
