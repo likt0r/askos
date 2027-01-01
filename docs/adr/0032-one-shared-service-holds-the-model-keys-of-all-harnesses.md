@@ -1,4 +1,4 @@
-# One service on the Host holds every harness's model key, the OpenCode key beside the Claude token
+# One shared service on the Host holds the model keys of all harnesses, the OpenCode key beside the Claude token
 
 Status: Accepted (#342), by the owner on 2026-12-31 with the decisions of 2026-12-30 below ("Decided by the owner"). The proposals ("Follows from it, or proposed") are open to refinement on #342. Nothing is implemented. This changes [ADR 0023](0023-the-claude-token-stays-on-the-host.md): its listener on `:9101` serves every route, not only the Anthropic route; its decision 1, the route's own user `agentbox-claude`, gives way to `agentbox-models`; its Activity identifier `agentbox-claude-<vm>` becomes `agentbox-models-<vm>`, and its refusal and error lines gain `route=`; and the 64 connections of its decision 9 are shared by every route. It also changes [ADR 0016](0016-vm-variables-are-checked-on-the-host-and-passed-as-an-fw-cfg-file.md)'s statement that `regenerate` and `set-env` write the variables file: it is also written before every start. The rest of both stays. ARCHITECTURE.md, GLOSSARY.md and docs/claims.md change with the code.
 
@@ -6,7 +6,7 @@ Status: Accepted (#342), by the owner on 2026-12-31 with the decisions of 2026-1
 
 opencode in a VM needs an API key from opencode.ai (OpenCode Go, the subscription, or Zen, paid from a balance). On `main` the owner can only bring it in as a VM secret named `OPENCODE_API_KEY` (draft PR #83, which passed a checked key in through fw_cfg, was never merged). That puts the real key in the VM's environment, where every process can read it and send it out through any allowed service, and it works from anywhere until it is deleted in the opencode.ai console. [ADR 0023](0023-the-claude-token-stays-on-the-host.md) took the Claude token out of the VM for that reason: the VM gets a placeholder, and the Anthropic route on the Host swaps it for the real token.
 
-The first version of this ADR proposed a second route of the same kind beside the Anthropic route, with a port (9102), a user and a program of its own. The owner chose one service instead: every harness (Claude Code, opencode, and those added later) reaches its model provider through one service, run as one user, on one port, with one route per provider, on one shared core.
+The first version of this ADR proposed a second route of the same kind beside the Anthropic route, with a port (9102), a user and a program of its own. The owner chose one shared service instead: all harnesses (Claude Code, opencode, and those added later) reach their model providers through the same service, run as one user, on one port, with one route per provider, on one shared core.
 
 Keeping opencode's sessions across Resets is a separate change (opencode's data and state directories, `~/.local/share/opencode` and `~/.local/state/opencode`, on the Data disk, logins removed at every start; #344). It does not depend on this ADR.
 
@@ -35,7 +35,7 @@ Zen (provider `opencode`) has the same three APIs under `/inference/openai/v1`, 
 
 ## Decided by the owner (2026-12-30)
 
-1. **One service for every harness.** The requests of Claude Code, of opencode and of harnesses added later to their model providers go to one service of a VM's token service, run as one service user. It replaces the Anthropic route's program and user of its own.
+1. **One shared service for all harnesses, not one per harness.** The requests of Claude Code, of opencode and of harnesses added later to their model providers all go to the same service of a VM's token service, run as one service user. It replaces the Anthropic route's program and user of its own.
 2. **One port, one route per provider.** The service tells its routes apart by the request's path.
 3. **One shared core.** The HTTP parsing, the forwarding and the removal of the real key are written once; a route adds only what belongs to its provider.
 4. **The OpenCode route serves OpenCode Go and Zen.** The same key works for both, and opencode also uses Zen models on its own for titles.
